@@ -2,37 +2,63 @@
 
 ## Workspace Layout
 
-| Path | Crate | Peran |
+| Path | Crate | Role |
 |---|---|---|
-| `ruffle/` | *(submodule)* | `muktiarafi/ruffle-aqw` (branch `aqw`): Ruffle + Mugetsu 2.0.0 + patch Turu (`wgpu-core`, `wgpu-hal`, `gc-arena`, `lyon_*`, `egui-wgpu`). |
-| `host/` | `grimlite_host` | Source AS3 (`host/as3/grimlite/host/Main.as`) & compiler SWF via `asc.jar` → menghasilkan `bot/assets/grimlite.swf`. |
-| `bot/` | `grimlite_bot` | Core engine bot (tanpa dependensi Ruffle/UI — dapat di-unit test cepat dengan fake host). |
-| `frontend/` | `grimlite_frontend` | Jembatan Ruffle ↔ `grimlite_bot` (`CaptureNavigator`, `GrimliteExternalInterface`, `RuffleFlashHost`). Tanpa `egui`/`winit`/`rfd`. |
-| `egui_ui/` | `grimlite_egui` | Seluruh UI `egui` lintas platform (`BotManagerWindow`, `ToolsWindows`, Options, Packet Logger/Spammer/Tamperer, Logs). |
-| `app/` | `grimlite-ri` | Binary desktop (`winit` + `wgpu` Metal/DX12/Vulkan + dialog native `rfd`). |
+| `ruffle/` | *(submodule)* | `muktiarafi/ruffle-aqw` (branch `aqw`): Ruffle + Mugetsu 2.0.0 + Turu patches (`wgpu-core`, `wgpu-hal`, `gc-arena`, `lyon_path`, `lyon_algorithms`, `egui-wgpu`). |
+| `host/` | `grimlite_host` | AS3 host sources (`host/as3/grimlite/host/Main.as`, `host/as3/grimoire/...`) and SWF compiler via Ruffle's `asc.jar` → outputs `bot/assets/grimlite.swf`. |
+| `bot/` | `grimlite_bot` | Core bot engine with no Ruffle or UI dependencies (unit-testable with a fake `FlashHost`). |
+| `frontend/` | `grimlite_frontend` | Shared Ruffle ↔ `grimlite_bot` bridge (`CaptureNavigator`, `GrimliteExternalInterface`, `RuffleFlashHost`, `shared_http_cache`, and optional `wgpu` helpers `GpuBlit`, `GpuTextureTarget`, `TabPlayerGuard`). No `egui`, `winit`, or `rfd` dependencies. |
+| `egui_ui/` | `grimlite_egui` | Cross-platform `egui` overlay and tool windows (`BotManagerWindow`, `MaidWindow`, `GameOptionsWindow`, `ToolsWindows`, mobile rail/layout, theme, command editor). |
+| `app/` | `grimlite-ri` | Desktop binary (`winit` + `wgpu` Metal/DX12/Vulkan + native `rfd` file dialogs) with multi-tab support. |
+| `headless/` | `grimlite-headless` | Headless multi-account desktop client (`eframe` + Ruffle `NullRenderer`, 0% GPU, 2 FPS in-game). |
+| `android/` | `grimlite_android` | Android runtime (`cdylib` via `android-activity` `GameActivity` + `wgpu` + `egui` with frame-paced loop and memory-pressure management). |
 
-## Peta File Penting
+## Key File Map
 
-- **Definisi Command & Format `.gbot`**: `bot/src/gbot.rs` (`BotConfig`, `BotCommand`, `StatementKind`, `from_gbot_json`, `to_gbot_json`)
-- **Bot Runner & Variable/Math Resolver**: `bot/src/runner.rs` (`BotRunner`, `BotVars`)
-- **Eksekutor Command (Modular mengikuti `Grimoire/Botting/Commands/`)**:
-  - `bot/src/commands/mod.rs` — `CommandContext`, dispatcher `execute_command`, shared helpers (`sleep_interruptible`, `handle_drops`)
-  - `bot/src/commands/combat.rs` — `Kill`, `KillFor`, `ShortHunt`, `QuestHunt`, `Attack`, `UseSkill`, `Rest`, `CancelTarget`
+- **Core Bot Facade & Embedded Host SWF**: `bot/src/lib.rs` (`Bot`, `HOST_SWF`) and `bot/src/log.rs` (`LogBuffer`)
+- **Bot Engine (`bot/src/engine/`)**:
+  - `bot/src/engine/gbot.rs` — `.gbot` config/command definitions and JSON serialization (`BotConfig`, `BotCommand`, `StatementKind`, `from_gbot_json`, `to_gbot_json`)
+  - `bot/src/engine/runner.rs` — `BotRunner` execution loop and variable/math resolver
+  - `bot/src/engine/auto_attack.rs` — `AutoAttack` standalone combat/skill loop
+  - `bot/src/engine/maid/` — Maid Remake support/follower engine (`config.rs`, `runner.rs`, `mod.rs`)
+  - `bot/src/engine/options.rs` — `BotOptions`, `OptionsStore`, and `app_data_dir()`
+- **Command Executors (`bot/src/commands/`, modularized after `Grimoire/Botting/Commands/`)**:
+  - `bot/src/commands/mod.rs` — `CommandContext`, `execute_command` dispatcher, shared helpers
+  - `bot/src/commands/combat.rs` — `Kill`, `KillFor`, `ShortHunt`, `QuestHunt`, `Attack`, `UseSkill`, `Rest`, `CancelTarget`, `SmartCombatState`
   - `bot/src/commands/map.rs` — `Join`, `MoveToCell`, `Walk`, `SetSpawn`, `Yulgar`, `ensure_in_map_and_cell`, `normalize_join_map`
   - `bot/src/commands/item.rs` — `GetDrop`, `LoadShop`, `Buy`, `Sell`, `Equip`, `BankTransfer`, `MapItem`, `Whitelist`
   - `bot/src/commands/quest.rs` — `AcceptQuest`, `CompleteQuest`
   - `bot/src/commands/misc.rs` — `Delay`, `Label`, `GotoLabel`, `Index`, `Packet`, `Int`, `SetVar`, `Log`, `Provoke`, `SetFPS`, `Stop`, `Restart`, `Blank`
-  - `bot/src/commands/statements.rs` — `evaluate` (37 conditional statements)
-- **Packet Capture, Interceptor & Direct Socket Injection**:
-  - `bot/src/capture.rs` (`CaptureProxy`, `Stream`, `Interceptor`, `PacketSink`)
-  - `frontend/src/capture.rs` (`CaptureNavigator`, `RuffleSocketSink`)
-  - `bot/src/tamper.rs` (`TamperEngine`), `bot/src/spammer.rs` (`PacketSpammer`), `bot/src/dps.rs` (`DpsMeter`)
-- **Game State & Options**: `bot/src/state.rs`, `bot/src/options.rs`, `bot/src/lib.rs`
-- **Host SWF AS3 Callbacks**: `host/as3/grimlite/host/Main.as`
-- **UI Windows**: `egui_ui/src/lib.rs`, `egui_ui/src/bot_manager.rs`, `egui_ui/src/tools.rs`
+  - `bot/src/commands/statements.rs` — `evaluate` (conditional `StatementKind` evaluators)
+- **Game Interface & State (`bot/src/game/`)**:
+  - `bot/src/game/host.rs` — `FlashHost` trait, `FlashArg`, `BotError`
+  - `bot/src/game/flash.rs` — Typed `Flash` helper wrapper around `FlashHost`
+  - `bot/src/game/state.rs` — `GameState`, `PlayerSnapshot`, `StatePacketInterceptor`
+  - `bot/src/game/grabber.rs` — Shop/quest/inventory/map grabber helpers
+- **Networking, Packet Interception & Boss/Maid Handlers (`bot/src/network/`)**:
+  - `bot/src/network/capture.rs` — `CaptureProxy`, `Interceptor`, `MessageInfo`, `PacketSink`
+  - `bot/src/network/tamper.rs` — `TamperEngine`
+  - `bot/src/network/spammer.rs` — `PacketSpammer`
+  - `bot/src/network/handlers/` — `AntiCounterHandler`, `AntiModHandler`, `SpecialHandlerManager` (boss mechanics: `astral_empyrean`, `colossal_vordred`, `dark_carnax`, `gramiel`, `queen_iona`, `ultra_dage`, `ultra_speaker`), and `maid/` (`MaidPacketRouter` for party, cell jumping, copy walk, join map, anims, warning messages)
+- **Lua 5.4 Plugin Runtime (`bot/src/plugins/`)**:
+  - `bot/src/plugins/mod.rs` & `bot/src/plugins/api.rs` — Cross-platform `mlua` (Lua 5.4) plugin manager with per-plugin worker threads and declarative `egui` UI nodes (see `docs/PLUGINS.md`)
+- **Ruffle Bridge (`frontend/src/`)**:
+  - `frontend/src/ruffle_host.rs` — `RuffleFlashHost`, `FlashCallRequest`, `answer_flash_call`
+  - `frontend/src/capture.rs` — `CaptureNavigator` and `RuffleSocketSink` (socket capture & direct packet injection)
+  - `frontend/src/external.rs` — `GrimliteExternalInterface`
+  - `frontend/src/gpu.rs` — `TabPlayerGuard`, `GpuBlit`, `GpuTextureTarget`
+- **Host SWF AS3 Sources (`host/as3/`)**:
+  - `host/as3/grimlite/host/Main.as` — Host SWF entrypoint and `ExternalInterface` bridge
+  - `host/as3/grimoire/` — `Caller.as`, `Externalizer.as`, `Root.as`, and `game/` (`AutoRelogin.as`, `Bank.as`, `Inventory.as`, `Player.as`, `Quests.as`, `Settings.as`, `Shops.as`, `TempInventory.as`, `World.as`)
+- **UI Windows (`egui_ui/src/`)**:
+  - `egui_ui/src/lib.rs` — `GrimliteUi` root overlay, mobile settings, and tab bar actions
+  - `egui_ui/src/bot_managers/` — Bot manager tabs (`bots.rs`, `combat.rs`, `explorer.rs`, `info.rs`, `item.rs`, `map.rs`, `misc.rs`, `misc2.rs`, `options.rs`, `quest.rs`, `skills.rs`)
+  - `egui_ui/src/maid/mod.rs` — `MaidWindow`
+  - `egui_ui/src/tools/` — `ToolsWindows` (`accounts.rs`, `cosmetics.rs`, `hotkeys.rs`, `loaders.rs`, `packets.rs`, `plugins.rs`, `travels.rs`)
+  - `egui_ui/src/game_options.rs`, `egui_ui/src/command_editor.rs`, `egui_ui/src/mobile.rs`, `egui_ui/src/theme.rs`
 
-## Aturan Threading Kritis
+## Critical Threading Rules
 
-1. **Ruffle `Player` berjalan hanya di engine/main thread**: semua `FlashHost::call` dari bot/worker thread di-marshal via `RuffleEvent::GrimliteFlashCall` (`frontend/src/ruffle_host.rs`).
-2. **UI thread tidak boleh memanggil Flash secara sinkron**: aksi UI (Fast Travel, Loaders, dll.) selalu dipanggil lewat `Bot::spawn_flash_action(...)`.
-3. **Callback `ExternalInterface` inbound (`Bot::on_flash_call`) wajib non-blocking**: tidak boleh mengunci atau memanggil balik Flash di dalamnya.
+1. **Ruffle `Player` runs only on its engine/main thread**: All `FlashHost::call` invocations from bot or plugin worker threads are marshaled onto the player's engine loop (`RuffleEvent::GrimliteFlashCall` on desktop `app/`, or `EngineMsg` on `headless/` and `android/`) and executed via `answer_flash_call` (`frontend/src/ruffle_host.rs`).
+2. **The engine/UI thread must never call Flash synchronously**: `RuffleFlashHost::call` explicitly rejects calls originating from `engine_thread` to prevent deadlocks. UI actions (Fast Travel, Loaders, etc.) must always be dispatched asynchronously via `Bot::spawn_flash_action(...)`.
+3. **Inbound `ExternalInterface` callbacks (`Bot::on_flash_call`) must be non-blocking**: They must not acquire blocking locks or call back into Flash synchronously during execution.

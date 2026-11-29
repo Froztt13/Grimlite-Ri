@@ -37,16 +37,20 @@ impl PluginsWindow {
         self.open || self.bot.plugins.any_window_open()
     }
 
+    pub fn toggle_open(&mut self) {
+        self.open = !self.open;
+        if self.open {
+            self.needs_scan = true;
+        }
+    }
+
     /// Renders quick items for the top navbar `Plugins` dropdown menu.
     pub fn menu_items(&mut self, ui: &mut Ui) {
         if ui
             .selectable_label(self.open, "Plugin Manager...")
             .clicked()
         {
-            self.open = !self.open;
-            if self.open {
-                self.needs_scan = true;
-            }
+            self.toggle_open();
             ui.close();
         }
 

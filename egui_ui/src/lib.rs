@@ -504,7 +504,9 @@ pub fn show_tab_bar(egui_ui: &mut Ui, tabs: &[TabDescriptor], active_id: u64) ->
                                             .strong()
                                             .color(theme::Palette::ACCENT_BRAND),
                                     )
-                                    .on_hover_text("Low Resource Mode active (Flash rendering paused)");
+                                    .on_hover_text(
+                                        "Low Resource Mode active (Flash rendering paused)",
+                                    );
                                 }
 
                                 if can_close {
@@ -819,309 +821,55 @@ impl GrimliteUi {
         if snap.logged_in && self.tools.accounts.open {
             self.tools.accounts.open = false;
         }
-        Panel::top("grimlite_nav_bar")
-            .exact_size(NAV_BAR_HEIGHT)
-            .show(egui_ui, |ui| {
+        if snap.logged_in {
+            self.sync_nav_map_cell_pad(&snap);
+        }
+
+        // Switch to wrapped / stacked layout when the window is too narrow for a single row.
+        let single_row_min_width = if snap.logged_in { 860.0 } else { 480.0 };
+
+        Panel::top("grimlite_nav_bar").show(egui_ui, |ui| {
+            let is_wide = ui.available_width() >= single_row_min_width;
+            if is_wide {
+                ui.set_min_height(NAV_BAR_HEIGHT - 8.0);
                 ui.horizontal_centered(|ui| {
-                    let brand = ui
-                        .add(
-                            egui::Label::new(
-                                RichText::new("Grimlite Ri")
-                                    .strong()
-                                    .color(Color32::from_rgb(230, 57, 70)),
-                            )
-                            .sense(egui::Sense::click()),
-                        )
-                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .on_hover_text("About Grimlite Ri");
-                    if brand.clicked() {
-                        self.show_about = !self.show_about;
-                    }
-                    ui.separator();
-
-                    if !snap.logged_in {
-                        if ui
-                            .selectable_label(self.tools.accounts.open, "Accounts")
-                            .on_hover_text("Open Account Manager (quick fill / direct login)")
-                            .clicked()
-                        {
-                            self.tools.accounts.open = !self.tools.accounts.open;
-                        }
-                        ui.separator();
-                    }
-
-                    if ui.selectable_label(self.show_bot_manager, "Bot").clicked() {
-                        self.show_bot_manager = !self.show_bot_manager;
-                    }
-
-                    ui.scope(|ui| {
-                        let inactive = &mut ui.visuals_mut().widgets.inactive;
-                        inactive.weak_bg_fill = Color32::TRANSPARENT;
-                        inactive.bg_fill = Color32::TRANSPARENT;
-                        inactive.bg_stroke = egui::Stroke::NONE;
-                        ui.menu_button("Tools", |ui| {
-                            self.tools.menu_items(ui);
-                        });
-                        ui.menu_button("Packets", |ui| {
-                            self.tools.packets_menu_items(ui);
-                        });
-                        ui.menu_button("Plugins", |ui| {
-                            self.tools.plugins_menu_items(ui);
-                        });
-                    });
-
-                    if ui
-                        .selectable_label(self.game_options.open, "Options")
-                        .clicked()
-                    {
-                        self.game_options.open = !self.game_options.open;
-                    }
-                    if ui.selectable_label(self.show_logs, "Logs").clicked() {
-                        self.show_logs = !self.show_logs;
-                    }
-
-                    ui.separator();
-
-                    ui.scope(|ui| {
-                        ui.spacing_mut().item_spacing.x = 2.0;
-                        let mut maid_on = self.bot.maid.is_running();
-                        if crate::theme::checkbox(ui, &mut maid_on, "")
-                            .on_hover_text("Start / Stop Maid")
-                            .changed()
-                        {
-                            self.bot.maid.toggle(self.bot.clone());
-                        }
-                        if ui
-                            .selectable_label(self.tools.maid.open, "Maid")
-                            .on_hover_text("Open Maid Remake window")
-                            .clicked()
-                        {
-                            self.tools.maid.open = !self.tools.maid.open;
-                        }
-                    });
-
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let snap = self.bot.player_snapshot();
-                        if !snap.logged_in {
-                            return;
-                        }
-
-                        ui.spacing_mut().item_spacing.x = 6.0;
-
-                        // Sync cell list & available pads automatically whenever player changes map, cell, or pad
-                        if !snap.map.is_empty() && snap.map != self.last_map_name {
-                            self.last_map_name = snap.map.clone();
-                            self.last_cell_name = snap.cell.clone();
-                            self.last_pad_name = snap.pad.clone();
-                            if !snap.cell.is_empty() {
-                                self.jump_cell = snap.cell.clone();
-                            }
-                            if !snap.pad.is_empty() {
-                                self.jump_pad = snap.pad.clone();
-                            }
-                            self.bot.refresh_map_cells();
-                        } else if !snap.cell.is_empty() && snap.cell != self.last_cell_name {
-                            self.last_cell_name = snap.cell.clone();
-                            self.last_pad_name = snap.pad.clone();
-                            self.jump_cell = snap.cell.clone();
-                            if !snap.pad.is_empty() {
-                                self.jump_pad = snap.pad.clone();
-                            }
-                            self.bot.refresh_available_pads();
-                        } else if !snap.pad.is_empty() && snap.pad != self.last_pad_name {
-                            self.last_pad_name = snap.pad.clone();
-                            self.jump_pad = snap.pad.clone();
-                        }
-
-                        // Uniform 22px height across all Quick Action buttons, dropdowns & toggles
-                        const QA_H: f32 = 22.0;
-                        ui.spacing_mut().interact_size.y = QA_H;
-
-                        if ui
-                            .add_sized([46.0, QA_H], egui::Button::new("Bank"))
-                            .clicked()
-                        {
-                            self.bot.spawn_flash_action("openBank", vec![]);
-                        }
-
-                        ui.separator();
-
-                        // Tightly grouped [Pad] [Cell] [x] jump controls
-                        ui.scope(|ui| {
-                            ui.spacing_mut().item_spacing.x = 3.0;
+                    self.show_nav_menu_items(ui, snap.logged_in);
+                    if snap.logged_in {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            const QA_H: f32 = 18.0;
                             ui.spacing_mut().interact_size.y = QA_H;
 
-                            // Refresh cells & jump to current cell/pad (`x` button in Grimlite-Li)
-                            if ui
-                                .add_sized([22.0, QA_H], egui::Button::new("x"))
-                                .on_hover_text("Refresh cells & re-sync current cell/pad")
-                                .clicked()
-                            {
-                                self.bot.refresh_map_cells();
-                                if !snap.cell.is_empty() {
-                                    self.jump_cell = snap.cell.clone();
-                                }
-                                if !snap.pad.is_empty() {
-                                    self.jump_pad = snap.pad.clone();
-                                }
-                                self.bot.spawn_flash_action(
-                                    "moveToCell",
-                                    vec![
-                                        FlashArg::from(self.jump_cell.as_str()),
-                                        FlashArg::from(self.jump_pad.as_str()),
-                                    ],
-                                );
-                            }
-
-                            // Cell dropdown (themed + mouse-wheel scroll cycling when closed)
-                            let cells = self.bot.state.cell_list();
-                            let mut cell_changed = false;
-                            let cell_resp = theme::dropdown_with_height(
-                                ui,
-                                "header_cell_cb",
-                                self.jump_cell.clone(),
-                                84.0,
-                                Some(340.0),
-                                |ui| {
-                                    for c in &cells {
-                                        if ui
-                                            .selectable_value(&mut self.jump_cell, c.clone(), c)
-                                            .changed()
-                                        {
-                                            cell_changed = true;
-                                        }
-                                    }
-                                },
-                            );
-                            if cell_resp.response.clicked() {
-                                self.bot.refresh_map_cells();
-                            }
-                            if cell_resp.inner.is_none() && cell_resp.response.hovered() {
-                                let scroll_y = ui.input(|i| i.smooth_scroll_delta.y);
-                                let scroll_id = egui::Id::new("header_cell_scroll_accum");
-                                if scroll_y.abs() > 0.0 {
-                                    if cells.is_empty() {
-                                        self.bot.refresh_map_cells();
-                                    } else {
-                                        let mut accum = ui
-                                            .ctx()
-                                            .data_mut(|d| d.get_temp::<f32>(scroll_id).unwrap_or(0.0));
-                                        accum += scroll_y;
-                                        const THRESHOLD: f32 = 12.0;
-                                        let step: isize = if accum <= -THRESHOLD {
-                                            accum = 0.0;
-                                            1
-                                        } else if accum >= THRESHOLD {
-                                            accum = 0.0;
-                                            -1
-                                        } else {
-                                            0
-                                        };
-                                        ui.ctx().data_mut(|d| d.insert_temp(scroll_id, accum));
-                                        if step != 0 {
-                                            let cur = cells
-                                                .iter()
-                                                .position(|c| c.eq_ignore_ascii_case(&self.jump_cell))
-                                                .unwrap_or(0) as isize;
-                                            let next = (cur + step)
-                                                .clamp(0, (cells.len() - 1) as isize)
-                                                as usize;
-                                            if cells[next] != self.jump_cell {
-                                                self.jump_cell = cells[next].clone();
-                                                cell_changed = true;
-                                            }
-                                        }
-                                    }
-                                }
-                            } else {
-                                ui.ctx().data_mut(|d| {
-                                    d.insert_temp(egui::Id::new("header_cell_scroll_accum"), 0.0_f32);
-                                });
-                            }
-                            if cell_changed {
-                                self.bot.smart_jump_to_cell(&self.jump_cell, &self.jump_pad);
-                            }
-
-                            // Pad dropdown (available/safe pads in current cell highlighted green)
-                            let avail_pads = self.bot.state.available_pads_snapshot();
-                            let mut pad_changed = false;
-                            let pad_resp = theme::dropdown(
-                                ui,
-                                "header_pad_cb",
-                                self.jump_pad.clone(),
-                                76.0,
-                                |ui| {
-                                    for &p in PADS {
-                                        let is_safe = avail_pads.contains(&p.to_ascii_lowercase());
-                                        let label = if is_safe {
-                                            RichText::new(p).color(theme::Palette::SUCCESS).strong()
-                                        } else {
-                                            RichText::new(p)
-                                        };
-                                        if ui
-                                            .selectable_value(
-                                                &mut self.jump_pad,
-                                                p.to_string(),
-                                                label,
-                                            )
-                                            .changed()
-                                        {
-                                            pad_changed = true;
-                                        }
-                                    }
-                                },
-                            );
-                            if pad_resp.response.clicked() {
-                                self.bot.refresh_available_pads();
-                            }
-                            if pad_changed {
-                                let target_cell = if self.jump_cell.is_empty() {
-                                    snap.cell.as_str()
-                                } else {
-                                    self.jump_cell.as_str()
-                                };
-                                self.bot.spawn_flash_action(
-                                    "moveToCell",
-                                    vec![
-                                        FlashArg::from(target_cell),
-                                        FlashArg::from(self.jump_pad.as_str()),
-                                    ],
-                                );
-                            }
+                            self.show_nav_bank_button(ui, QA_H);
+                            ui.separator();
+                            self.show_nav_cell_pad_controls(ui, &snap, QA_H);
+                            ui.separator();
+                            self.show_nav_bot_toggles(ui, true);
                         });
-
-                        ui.separator();
-
-                        // Auto Attack toggle button
-                        let aa_on = self.bot.auto_attack.is_running();
-                        if theme::toggle_button(ui, aa_on, true, "Auto Attack", "Auto Attack", None)
-                            .clicked()
-                        {
-                            self.bot.auto_attack.toggle(self.bot.clone());
-                        }
-
-                        // Start Bot toggle button
-                        let bot_running = self.bot.runner.is_running();
-                        let has_cmds = !self.bot.runner.config().commands.is_empty();
-                        if theme::toggle_button(
-                            ui,
-                            bot_running,
-                            bot_running || has_cmds,
-                            "Start Bot",
-                            "Botting",
-                            None,
-                        )
-                        .clicked()
-                        {
-                            if bot_running {
-                                self.bot.stop_bot();
-                            } else {
-                                self.bot.start_bot();
-                            }
-                        }
-                    });
+                    }
                 });
-            });
+            } else {
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    ui.horizontal_wrapped(|ui| {
+                        self.show_nav_menu_items(ui, snap.logged_in);
+                    });
+                    if snap.logged_in {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            const QA_H: f32 = 22.0;
+                            ui.spacing_mut().interact_size.y = QA_H;
+
+                            self.show_nav_bot_toggles(ui, false);
+                            ui.separator();
+                            self.show_nav_cell_pad_controls(ui, &snap, QA_H);
+                            ui.separator();
+                            self.show_nav_bank_button(ui, QA_H);
+                        });
+                    }
+                });
+            }
+        });
 
         let hotkey_effects = self.tools.show(ctx);
         if hotkey_effects.toggle_bot_manager {
@@ -1341,6 +1089,294 @@ impl GrimliteUi {
             },
         );
         self.show_about = open;
+    }
+
+    fn show_nav_menu_items(&mut self, ui: &mut Ui, logged_in: bool) {
+        let brand = ui
+            .add(
+                egui::Label::new(
+                    RichText::new("Grimlite Ri")
+                        .strong()
+                        .color(Color32::from_rgb(230, 57, 70)),
+                )
+                .sense(egui::Sense::click()),
+            )
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text("About Grimlite Ri");
+        if brand.clicked() {
+            self.show_about = !self.show_about;
+        }
+        ui.separator();
+
+        if !logged_in {
+            if ui
+                .selectable_label(self.tools.accounts.open, "Accounts")
+                .on_hover_text("Open Account Manager (quick fill / direct login)")
+                .clicked()
+            {
+                self.tools.accounts.open = !self.tools.accounts.open;
+            }
+            ui.separator();
+        }
+
+        if ui.selectable_label(self.show_bot_manager, "Bot").clicked() {
+            self.show_bot_manager = !self.show_bot_manager;
+        }
+
+        ui.scope(|ui| {
+            let inactive = &mut ui.visuals_mut().widgets.inactive;
+            inactive.weak_bg_fill = Color32::TRANSPARENT;
+            inactive.bg_fill = Color32::TRANSPARENT;
+            inactive.bg_stroke = egui::Stroke::NONE;
+            ui.menu_button("Tools", |ui| {
+                self.tools.menu_items(ui);
+                if ui.selectable_label(self.show_logs, "Logs").clicked() {
+                    self.show_logs = !self.show_logs;
+                    ui.close();
+                }
+            });
+            ui.menu_button("Packets", |ui| {
+                self.tools.packets_menu_items(ui);
+            });
+            ui.menu_button("Plugins", |ui| {
+                self.tools.plugins_menu_items(ui);
+            });
+        });
+
+        if ui
+            .selectable_label(self.game_options.open, "Options")
+            .clicked()
+        {
+            self.game_options.open = !self.game_options.open;
+        }
+
+        ui.separator();
+
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            let mut maid_on = self.bot.maid.is_running();
+            if crate::theme::checkbox(ui, &mut maid_on, "")
+                .on_hover_text("Start / Stop Maid")
+                .changed()
+            {
+                self.bot.maid.toggle(self.bot.clone());
+            }
+            if ui
+                .selectable_label(self.tools.maid.open, "Maid")
+                .on_hover_text("Open Maid Remake window")
+                .clicked()
+            {
+                self.tools.maid.open = !self.tools.maid.open;
+            }
+        });
+    }
+
+    fn sync_nav_map_cell_pad(&mut self, snap: &grimlite_bot::state::PlayerSnapshot) {
+        if !snap.map.is_empty() && snap.map != self.last_map_name {
+            self.last_map_name = snap.map.clone();
+            self.last_cell_name = snap.cell.clone();
+            self.last_pad_name = snap.pad.clone();
+            if !snap.cell.is_empty() {
+                self.jump_cell = snap.cell.clone();
+            }
+            if !snap.pad.is_empty() {
+                self.jump_pad = snap.pad.clone();
+            }
+            self.bot.refresh_map_cells();
+        } else if !snap.cell.is_empty() && snap.cell != self.last_cell_name {
+            self.last_cell_name = snap.cell.clone();
+            self.last_pad_name = snap.pad.clone();
+            self.jump_cell = snap.cell.clone();
+            if !snap.pad.is_empty() {
+                self.jump_pad = snap.pad.clone();
+            }
+            self.bot.refresh_available_pads();
+        } else if !snap.pad.is_empty() && snap.pad != self.last_pad_name {
+            self.last_pad_name = snap.pad.clone();
+            self.jump_pad = snap.pad.clone();
+        }
+    }
+
+    fn show_nav_bank_button(&self, ui: &mut Ui, qa_h: f32) {
+        if ui
+            .add_sized([46.0, qa_h], egui::Button::new("Bank"))
+            .clicked()
+        {
+            self.bot.spawn_flash_action("openBank", vec![]);
+        }
+    }
+
+    fn show_nav_bot_toggles(&self, ui: &mut Ui, rtl: bool) {
+        let order = if rtl { [false, true] } else { [true, false] };
+        for is_start_bot in order {
+            if is_start_bot {
+                let bot_running = self.bot.runner.is_running();
+                let has_cmds = !self.bot.runner.config().commands.is_empty();
+                if theme::toggle_button(
+                    ui,
+                    bot_running,
+                    bot_running || has_cmds,
+                    "Start Bot",
+                    "Botting",
+                    None,
+                )
+                .clicked()
+                {
+                    if bot_running {
+                        self.bot.stop_bot();
+                    } else {
+                        self.bot.start_bot();
+                    }
+                }
+            } else {
+                let aa_on = self.bot.auto_attack.is_running();
+                if theme::toggle_button(ui, aa_on, true, "Auto Attack", "Auto Attack", None)
+                    .clicked()
+                {
+                    self.bot.auto_attack.toggle(self.bot.clone());
+                }
+            }
+        }
+    }
+
+    fn show_nav_cell_pad_controls(
+        &mut self,
+        ui: &mut Ui,
+        snap: &grimlite_bot::state::PlayerSnapshot,
+        qa_h: f32,
+    ) {
+        // Tightly grouped [Pad] [Cell] [x] jump controls
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.x = 3.0;
+            ui.spacing_mut().interact_size.y = qa_h;
+
+            // Refresh cells & jump to current cell/pad (`x` button in Grimlite-Li)
+            if ui
+                .add_sized([22.0, qa_h], egui::Button::new("x"))
+                .on_hover_text("Refresh cells & re-sync current cell/pad")
+                .clicked()
+            {
+                self.bot.refresh_map_cells();
+                if !snap.cell.is_empty() {
+                    self.jump_cell = snap.cell.clone();
+                }
+                if !snap.pad.is_empty() {
+                    self.jump_pad = snap.pad.clone();
+                }
+                self.bot.spawn_flash_action(
+                    "moveToCell",
+                    vec![
+                        FlashArg::from(self.jump_cell.as_str()),
+                        FlashArg::from(self.jump_pad.as_str()),
+                    ],
+                );
+            }
+
+            // Cell dropdown (themed + mouse-wheel scroll cycling when closed)
+            let cells = self.bot.state.cell_list();
+            let mut cell_changed = false;
+            let cell_resp = theme::dropdown_with_height(
+                ui,
+                "header_cell_cb",
+                self.jump_cell.clone(),
+                84.0,
+                Some(340.0),
+                |ui| {
+                    for c in &cells {
+                        if ui
+                            .selectable_value(&mut self.jump_cell, c.clone(), c)
+                            .changed()
+                        {
+                            cell_changed = true;
+                        }
+                    }
+                },
+            );
+            if cell_resp.response.clicked() {
+                self.bot.refresh_map_cells();
+            }
+            if cell_resp.inner.is_none() && cell_resp.response.hovered() {
+                let scroll_y = ui.input(|i| i.smooth_scroll_delta.y);
+                let scroll_id = egui::Id::new("header_cell_scroll_accum");
+                if scroll_y.abs() > 0.0 {
+                    if cells.is_empty() {
+                        self.bot.refresh_map_cells();
+                    } else {
+                        let mut accum = ui
+                            .ctx()
+                            .data_mut(|d| d.get_temp::<f32>(scroll_id).unwrap_or(0.0));
+                        accum += scroll_y;
+                        const THRESHOLD: f32 = 12.0;
+                        let step: isize = if accum <= -THRESHOLD {
+                            accum = 0.0;
+                            1
+                        } else if accum >= THRESHOLD {
+                            accum = 0.0;
+                            -1
+                        } else {
+                            0
+                        };
+                        ui.ctx().data_mut(|d| d.insert_temp(scroll_id, accum));
+                        if step != 0 {
+                            let cur = cells
+                                .iter()
+                                .position(|c| c.eq_ignore_ascii_case(&self.jump_cell))
+                                .unwrap_or(0) as isize;
+                            let next = (cur + step).clamp(0, (cells.len() - 1) as isize) as usize;
+                            if cells[next] != self.jump_cell {
+                                self.jump_cell = cells[next].clone();
+                                cell_changed = true;
+                            }
+                        }
+                    }
+                }
+            } else {
+                ui.ctx().data_mut(|d| {
+                    d.insert_temp(egui::Id::new("header_cell_scroll_accum"), 0.0_f32);
+                });
+            }
+            if cell_changed {
+                self.bot.smart_jump_to_cell(&self.jump_cell, &self.jump_pad);
+            }
+
+            // Pad dropdown (available/safe pads in current cell highlighted green)
+            let avail_pads = self.bot.state.available_pads_snapshot();
+            let mut pad_changed = false;
+            let pad_resp =
+                theme::dropdown(ui, "header_pad_cb", self.jump_pad.clone(), 76.0, |ui| {
+                    for &p in PADS {
+                        let is_safe = avail_pads.contains(&p.to_ascii_lowercase());
+                        let label = if is_safe {
+                            RichText::new(p).color(theme::Palette::SUCCESS).strong()
+                        } else {
+                            RichText::new(p)
+                        };
+                        if ui
+                            .selectable_value(&mut self.jump_pad, p.to_string(), label)
+                            .changed()
+                        {
+                            pad_changed = true;
+                        }
+                    }
+                });
+            if pad_resp.response.clicked() {
+                self.bot.refresh_available_pads();
+            }
+            if pad_changed {
+                let target_cell = if self.jump_cell.is_empty() {
+                    snap.cell.as_str()
+                } else {
+                    self.jump_cell.as_str()
+                };
+                self.bot.spawn_flash_action(
+                    "moveToCell",
+                    vec![
+                        FlashArg::from(target_cell),
+                        FlashArg::from(self.jump_pad.as_str()),
+                    ],
+                );
+            }
+        });
     }
 
     fn show_logs_window(&mut self, ctx: &Context) {

@@ -31,6 +31,7 @@ pub enum MobileFlyout {
     QuickActions,
     Tools,
     Packets,
+    Plugins,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,8 +43,8 @@ enum MobileIcon {
     Swords,
     Tools,
     Packets,
+    Plugins,
     Sliders,
-    Terminal,
     CollapseLeft,
 }
 
@@ -287,11 +288,14 @@ impl GrimliteUi {
             || self.tools.travels.open
             || self.tools.loaders.open
             || self.tools.hotkeys.open
-            || self.tools.cosmetics.open;
+            || self.tools.cosmetics.open
+            || self.show_logs;
         let packets_open = self.mobile_flyout == Some(MobileFlyout::Packets)
             || self.tools.packets.show_logger
             || self.tools.packets.show_spammer
             || self.tools.packets.show_tamperer;
+        let plugins_open =
+            self.mobile_flyout == Some(MobileFlyout::Plugins) || self.tools.plugins.has_open_window();
 
         ui.spacing_mut().item_spacing.y = 4.0;
 
@@ -357,7 +361,7 @@ impl GrimliteUi {
 
         rail_divider(ui);
 
-        // Main menu order (mirrors desktop navbar): Bot, Tools, Packets, Options, Logs, Maid
+        // Main menu order (mirrors desktop navbar): Bot, Tools, Packets, Plugins, Options, Maid
 
         // 4. Bot Manager
         if rail_icon_button(
@@ -376,7 +380,7 @@ impl GrimliteUi {
             self.show_bot_manager = !self.show_bot_manager;
         }
 
-        // 5. Tools Menu (Fast Travel, Loaders, Hotkeys, Cosmetics)
+        // 5. Tools Menu (Fast Travel, Loaders, Hotkeys, Cosmetics, Logs)
         if rail_icon_button(
             ui,
             MobileIcon::Tools,
@@ -404,7 +408,21 @@ impl GrimliteUi {
             self.toggle_flyout(MobileFlyout::Packets);
         }
 
-        // 7. Game Options (FPS, Walk Speed, Lag Killer, Hide Players, Disable FX)
+        // 7. Plugins Menu (Plugin Manager & loaded Lua plugin windows)
+        if rail_icon_button(
+            ui,
+            MobileIcon::Plugins,
+            ButtonTone::Standard { open: plugins_open },
+            None,
+            None,
+            "Plugins",
+        )
+        .clicked()
+        {
+            self.toggle_flyout(MobileFlyout::Plugins);
+        }
+
+        // 8. Game Options (FPS, Walk Speed, Lag Killer, Hide Players, Disable FX)
         if rail_icon_button(
             ui,
             MobileIcon::Sliders,
@@ -419,23 +437,6 @@ impl GrimliteUi {
         {
             self.mobile_flyout = None;
             self.game_options.open = !self.game_options.open;
-        }
-
-        // 8. Debug Logs
-        if rail_icon_button(
-            ui,
-            MobileIcon::Terminal,
-            ButtonTone::Standard {
-                open: self.show_logs,
-            },
-            None,
-            None,
-            "Debug Logs",
-        )
-        .clicked()
-        {
-            self.mobile_flyout = None;
-            self.show_logs = !self.show_logs;
         }
 
         // 9. Maid Remake
@@ -498,6 +499,7 @@ impl GrimliteUi {
             MobileFlyout::QuickActions => 44.0,
             MobileFlyout::Tools => 152.0,
             MobileFlyout::Packets => 186.0,
+            MobileFlyout::Plugins => 220.0,
         };
         let screen = ctx.content_rect();
         let max_y = (screen.bottom() - 220.0).max(8.0);
@@ -508,6 +510,7 @@ impl GrimliteUi {
             MobileFlyout::QuickActions => "grimlite_flyout_quick",
             MobileFlyout::Tools => "grimlite_flyout_tools",
             MobileFlyout::Packets => "grimlite_flyout_packets",
+            MobileFlyout::Plugins => "grimlite_flyout_plugins",
         };
 
         let frame = Frame::new()
@@ -925,9 +928,45 @@ impl GrimliteUi {
                         self.tools.cosmetics.open = !self.tools.cosmetics.open;
                         close_flyout = true;
                     }
-                    if flyout_menu_row(ui, "Lua Plugins", self.tools.plugins.open).clicked() {
-                        self.tools.plugins.open = !self.tools.plugins.open;
+                    if flyout_menu_row(ui, "Logs", self.show_logs).clicked() {
+                        self.show_logs = !self.show_logs;
                         close_flyout = true;
+                    }
+                }
+
+                MobileFlyout::Plugins => {
+                    ui.set_width(204.0);
+                    ui.label(
+                        RichText::new("Plugins")
+                            .size(12.5)
+                            .strong()
+                            .color(Color32::WHITE),
+                    );
+                    ui.add_space(4.0);
+                    ui.spacing_mut().item_spacing.y = 3.0;
+
+                    if flyout_menu_row(ui, "Plugin Manager...", self.tools.plugins.open).clicked() {
+                        self.tools.plugins.toggle_open();
+                        close_flyout = true;
+                    }
+
+                    let loaded: Vec<_> = self
+                        .bot
+                        .plugins
+                        .list_entries()
+                        .into_iter()
+                        .filter(|e| e.loaded && e.has_ui)
+                        .collect();
+                    if !loaded.is_empty() {
+                        ui.separator();
+                        for entry in loaded {
+                            if flyout_menu_row(ui, &entry.meta.name, entry.window_open).clicked() {
+                                self.bot
+                                    .plugins
+                                    .set_window_open(&entry.id, !entry.window_open);
+                                close_flyout = true;
+                            }
+                        }
                     }
                 }
 
@@ -1360,19 +1399,13 @@ fn paint_mobile_icon(painter: &egui::Painter, icon: MobileIcon, c: Pos2, color: 
             }
         }
 
-        MobileIcon::Terminal => {
-            // Terminal window (`>_`)
-            let box_rect = Rect::from_min_max(pos2(c.x - 6.2, c.y - 5.0), pos2(c.x + 6.2, c.y + 5.0));
-            painter.rect_stroke(box_rect, CornerRadius::same(2), s, StrokeKind::Inside);
-            painter.add(Shape::line(
-                vec![
-                    pos2(c.x - 3.6, c.y - 2.0),
-                    pos2(c.x - 1.0, c.y),
-                    pos2(c.x - 3.6, c.y + 2.0),
-                ],
-                s,
-            ));
-            painter.line_segment([pos2(c.x + 0.5, c.y + 2.2), pos2(c.x + 3.8, c.y + 2.2)], s);
+        MobileIcon::Plugins => {
+            // Plug / addon module icon (`plug-2` style)
+            let body = Rect::from_min_max(pos2(c.x - 4.2, c.y - 1.5), pos2(c.x + 4.2, c.y + 4.5));
+            painter.rect_stroke(body, CornerRadius::same(2), s, StrokeKind::Inside);
+            painter.line_segment([pos2(c.x - 2.2, c.y - 5.5), pos2(c.x - 2.2, c.y - 1.5)], s);
+            painter.line_segment([pos2(c.x + 2.2, c.y - 5.5), pos2(c.x + 2.2, c.y - 1.5)], s);
+            painter.line_segment([pos2(c.x, c.y + 4.5), pos2(c.x, c.y + 6.5)], s);
         }
 
         MobileIcon::CollapseLeft => {
