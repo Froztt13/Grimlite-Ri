@@ -1248,6 +1248,7 @@ mod runtime {
                 let id_changed = entry.id != t.id;
                 entry.id = t.id;
                 entry.bot_running = bot_running;
+                entry.low_resource = t.bot.options.is_low_resource_mode();
                 t.bot.read_player(|snap| {
                     let prev_logged_in = entry.logged_in;
                     entry.logged_in = snap.logged_in;
@@ -1278,6 +1279,7 @@ mod runtime {
                     label,
                     logged_in,
                     bot_running,
+                    low_resource: t.bot.options.is_low_resource_mode(),
                 });
             }
         }
@@ -1444,6 +1446,15 @@ mod runtime {
                     tab_switched = true;
                 }
             }
+            TabBarAction::ToggleLowResource(id) => {
+                if let Some(tab) = tabs.iter().find(|t| t.id == id) {
+                    let cur = tab.bot.options.is_low_resource_mode();
+                    tab.bot.options.set_low_resource_mode(!cur);
+                    if cur {
+                        *needs_game_render = true;
+                    }
+                }
+            }
             _ => {}
         }
 
@@ -1573,6 +1584,7 @@ mod runtime {
                     // Blit active game texture opaquely (`BlendState::REPLACE`) into its viewport!
                     // Read-only renderer borrow: no need to swap thread-local `segments` via TabPlayerGuard.
                     if let Some(tab) = tabs.get(*active_idx)
+                        && !tab.bot.options.is_low_resource_mode()
                         && let Ok(p) = tab.player.try_lock()
                         && let Some(movie) = <dyn std::any::Any>::downcast_ref::<
                             WgpuRenderBackend<GpuTextureTarget>,
@@ -2207,7 +2219,10 @@ mod runtime {
                             let til_next = p.time_til_next_frame();
                             next_frame = now + til_next;
 
-                            if (ran_frames > 0 && p.needs_render()) || needs_game_render {
+                            let low_resource = tab.bot.options.is_low_resource_mode();
+                            if !low_resource
+                                && ((ran_frames > 0 && p.needs_render()) || needs_game_render)
+                            {
                                 // `Player::time_til_next_frame()` returns `min(frame_remaining, time_til_next_timer)`.
                                 // When an AQW AS3 `Timer` is due within half a frame, `til_next` is small even
                                 // though `frame_accumulator == 0`! Guard against false-positive behind skips.

@@ -194,6 +194,7 @@ impl RuffleGui {
                     label,
                     logged_in: snap.logged_in,
                     bot_running,
+                    low_resource: bot.options.is_low_resource_mode(),
                 }
             })
             .collect();
@@ -323,6 +324,21 @@ impl RuffleGui {
         self.context_menu.is_some()
     }
 
+    /// Whether the active tab has Low Resource Mode enabled (Flash rendering suspended).
+    pub fn is_active_tab_low_resource(&self) -> bool {
+        self.tab_uis
+            .get(&self.active_tab_id)
+            .is_some_and(grimlite_egui::GrimliteUi::is_low_resource_mode)
+    }
+
+    /// Toggles Low Resource Mode (Flash rendering suspended) for a specific account tab.
+    pub fn toggle_tab_low_resource(&mut self, tab_id: u64) {
+        if let Some((_, bot)) = self.tab_bots.iter().find(|(id, _)| *id == tab_id) {
+            let cur = bot.options.is_low_resource_mode();
+            bot.options.set_low_resource_mode(!cur);
+        }
+    }
+
     /// Whether an interactive UI window, dialog, prompt, or dropdown popup is currently open.
     /// Static top chrome (`TabBar` + `NavBar`) alone does not need unthrottled repaints when
     /// events occur inside the Flash game area.
@@ -332,6 +348,7 @@ impl RuffleGui {
             .get(&self.active_tab_id)
             .is_some_and(grimlite_egui::GrimliteUi::has_open_window);
         active_open
+            || self.is_active_tab_low_resource()
             || !self.prompts.is_empty()
             || self.context_menu.is_some()
             || egui::Popup::is_any_open(ctx)

@@ -658,11 +658,14 @@ impl GuiController {
             pixels_per_point: scale_factor,
         };
 
+        let low_resource = self.gui.is_active_tab_low_resource();
+
         // (From upstream.) Debug tools draw over the movie and can modify it. While any of
         // them is open, show that right away, instead of waiting for the movie to render on
         // its own. This happens after updating the GUI, so that the changes made in this pass
         // are visible.
-        if let Some(player) = player.as_deref_mut()
+        if !low_resource
+            && let Some(player) = player.as_deref_mut()
             && player.debug_ui().has_open_windows()
         {
             player.render();
@@ -672,7 +675,10 @@ impl GuiController {
         // for as long as the movie's target can't have changed (a resize, a new movie), so
         // that asking for it doesn't wait for the picture being recorded (see
         // `ruffle_render_wgpu::render_thread`).
-        let movie = player.as_deref_mut().and_then(|player| {
+        let movie = if low_resource {
+            None
+        } else {
+            player.as_deref_mut().and_then(|player| {
             use ruffle_render_wgpu::render_thread;
             let fresh = |player: &mut Player| {
                 render_thread::with_wgpu_backend(
@@ -694,7 +700,8 @@ impl GuiController {
                 self.movie_binds = Some((state, binds));
             }
             self.movie_binds.as_ref().map(|(_, binds)| binds.clone())
-        });
+            })
+        };
         let frame = GuiFrame {
             primitives: clipped_primitives,
             textures_delta: full_output.textures_delta,
@@ -779,6 +786,17 @@ impl GuiController {
     /// AQW build: see `RuffleGui::show_notice`.
     pub fn show_notice(&mut self, notice: crate::mugetsu::Notice) {
         self.gui.show_notice(notice);
+        self.window.request_redraw();
+    }
+
+    /// Whether the active tab has Low Resource Mode enabled (Flash rendering suspended).
+    pub fn is_active_tab_low_resource(&self) -> bool {
+        self.gui.is_active_tab_low_resource()
+    }
+
+    /// Toggles Low Resource Mode (Flash rendering suspended) for a specific account tab.
+    pub fn toggle_tab_low_resource(&mut self, tab_id: u64) {
+        self.gui.toggle_tab_low_resource(tab_id);
         self.window.request_redraw();
     }
 

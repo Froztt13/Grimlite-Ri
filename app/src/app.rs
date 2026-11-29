@@ -873,7 +873,10 @@ impl MainWindow {
                     } else {
                         self.frame_since_render
                     };
-                    if new_picture_due || !player.is_playing() || extra_renders_enabled() {
+                    let low_resource = self.gui.is_active_tab_low_resource();
+                    if !low_resource
+                        && (new_picture_due || !player.is_playing() || extra_renders_enabled())
+                    {
                         let replayed_before = ruffle_core::interpolation_replay::stats()[1];
                         player.render();
                         rendered_movie = true;
@@ -1604,13 +1607,27 @@ impl MainWindow {
                     }
                 }
             }
+            let low_resource = self.gui.is_active_tab_low_resource();
             // This runs after every batch of OS events (so ~1000 times a second while a
-            // gaming mouse moves); only hit-test when a movie frame is actually due.
-            if self.next_frame_time.is_none_or(|t| new_time >= t) {
+            // gaming mouse moves); only hit-test when a movie frame is actually due, and skip
+            // Flash mouse hit-testing completely while Low Resource Mode is active.
+            if !low_resource && self.next_frame_time.is_none_or(|t| new_time >= t) {
                 self.flush_mouse_move();
             }
             let dt = FloatDuration::from_std(new_time.duration_since(self.time));
-            if dt.as_millis() > 0.0 {
+            // In Low Resource Mode, throttle Flash AVM2 ticks to a lean 10 FPS (100ms) cadence
+            // matching headless/background tabs — bots, Maid, Auto Attack & sockets stay 100% active.
+            let should_tick = if low_resource {
+                dt.as_millis() >= 100.0
+            } else {
+                dt.as_millis() > 0.0
+            };
+            if should_tick {
+                let tick_dt = if low_resource {
+                    FloatDuration::from_millis(dt.as_millis().min(250.0))
+                } else {
+                    dt
+                };
                 self.time = new_time;
                 let perf = &mut self.perf;
                 let frame_since_render = &mut self.frame_since_render;
@@ -1622,7 +1639,7 @@ impl MainWindow {
                     let timers_before = ruffle_render_wgpu::perf_counters::timers::snapshot();
                     // AQW build (testing).
                     test_hooks.tick(new_time, &mut player);
-                    player.tick(dt);
+                    player.tick(tick_dt);
                     if player.frames_run() != frames_before {
                         *frame_since_render = true;
                         let frame_ms = new_time.elapsed().as_secs_f64() * 1000.0;
@@ -1675,10 +1692,17 @@ impl MainWindow {
                         crate::mugetsu::test_restart_tick(events);
                         crate::mugetsu::test_mouse_tick(&mut player);
                     }
-                    new_time + player.time_til_next_frame()
+                    if low_resource {
+                        new_time + Duration::from_millis(100)
+                    } else {
+                        new_time + player.time_til_next_frame()
+                    }
                 });
                 // Keep all background account tabs ticking (sockets, bots, Maid) without GPU rendering.
                 self.player.tick_background_tabs(dt);
+                self.check_redraw();
+            } else {
+                // Still check for GUI redraws (e.g. clicking "Restore Flash Rendering") while throttled.
                 self.check_redraw();
             }
             self.pace_interpolation();
@@ -2043,12 +2067,17 @@ impl MainWindow {
         // made Ruffle redraw the same frame 2-9x per frame interval; in combat those extra
         // draws cost the main thread the time the next frame needed. A paused movie still
         // redraws on demand.
-        let player_needs_render = player
-            .map(|p| {
-                p.needs_render()
-                    && (self.frame_since_render || !p.is_playing() || extra_renders_enabled())
-            })
-            .unwrap_or_default();
+        let low_resource = self.gui.is_active_tab_low_resource();
+        let player_needs_render = if low_resource {
+            false
+        } else {
+            player
+                .map(|p| {
+                    p.needs_render()
+                        && (self.frame_since_render || !p.is_playing() || extra_renders_enabled())
+                })
+                .unwrap_or_default()
+        };
         // AQW build: egui asks for a repaint on every mouse move. Each repaint presents, and
         // presenting faster than the monitor refreshes blocks the main thread, so moving the
         // mouse made frames late. With the menu bar hidden there is usually nothing to update,
@@ -2344,6 +2373,10 @@ impl ApplicationHandler<RuffleEvent> for App {
                     }
                     grimlite_egui::TabBarAction::Close(tab_id) => {
                         main_window.gui.close_tab(&mut main_window.player, tab_id);
+                        true
+                    }
+                    grimlite_egui::TabBarAction::ToggleLowResource(tab_id) => {
+                        main_window.gui.toggle_tab_low_resource(tab_id);
                         true
                     }
                     grimlite_egui::TabBarAction::None => false,

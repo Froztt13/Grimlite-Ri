@@ -126,6 +126,7 @@ impl Default for BotOptions {
 pub struct OptionsStore {
     inner: RwLock<BotOptions>,
     live_without_starting: AtomicBool,
+    low_resource_mode: AtomicBool,
     pre_bot_hide_players: AtomicBool,
     bot_enabled_hide_players: AtomicBool,
 }
@@ -151,6 +152,15 @@ impl OptionsStore {
 
     pub fn set_live_without_starting(&self, enabled: bool) {
         self.live_without_starting.store(enabled, Ordering::Release);
+    }
+
+    /// Whether Flash rendering is suspended for this tab (headless-style low resource mode).
+    pub fn is_low_resource_mode(&self) -> bool {
+        self.low_resource_mode.load(Ordering::Acquire)
+    }
+
+    pub fn set_low_resource_mode(&self, enabled: bool) {
+        self.low_resource_mode.store(enabled, Ordering::Release);
     }
 
     /// Returns `true` if any active runtime gameplay toggle is enabled (for UI badge dot).

@@ -148,6 +148,7 @@ impl GrimliteUi {
             self.show_bot_manager = !self.show_bot_manager;
         }
 
+        self.game_options.show_low_resource_overlay(ctx);
         if self.show_about {
             self.show_about_window(ctx);
         }
@@ -156,9 +157,7 @@ impl GrimliteUi {
             self.bot_manager.show(ctx, &mut open);
             self.show_bot_manager = open;
         }
-        if self.show_options {
-            self.show_options_window(ctx);
-        }
+        self.game_options.show(ctx);
         if self.show_logs {
             self.show_logs_window(ctx);
         }
@@ -410,7 +409,7 @@ impl GrimliteUi {
             ui,
             MobileIcon::Sliders,
             ButtonTone::Standard {
-                open: self.show_options,
+                open: self.game_options.open,
             },
             opts_active.then_some(Palette::BORDER_FOCUS),
             None,
@@ -419,7 +418,7 @@ impl GrimliteUi {
         .clicked()
         {
             self.mobile_flyout = None;
-            self.show_options = !self.show_options;
+            self.game_options.open = !self.game_options.open;
         }
 
         // 8. Debug Logs
