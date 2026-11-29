@@ -2311,6 +2311,7 @@ dependencies = [
 name = "grimlite_egui"
 version = "0.1.0"
 dependencies = [
+ "arboard",
  "egui",
  "grimlite_bot",
  "image",

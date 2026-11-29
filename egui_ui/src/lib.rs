@@ -5,6 +5,7 @@ pub mod command_editor;
 pub mod maid;
 pub mod mobile;
 pub mod system;
+pub mod text_menu;
 pub mod theme;
 pub mod tools;
 
@@ -64,17 +65,17 @@ pub enum MobileRenderPreset {
 impl MobileRenderPreset {
     pub fn from_u8(v: u8) -> Self {
         match v {
-            0 => Self::Native,
+            1 => Self::Balanced660p,
             2 => Self::Fast540p,
-            _ => Self::Balanced660p,
+            _ => Self::Native,
         }
     }
 
     pub fn from_str_tag(s: &str) -> Self {
         match s.trim().to_ascii_lowercase().as_str() {
-            "native" | "full" => Self::Native,
+            "balanced" | "660p" => Self::Balanced660p,
             "fast" | "540p" => Self::Fast540p,
-            _ => Self::Balanced660p,
+            _ => Self::Native,
         }
     }
 
@@ -118,7 +119,7 @@ impl MobilePerfState {
             .unwrap_or(MobileGraphicsApi::Auto);
         let render_preset = std::fs::read_to_string(data_dir.join("render_preset.txt"))
             .map(|s| MobileRenderPreset::from_str_tag(&s))
-            .unwrap_or(MobileRenderPreset::Balanced660p);
+            .unwrap_or(MobileRenderPreset::Native);
         let show_fps = data_dir.join("show_fps.txt").exists();
         Arc::new(Self {
             data_dir,
@@ -1030,6 +1031,7 @@ impl GrimliteUi {
             self.show_logs_window(ctx);
         }
         self.show_staff_alert_window(ctx);
+        text_menu::show(ctx);
     }
 
     pub(crate) fn show_staff_alert_window(&mut self, ctx: &Context) {

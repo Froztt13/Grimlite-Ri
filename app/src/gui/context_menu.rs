@@ -137,33 +137,39 @@ impl ContextMenu {
                 Frame::new()
                     .fill(PANEL)
                     .stroke(Stroke::new(1.0, EDGE))
-                    .corner_radius(CornerRadius::same((12.0 * z) as u8))
+                    .corner_radius(CornerRadius::same((8.0 * z) as u8))
                     .inner_margin(Margin::same((10.0 * z) as i8))
                     .shadow(Shadow {
                         offset: [0, (6.0 * z) as i8],
-                        blur: (24.0 * z) as u8,
+                        blur: (20.0 * z) as u8,
                         spread: 0,
-                        color: Color32::from_black_alpha(140),
+                        color: Color32::from_black_alpha(150),
                     })
                     .show(ui, |ui| {
                         ui.set_width(WIDTH * z);
                         ui.spacing_mut().item_spacing = vec2(0.0, 2.0 * z);
 
-                        // Header.
+                        // Grimlite Ri header with crimson brand accent bar
                         let (rect, _) =
                             ui.allocate_exact_size(vec2(WIDTH * z, 24.0 * z), Sense::hover());
+                        let bar = Rect::from_min_size(
+                            pos2(rect.left() + 4.0 * z, rect.center().y - 7.0 * z),
+                            vec2(3.0 * z, 14.0 * z),
+                        );
+                        ui.painter()
+                            .rect_filled(bar, CornerRadius::same(2), ACCENT);
                         ui.painter().text(
-                            pos2(rect.left() + 4.0 * z, rect.center().y),
+                            pos2(rect.left() + 13.0 * z, rect.center().y),
                             Align2::LEFT_CENTER,
                             "Grimlite Ri",
-                            FontId::proportional(16.0 * z),
+                            FontId::proportional(15.0 * z),
                             TEXT,
                         );
                         ui.painter().text(
                             pos2(rect.right() - 4.0 * z, rect.center().y),
                             Align2::RIGHT_CENTER,
-                            format!("v{}", crate::mugetsu::VERSION),
-                            FontId::proportional(12.0 * z),
+                            format!("v{}", env!("CARGO_PKG_VERSION")),
+                            FontId::proportional(11.5 * z),
                             MUTED,
                         );
                         ui.add_space(4.0 * z);
@@ -211,16 +217,16 @@ impl ContextMenu {
     }
 }
 
-// --- Mugetsu's panel -------------------------------------------------------------------------
+// --- Grimlite Ri engine panel (aligned with `egui_ui::theme::Palette`) -----------------------
 
-pub(crate) const WIDTH: f32 = 268.0;
-pub(crate) const PANEL: Color32 = Color32::from_rgba_premultiplied(17, 19, 26, 242);
-pub(crate) const EDGE: Color32 = Color32::from_rgba_premultiplied(58, 62, 78, 255);
-pub(crate) const ROW_HOVER: Color32 = Color32::from_rgba_premultiplied(40, 44, 58, 255);
-pub(crate) const TRACK: Color32 = Color32::from_rgba_premultiplied(48, 52, 66, 255);
-pub(crate) const ACCENT: Color32 = Color32::from_rgb(124, 108, 240);
-pub(crate) const TEXT: Color32 = Color32::from_rgb(232, 234, 242);
-pub(crate) const MUTED: Color32 = Color32::from_rgb(140, 146, 166);
+pub(crate) const WIDTH: f32 = 264.0;
+pub(crate) const PANEL: Color32 = Color32::from_rgba_premultiplied(18, 21, 27, 245);
+pub(crate) const EDGE: Color32 = Color32::from_rgb(60, 70, 90);
+pub(crate) const ROW_HOVER: Color32 = Color32::from_rgb(42, 49, 63);
+pub(crate) const TRACK: Color32 = Color32::from_rgb(40, 46, 58);
+pub(crate) const ACCENT: Color32 = Color32::from_rgb(230, 57, 70);
+pub(crate) const TEXT: Color32 = Color32::from_rgb(230, 234, 242);
+pub(crate) const MUTED: Color32 = Color32::from_rgb(142, 153, 173);
 
 /// The graphics API choices on this system, and the values they stand for.
 pub(crate) fn graphics_options() -> (&'static [&'static str], &'static [Option<Graphics>]) {
@@ -361,24 +367,15 @@ pub(crate) fn settings_rows(
         done = true;
     }
 
-    // The rest.
+    // Overlay.
     rows.divider(ui);
     if rows.toggle(
         ui,
         "Show FPS",
-        "A small counter in the corner",
+        "Display a small FPS counter in the corner",
         settings.show_fps,
     ) {
         changes.push(Setting::ShowFps(!settings.show_fps));
-        done = true;
-    }
-    if rows.toggle(
-        ui,
-        "Update reminders",
-        "Tells you when a new version is out",
-        settings.update_reminders,
-    ) {
-        changes.push(Setting::UpdateReminders(!settings.update_reminders));
         done = true;
     }
     rows.footer(ui);

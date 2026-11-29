@@ -4,7 +4,7 @@
 
 use crate::custom_event::RuffleEvent;
 use crate::gui::context_menu::*;
-use crate::mugetsu::{MenuSettings, VERSION};
+use crate::mugetsu::MenuSettings;
 use egui::*;
 use winit::event_loop::EventLoopProxy;
 
@@ -30,8 +30,8 @@ pub fn contents(ui: &mut Ui, event_loop: &EventLoopProxy<RuffleEvent>) {
     ui.painter().text(
         pos2(rect.right() - 4.0 * z, rect.center().y),
         Align2::RIGHT_CENTER,
-        format!("v{VERSION}"),
-        FontId::proportional(12.0 * z),
+        format!("v{}", env!("CARGO_PKG_VERSION")),
+        FontId::proportional(11.5 * z),
         MUTED,
     );
     ui.add_space(4.0 * z);

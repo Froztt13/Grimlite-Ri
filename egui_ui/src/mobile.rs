@@ -163,6 +163,7 @@ impl GrimliteUi {
             self.show_logs_window(ctx);
         }
         self.show_staff_alert_window(ctx);
+        crate::text_menu::show(ctx);
 
         if let Some(ref perf) = self.mobile_perf
             && perf.show_fps()
