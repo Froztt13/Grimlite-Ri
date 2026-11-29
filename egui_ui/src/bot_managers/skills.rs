@@ -106,8 +106,8 @@ impl BotManagerWindow {
                 ui.horizontal(|ui| {
                     ui.label("Skill Slot");
                     theme::num_input(ui, &mut self.skill_cmd_idx, 0..=5, 42.0);
-                    ui.checkbox(&mut self.skill_cmd_wait, "Wait");
-                    ui.checkbox(&mut self.skill_cmd_force, "Force");
+                    crate::theme::checkbox(ui, &mut self.skill_cmd_wait, "Wait");
+                    crate::theme::checkbox(ui, &mut self.skill_cmd_force, "Force");
                 });
                 ui.add_space(4.0);
                 if theme::primary_button(ui, "+ Add Skill Command", [ui.available_width(), 22.0])

@@ -161,17 +161,13 @@ impl BotManagerWindow {
 
             cols[1].add_space(8.0);
             group_box(&mut cols[1], "Drop Rules", |ui| {
-                dirty |= ui
-                    .checkbox(&mut cfg.enable_pickup, "Enable Pickup")
+                dirty |= crate::theme::checkbox(ui, &mut cfg.enable_pickup, "Enable Pickup")
                     .changed();
-                dirty |= ui
-                    .checkbox(&mut cfg.enable_pickup_ac_tagged, "Pickup All AC Tagged")
+                dirty |= crate::theme::checkbox(ui, &mut cfg.enable_pickup_ac_tagged, "Pickup All AC Tagged")
                     .changed();
-                dirty |= ui
-                    .checkbox(&mut cfg.enable_pickup_all, "Pickup All Drops")
+                dirty |= crate::theme::checkbox(ui, &mut cfg.enable_pickup_all, "Pickup All Drops")
                     .changed();
-                dirty |= ui
-                    .checkbox(&mut cfg.enable_rejection, "Reject Unlisted Drops")
+                dirty |= crate::theme::checkbox(ui, &mut cfg.enable_rejection, "Reject Unlisted Drops")
                     .changed();
             });
         });

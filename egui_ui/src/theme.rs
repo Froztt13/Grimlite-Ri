@@ -1,50 +1,50 @@
-//! Grimlite Ri Design System — reusable modern dark theme & styled UI components (SSOT).
+//! Grimlite Ri Design System — flat dark theme with crimson red accents & styled UI components (SSOT).
 //!
-//! Provides clear visual hierarchy between:
-//! - Sunken input fields (`text_input`, `num_input`) — darkest inset fill + subtle border
-//! - Dropdown selectors (`dropdown`) — mid-dark surface + distinct border
-//! - Action buttons (`action_button`, `primary_button`, `danger_button`, `toggle_button`) — elevated fill + crisp border
-//! - Section cards (`card`) — elevated slate panel with subtle border
+//! Aligned with the Grimlite Ri canvas context menu palette (`#12151B` base, `#E63946` crimson accent):
+//! - Sunken input fields (`text_input`, `num_input`) — darkest inset fill + subtle hairline border
+//! - Dropdown selectors (`dropdown`) — flat mid-dark surface
+//! - Action buttons (`primary_button`, `danger_button`, `toggle_button`) — borderless flat fills
+//! - Section cards (`card`) — flat elevated slate panel with subtle hairline border & crimson title accent
 
 use egui::emath::Numeric;
 use egui::{Color32, ComboBox, Context, CornerRadius, DragValue, Margin, Response, RichText, Stroke, TextEdit, Ui, Visuals, WidgetText};
 use std::hash::Hash;
 use std::ops::RangeInclusive;
 
-/// Centralized color tokens for Grimlite Ri (Desktop + Headless).
+/// Centralized color tokens for Grimlite Ri (Desktop + Headless + Android).
 pub struct Palette;
 
 impl Palette {
-    pub const BG_BASE: Color32 = Color32::from_rgb(19, 22, 28);
-    pub const BG_SURFACE: Color32 = Color32::from_rgb(25, 29, 38);
+    pub const BG_BASE: Color32 = Color32::from_rgb(18, 21, 27);
+    pub const BG_SURFACE: Color32 = Color32::from_rgb(24, 28, 36);
     pub const BG_INPUT: Color32 = Color32::from_rgb(13, 15, 20);
-    pub const BG_DROPDOWN: Color32 = Color32::from_rgb(29, 34, 44);
-    pub const BG_BUTTON: Color32 = Color32::from_rgb(42, 49, 63);
-    pub const BG_BUTTON_HOVER: Color32 = Color32::from_rgb(54, 63, 82);
-    pub const BG_BUTTON_ACTIVE: Color32 = Color32::from_rgb(31, 36, 48);
+    pub const BG_DROPDOWN: Color32 = Color32::from_rgb(38, 44, 58);
+    pub const BG_BUTTON: Color32 = Color32::from_rgb(36, 41, 54);
+    pub const BG_BUTTON_HOVER: Color32 = Color32::from_rgb(46, 53, 69);
+    pub const BG_BUTTON_ACTIVE: Color32 = Color32::from_rgb(29, 34, 44);
 
-    pub const BORDER_SUBTLE: Color32 = Color32::from_rgb(40, 46, 58);
-    pub const BORDER_CONTROL: Color32 = Color32::from_rgb(60, 70, 90);
-    pub const BORDER_HOVER: Color32 = Color32::from_rgb(86, 100, 128);
-    pub const BORDER_FOCUS: Color32 = Color32::from_rgb(56, 189, 248);
+    pub const BORDER_SUBTLE: Color32 = Color32::from_rgb(38, 44, 56);
+    pub const BORDER_CONTROL: Color32 = Color32::from_rgb(54, 62, 78);
+    pub const BORDER_HOVER: Color32 = Color32::from_rgb(76, 86, 108);
+    pub const BORDER_FOCUS: Color32 = Color32::from_rgb(230, 57, 70);
 
     pub const ACCENT_BRAND: Color32 = Color32::from_rgb(230, 57, 70);
-    pub const ACCENT_PRIMARY: Color32 = Color32::from_rgb(18, 86, 134);
-    pub const ACCENT_PRIMARY_HOVER: Color32 = Color32::from_rgb(24, 108, 166);
-    pub const ACCENT_SELECT: Color32 = Color32::from_rgb(16, 76, 114);
+    pub const ACCENT_PRIMARY: Color32 = Color32::from_rgb(162, 38, 49);
+    pub const ACCENT_PRIMARY_HOVER: Color32 = Color32::from_rgb(192, 48, 60);
+    pub const ACCENT_SELECT: Color32 = Color32::from_rgb(112, 30, 40);
 
     pub const SUCCESS: Color32 = Color32::from_rgb(74, 222, 128);
     pub const SUCCESS_BG: Color32 = Color32::from_rgb(20, 62, 42);
     pub const WARNING: Color32 = Color32::from_rgb(251, 191, 36);
     pub const DANGER: Color32 = Color32::from_rgb(248, 113, 113);
-    pub const DANGER_BG: Color32 = Color32::from_rgb(68, 28, 34);
+    pub const DANGER_BG: Color32 = Color32::from_rgb(72, 26, 33);
 
     pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(230, 234, 242);
     pub const TEXT_MUTED: Color32 = Color32::from_rgb(142, 153, 173);
-    pub const TEXT_TITLE: Color32 = Color32::from_rgb(168, 182, 204);
+    pub const TEXT_TITLE: Color32 = Color32::from_rgb(184, 194, 212);
 }
 
-/// Applies the Grimlite Ri modern dark theme globally to an `egui::Context`.
+/// Applies the Grimlite Ri flat dark crimson theme globally to an `egui::Context`.
 pub fn apply(ctx: &Context) {
     let mut visuals = Visuals::dark();
 
@@ -53,92 +53,125 @@ pub fn apply(ctx: &Context) {
     visuals.faint_bg_color = Palette::BG_SURFACE;
     visuals.extreme_bg_color = Palette::BG_INPUT;
     visuals.code_bg_color = Palette::BG_INPUT;
+    visuals.hyperlink_color = Palette::ACCENT_BRAND;
+    visuals.slider_trailing_fill = true;
 
-    visuals.window_corner_radius = CornerRadius::same(6);
-    visuals.window_stroke = Stroke::new(1.0, Palette::BORDER_SUBTLE);
-    visuals.menu_corner_radius = CornerRadius::same(5);
+    visuals.window_corner_radius = CornerRadius::same(8);
+    visuals.window_stroke = Stroke::new(1.0, Palette::BORDER_CONTROL);
+    visuals.window_shadow = egui::Shadow {
+        offset: [0, 8],
+        blur: 20,
+        spread: 0,
+        color: Color32::from_black_alpha(150),
+    };
+    visuals.popup_shadow = egui::Shadow {
+        offset: [0, 6],
+        blur: 16,
+        spread: 0,
+        color: Color32::from_black_alpha(160),
+    };
+    visuals.menu_corner_radius = CornerRadius::same(7);
 
     visuals.selection.bg_fill = Palette::ACCENT_SELECT;
-    visuals.selection.stroke = Stroke::new(1.0, Palette::BORDER_FOCUS);
+    visuals.selection.stroke = Stroke::new(1.0, Palette::ACCENT_BRAND);
 
     // Non-interactive surfaces (labels, separators, frames)
     visuals.widgets.noninteractive.bg_fill = Palette::BG_SURFACE;
     visuals.widgets.noninteractive.weak_bg_fill = Palette::BG_SURFACE;
     visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, Palette::BORDER_SUBTLE);
     visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, Palette::TEXT_PRIMARY);
-    visuals.widgets.noninteractive.corner_radius = CornerRadius::same(4);
+    visuals.widgets.noninteractive.corner_radius = CornerRadius::same(5);
 
-    // Inactive buttons / controls (elevated slate + crisp border)
+    // Inactive buttons / controls (flat borderless fill)
     visuals.widgets.inactive.bg_fill = Palette::BG_BUTTON;
     visuals.widgets.inactive.weak_bg_fill = Palette::BG_BUTTON;
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, Palette::BORDER_CONTROL);
+    visuals.widgets.inactive.bg_stroke = Stroke::NONE;
     visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, Palette::TEXT_PRIMARY);
-    visuals.widgets.inactive.corner_radius = CornerRadius::same(4);
+    visuals.widgets.inactive.corner_radius = CornerRadius::same(5);
+    visuals.widgets.inactive.expansion = 0.0;
 
-    // Hovered buttons / controls
+    // Hovered buttons / controls (flat highlight, no border pop)
     visuals.widgets.hovered.bg_fill = Palette::BG_BUTTON_HOVER;
     visuals.widgets.hovered.weak_bg_fill = Palette::BG_BUTTON_HOVER;
-    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, Palette::BORDER_HOVER);
+    visuals.widgets.hovered.bg_stroke = Stroke::NONE;
     visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, Color32::WHITE);
-    visuals.widgets.hovered.corner_radius = CornerRadius::same(4);
+    visuals.widgets.hovered.corner_radius = CornerRadius::same(5);
     visuals.widgets.hovered.expansion = 0.0;
 
-    // Active / pressed
+    // Active / pressed (crimson accent edge)
     visuals.widgets.active.bg_fill = Palette::BG_BUTTON_ACTIVE;
     visuals.widgets.active.weak_bg_fill = Palette::BG_BUTTON_ACTIVE;
-    visuals.widgets.active.bg_stroke = Stroke::new(1.0, Palette::BORDER_FOCUS);
+    visuals.widgets.active.bg_stroke = Stroke::new(1.0, Palette::ACCENT_BRAND);
     visuals.widgets.active.fg_stroke = Stroke::new(1.0, Color32::WHITE);
-    visuals.widgets.active.corner_radius = CornerRadius::same(4);
+    visuals.widgets.active.corner_radius = CornerRadius::same(5);
     visuals.widgets.active.expansion = 0.0;
 
-    // Open dropdown / popup trigger
+    // Open dropdown / popup trigger (crimson accent edge)
     visuals.widgets.open.bg_fill = Palette::BG_DROPDOWN;
     visuals.widgets.open.weak_bg_fill = Palette::BG_DROPDOWN;
-    visuals.widgets.open.bg_stroke = Stroke::new(1.0, Palette::BORDER_FOCUS);
+    visuals.widgets.open.bg_stroke = Stroke::new(1.0, Palette::ACCENT_BRAND);
     visuals.widgets.open.fg_stroke = Stroke::new(1.0, Color32::WHITE);
-    visuals.widgets.open.corner_radius = CornerRadius::same(4);
+    visuals.widgets.open.corner_radius = CornerRadius::same(5);
+    visuals.widgets.open.expansion = 0.0;
 
     ctx.set_theme(egui::Theme::Dark);
     ctx.set_visuals_of(egui::Theme::Dark, visuals.clone());
     ctx.set_visuals_of(egui::Theme::Light, visuals);
 }
 
-/// Framed elevated card container with a subtle muted title.
+/// Flat elevated card container with a subtle hairline border and crimson title accent bar.
 pub fn card(ui: &mut Ui, title: &str, add_contents: impl FnOnce(&mut Ui)) {
     let target_inner_w = (ui.available_width() - 18.0).floor().max(40.0);
     egui::Frame::new()
         .fill(Palette::BG_SURFACE)
         .stroke(Stroke::new(1.0, Palette::BORDER_SUBTLE))
-        .corner_radius(CornerRadius::same(5))
-        .inner_margin(Margin::symmetric(8, 6))
+        .corner_radius(CornerRadius::same(6))
+        .inner_margin(Margin::symmetric(9, 7))
         .show(ui, |ui| {
             ui.set_width(target_inner_w);
             ui.set_max_width(target_inner_w);
             if !title.is_empty() {
-                ui.label(
-                    RichText::new(title)
-                        .size(11.0)
-                        .strong()
-                        .color(Palette::TEXT_TITLE),
-                );
-                ui.add_space(3.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    let (bar_rect, _) =
+                        ui.allocate_exact_size(egui::vec2(2.5, 11.0), egui::Sense::hover());
+                    ui.painter().rect_filled(
+                        bar_rect,
+                        CornerRadius::same(1),
+                        Palette::ACCENT_BRAND,
+                    );
+                    ui.label(
+                        RichText::new(title)
+                            .size(11.0)
+                            .strong()
+                            .color(Palette::TEXT_TITLE),
+                    );
+                });
+                ui.add_space(4.0);
             }
             add_contents(ui);
         });
 }
 
-/// Sunken single-line text field with clear inset background and focus border.
+/// Sunken single-line text field with dark inset background and crimson focus outline.
 pub fn text_input(ui: &mut Ui, value: &mut String, hint: &str, width: f32) -> Response {
-    let mut edit = TextEdit::singleline(value)
-        .background_color(Palette::BG_INPUT)
-        .desired_width(width);
-    if !hint.is_empty() {
-        edit = edit.hint_text(RichText::new(hint).color(Palette::TEXT_MUTED));
-    }
-    ui.add(edit)
+    ui.scope(|ui| {
+        let w = &mut ui.style_mut().visuals.widgets;
+        w.inactive.bg_stroke = Stroke::new(1.0, Palette::BORDER_SUBTLE);
+        w.hovered.bg_stroke = Stroke::new(1.0, Palette::BORDER_HOVER);
+
+        let mut edit = TextEdit::singleline(value)
+            .background_color(Palette::BG_INPUT)
+            .desired_width(width);
+        if !hint.is_empty() {
+            edit = edit.hint_text(RichText::new(hint).color(Palette::TEXT_MUTED));
+        }
+        ui.add(edit)
+    })
+    .inner
 }
 
-/// Sunken numeric input (`DragValue` styled as an inset input field rather than a gray button).
+/// Sunken numeric input (`DragValue` styled as a flat inset input field).
 pub fn num_input<N: Numeric>(
     ui: &mut Ui,
     value: &mut N,
@@ -149,13 +182,13 @@ pub fn num_input<N: Numeric>(
         let w = &mut ui.style_mut().visuals.widgets;
         w.inactive.weak_bg_fill = Palette::BG_INPUT;
         w.inactive.bg_fill = Palette::BG_INPUT;
-        w.inactive.bg_stroke = Stroke::new(1.0, Palette::BORDER_CONTROL);
+        w.inactive.bg_stroke = Stroke::new(1.0, Palette::BORDER_SUBTLE);
         w.hovered.weak_bg_fill = Palette::BG_INPUT;
         w.hovered.bg_fill = Palette::BG_INPUT;
         w.hovered.bg_stroke = Stroke::new(1.0, Palette::BORDER_HOVER);
         w.active.weak_bg_fill = Palette::BG_INPUT;
         w.active.bg_fill = Palette::BG_INPUT;
-        w.active.bg_stroke = Stroke::new(1.0, Palette::BORDER_FOCUS);
+        w.active.bg_stroke = Stroke::new(1.0, Palette::ACCENT_BRAND);
 
         ui.add_sized(
             [width, 20.0],
@@ -165,7 +198,7 @@ pub fn num_input<N: Numeric>(
     .inner
 }
 
-/// Distinct mid-tone dropdown (`ComboBox`) visually separated from both inputs and buttons.
+/// Flat elevated dropdown (`ComboBox`) with clear contrast against card surfaces and inputs.
 pub fn dropdown<R>(
     ui: &mut Ui,
     id_salt: impl Hash + std::fmt::Debug,
@@ -173,31 +206,50 @@ pub fn dropdown<R>(
     width: f32,
     menu_contents: impl FnOnce(&mut Ui) -> R,
 ) -> egui::InnerResponse<Option<R>> {
+    dropdown_with_height(ui, id_salt, selected_text, width, None, menu_contents)
+}
+
+/// Flat elevated dropdown (`ComboBox`) with an optional custom popup height.
+pub fn dropdown_with_height<R>(
+    ui: &mut Ui,
+    id_salt: impl Hash + std::fmt::Debug,
+    selected_text: impl Into<WidgetText>,
+    width: f32,
+    popup_height: Option<f32>,
+    menu_contents: impl FnOnce(&mut Ui) -> R,
+) -> egui::InnerResponse<Option<R>> {
     ui.scope(|ui| {
         let w = &mut ui.style_mut().visuals.widgets;
         w.inactive.weak_bg_fill = Palette::BG_DROPDOWN;
         w.inactive.bg_fill = Palette::BG_DROPDOWN;
         w.inactive.bg_stroke = Stroke::new(1.0, Palette::BORDER_CONTROL);
-        w.hovered.weak_bg_fill = Palette::BG_BUTTON;
+        w.hovered.weak_bg_fill = Color32::from_rgb(48, 56, 74);
+        w.hovered.bg_fill = Color32::from_rgb(48, 56, 74);
         w.hovered.bg_stroke = Stroke::new(1.0, Palette::BORDER_HOVER);
+        w.open.weak_bg_fill = Palette::BG_DROPDOWN;
+        w.open.bg_fill = Palette::BG_DROPDOWN;
+        w.open.bg_stroke = Stroke::new(1.0, Palette::ACCENT_BRAND);
 
         // `ComboBox::width` in egui 0.36 sets the outer button width directly; subtract 1px margin
         // so it aligns cleanly with TextEdit/Button rows without overflowing container width.
         let inner_w = (width - 1.0).max(24.0);
-        ComboBox::from_id_salt(id_salt)
+        let mut cb = ComboBox::from_id_salt(id_salt)
             .selected_text(selected_text)
-            .width(inner_w)
-            .show_ui(ui, menu_contents)
+            .width(inner_w);
+        if let Some(h) = popup_height {
+            cb = cb.height(h);
+        }
+        cb.show_ui(ui, menu_contents)
     })
     .inner
 }
 
-/// Highlighted primary action button (explicit size).
+/// Flat crimson primary action button (explicit size).
 pub fn primary_button(ui: &mut Ui, label: &str, size: [f32; 2]) -> Response {
     primary_button_enabled(ui, true, label, size)
 }
 
-/// Highlighted primary action button (explicit size + enabled flag).
+/// Flat crimson primary action button (explicit size + enabled flag).
 pub fn primary_button_enabled(
     ui: &mut Ui,
     enabled: bool,
@@ -209,10 +261,13 @@ pub fn primary_button_enabled(
             let w = &mut ui.style_mut().visuals.widgets;
             w.inactive.weak_bg_fill = Palette::ACCENT_PRIMARY;
             w.inactive.bg_fill = Palette::ACCENT_PRIMARY;
-            w.inactive.bg_stroke = Stroke::new(1.0, Palette::BORDER_FOCUS);
+            w.inactive.bg_stroke = Stroke::NONE;
             w.hovered.weak_bg_fill = Palette::ACCENT_PRIMARY_HOVER;
             w.hovered.bg_fill = Palette::ACCENT_PRIMARY_HOVER;
-            w.hovered.bg_stroke = Stroke::new(1.0, Palette::BORDER_FOCUS);
+            w.hovered.bg_stroke = Stroke::NONE;
+            w.active.weak_bg_fill = Color32::from_rgb(134, 30, 40);
+            w.active.bg_fill = Color32::from_rgb(134, 30, 40);
+            w.active.bg_stroke = Stroke::NONE;
         }
         let text = if enabled {
             RichText::new(label).strong().color(Color32::WHITE)
@@ -224,32 +279,39 @@ pub fn primary_button_enabled(
     .inner
 }
 
-/// Highlighted primary action button (auto-sized).
+/// Flat crimson primary action button (auto-sized).
 pub fn primary_btn(ui: &mut Ui, label: &str) -> Response {
     ui.scope(|ui| {
         let w = &mut ui.style_mut().visuals.widgets;
         w.inactive.weak_bg_fill = Palette::ACCENT_PRIMARY;
         w.inactive.bg_fill = Palette::ACCENT_PRIMARY;
-        w.inactive.bg_stroke = Stroke::new(1.0, Palette::BORDER_FOCUS);
+        w.inactive.bg_stroke = Stroke::NONE;
         w.hovered.weak_bg_fill = Palette::ACCENT_PRIMARY_HOVER;
         w.hovered.bg_fill = Palette::ACCENT_PRIMARY_HOVER;
-        w.hovered.bg_stroke = Stroke::new(1.0, Palette::BORDER_FOCUS);
+        w.hovered.bg_stroke = Stroke::NONE;
+        w.active.weak_bg_fill = Color32::from_rgb(134, 30, 40);
+        w.active.bg_fill = Color32::from_rgb(134, 30, 40);
+        w.active.bg_stroke = Stroke::NONE;
 
         ui.button(RichText::new(label).strong().color(Color32::WHITE))
     })
     .inner
 }
 
-/// Subtle crimson-tinted destructive button (e.g., `Remove`, `Stop Account`).
+/// Flat muted-crimson destructive button (e.g., `Remove`, `Stop Account`).
 pub fn danger_button(ui: &mut Ui, label: &str, enabled: bool, size: [f32; 2]) -> Response {
     ui.scope(|ui| {
         if enabled {
             let w = &mut ui.style_mut().visuals.widgets;
             w.inactive.weak_bg_fill = Palette::DANGER_BG;
             w.inactive.bg_fill = Palette::DANGER_BG;
-            w.inactive.bg_stroke = Stroke::new(1.0, Color32::from_rgb(130, 52, 62));
-            w.hovered.weak_bg_fill = Color32::from_rgb(94, 34, 42);
-            w.hovered.bg_stroke = Stroke::new(1.0, Palette::DANGER);
+            w.inactive.bg_stroke = Stroke::NONE;
+            w.hovered.weak_bg_fill = Color32::from_rgb(98, 34, 42);
+            w.hovered.bg_fill = Color32::from_rgb(98, 34, 42);
+            w.hovered.bg_stroke = Stroke::NONE;
+            w.active.weak_bg_fill = Color32::from_rgb(84, 28, 35);
+            w.active.bg_fill = Color32::from_rgb(84, 28, 35);
+            w.active.bg_stroke = Stroke::NONE;
         }
         let text = if enabled {
             RichText::new(label).color(Palette::DANGER)
@@ -261,7 +323,7 @@ pub fn danger_button(ui: &mut Ui, label: &str, enabled: bool, size: [f32; 2]) ->
     .inner
 }
 
-/// Reusable 2-option segmented pill switch (e.g., `[ HP | MP ]`, `[ <= Lower | >= Greater ]`).
+/// Reusable 2-option flat segmented pill switch (e.g., `[ HP | MP ]`, `[ <= Lower | >= Greater ]`).
 /// `value == false` selects the left segment; `value == true` selects the right segment.
 pub fn segmented_switch(
     ui: &mut Ui,
@@ -282,30 +344,17 @@ pub fn segmented_switch(
 
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
-        let radius = CornerRadius::same(5);
 
-        // Outer pill track
-        painter.rect(
-            rect,
-            radius,
-            Palette::BG_INPUT,
-            Stroke::new(1.0, Palette::BORDER_CONTROL),
-            egui::StrokeKind::Inside,
-        );
+        // Flat pill track (matching context menu choice bar)
+        painter.rect_filled(rect, CornerRadius::same(10), Palette::BORDER_SUBTLE);
 
         let mid_x = rect.center().x;
         let left_rect = egui::Rect::from_min_max(rect.min, egui::pos2(mid_x, rect.max.y));
         let right_rect = egui::Rect::from_min_max(egui::pos2(mid_x, rect.min.y), rect.max);
-        let active_rect = if *value { right_rect } else { left_rect }.shrink(1.0);
+        let active_rect = if *value { right_rect } else { left_rect }.shrink(1.5);
 
-        // Active glowing pill
-        painter.rect(
-            active_rect,
-            CornerRadius::same(4),
-            Palette::ACCENT_PRIMARY,
-            Stroke::new(1.0, Palette::BORDER_FOCUS),
-            egui::StrokeKind::Inside,
-        );
+        // Flat crimson active pill
+        painter.rect_filled(active_rect, CornerRadius::same(8), Palette::ACCENT_BRAND);
 
         let font = egui::FontId::proportional(11.5);
         let left_color = if !*value {
@@ -341,12 +390,12 @@ pub fn segmented_switch(
 /// Standard font size (in logical points) for all reusable list item rows.
 pub const LIST_ITEM_FONT_SIZE: f32 = 11.5;
 
-/// Framed dark list container (`BG_SURFACE` + `BORDER_SUBTLE`) with optional fixed height.
+/// Flat dark list container (`BG_SURFACE` + hairline `BORDER_SUBTLE`) with optional fixed height.
 pub fn list_box(ui: &mut Ui, height: Option<f32>, add_contents: impl FnOnce(&mut Ui)) {
     egui::Frame::new()
         .fill(Palette::BG_SURFACE)
         .stroke(Stroke::new(1.0, Palette::BORDER_SUBTLE))
-        .corner_radius(CornerRadius::same(4))
+        .corner_radius(CornerRadius::same(6))
         .inner_margin(Margin::same(3))
         .show(ui, |ui| {
             if let Some(h) = height {
@@ -357,7 +406,16 @@ pub fn list_box(ui: &mut Ui, height: Option<f32>, add_contents: impl FnOnce(&mut
         });
 }
 
-/// Full-width list row with custom background fill and optional left indent.
+/// Paints a sleek 2.5px vertical flat accent indicator bar along the left edge of a list row.
+pub fn paint_row_accent_bar(ui: &Ui, row_rect: egui::Rect, color: Color32) {
+    let bar = egui::Rect::from_min_max(
+        egui::pos2(row_rect.left() + 1.0, row_rect.top() + 3.0),
+        egui::pos2(row_rect.left() + 3.5, row_rect.bottom() - 3.0),
+    );
+    ui.painter().rect_filled(bar, CornerRadius::same(1), color);
+}
+
+/// Full-width list row with custom background fill, optional left accent bar, and left indent.
 /// Does NOT overlay a click layer on top of child widgets so inner buttons/checkboxes work cleanly.
 pub fn list_row_with_bg(
     ui: &mut Ui,
@@ -367,12 +425,12 @@ pub fn list_row_with_bg(
 ) -> Response {
     egui::Frame::new()
         .fill(bg)
-        .corner_radius(CornerRadius::same(3))
+        .corner_radius(CornerRadius::same(4))
         .inner_margin(Margin {
-            left: 6_i8.saturating_add(indent_px),
-            right: 6,
-            top: 3,
-            bottom: 3,
+            left: 8_i8.saturating_add(indent_px),
+            right: 8,
+            top: 4,
+            bottom: 4,
         })
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
@@ -381,7 +439,7 @@ pub fn list_row_with_bg(
         .response
 }
 
-/// Reusable full-width list row with odd-even zebra striping and selected highlight.
+/// Reusable full-width list row with subtle zebra striping, hover tint, and crimson selected accent bar.
 pub fn list_row(
     ui: &mut Ui,
     row_idx: usize,
@@ -390,16 +448,26 @@ pub fn list_row(
     add_contents: impl FnOnce(&mut Ui),
 ) -> Response {
     let bg = if selected {
-        Color32::from_rgb(16, 82, 118)
+        Palette::ACCENT_SELECT
     } else if row_idx % 2 == 1 {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 6)
+        Color32::from_rgba_unmultiplied(255, 255, 255, 4)
     } else {
         Color32::TRANSPARENT
     };
-    list_row_with_bg(ui, bg, indent_px, add_contents)
+    let resp = list_row_with_bg(ui, bg, indent_px, add_contents);
+    if selected {
+        paint_row_accent_bar(ui, resp.rect, Palette::ACCENT_BRAND);
+    } else if ui.rect_contains_pointer(resp.rect) {
+        ui.painter().rect_filled(
+            resp.rect,
+            CornerRadius::same(4),
+            Color32::from_rgba_unmultiplied(255, 255, 255, 9),
+        );
+    }
+    resp
 }
 
-/// Reusable full-width selectable text row (`LIST_ITEM_FONT_SIZE` = 11.5pt, odd-even zebra).
+/// Reusable full-width selectable text row (`LIST_ITEM_FONT_SIZE` = 11.5pt, zebra + hover + crimson bar).
 pub fn list_text_row(
     ui: &mut Ui,
     row_idx: usize,
@@ -421,8 +489,7 @@ pub fn list_text_row(
     .on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// Reusable high-contrast stat bar (HP, MP, Target, Quest progress) with crisp white text
-/// and subtle dark shadow so labels stay 100% legible over any bar color.
+/// Reusable flat high-contrast stat bar (HP, MP, Target, Quest progress) with crisp white text.
 pub fn stat_bar(ui: &mut Ui, label: &str, value: &str, fraction: f32, fill: Color32) {
     let frac = fraction.clamp(0.0, 1.0);
     let desired = egui::vec2(ui.available_width().max(80.0), 19.0);
@@ -435,20 +502,14 @@ pub fn stat_bar(ui: &mut Ui, label: &str, value: &str, fraction: f32, fill: Colo
     let painter = ui.painter();
     let radius = CornerRadius::same(4);
 
-    // Sunken dark track
-    painter.rect(
-        rect,
-        radius,
-        Palette::BG_INPUT,
-        Stroke::new(1.0, Palette::BORDER_SUBTLE),
-        egui::StrokeKind::Inside,
-    );
+    // Flat sunken dark track
+    painter.rect_filled(rect, radius, Palette::BG_INPUT);
 
-    // Filled portion
+    // Flat filled portion
     if frac > 0.0 {
         let fill_w = (rect.width() * frac).max(6.0).min(rect.width());
         let fill_rect = egui::Rect::from_min_size(rect.min, egui::vec2(fill_w, rect.height()));
-        painter.rect_filled(fill_rect.shrink(1.0), CornerRadius::same(3), fill);
+        painter.rect_filled(fill_rect, radius, fill);
     }
 
     let font = egui::FontId::proportional(11.5);
@@ -527,7 +588,7 @@ pub fn player_telemetry(ui: &mut Ui, snap: &grimlite_bot::state::PlayerSnapshot)
         "HP",
         &format!("{} / {}", snap.hp, snap.max_hp),
         hp_frac,
-        Color32::from_rgb(196, 46, 58),
+        Color32::from_rgb(206, 48, 60),
     );
 
     ui.add_space(3.0);
@@ -561,7 +622,7 @@ pub fn player_telemetry(ui: &mut Ui, snap: &grimlite_bot::state::PlayerSnapshot)
     }
 }
 
-/// Reusable ON/OFF toggle button with crisp green active state.
+/// Reusable modern flat ON/OFF toggle button with an animated status indicator dot.
 pub fn toggle_button(
     ui: &mut Ui,
     active: bool,
@@ -570,27 +631,246 @@ pub fn toggle_button(
     label_on: &str,
     size: Option<[f32; 2]>,
 ) -> Response {
-    ui.scope(|ui| {
-        if active {
-            let w = &mut ui.style_mut().visuals.widgets;
-            w.inactive.weak_bg_fill = Palette::SUCCESS_BG;
-            w.inactive.bg_fill = Palette::SUCCESS_BG;
-            w.inactive.bg_stroke = Stroke::new(1.0, Palette::SUCCESS);
-            w.hovered.weak_bg_fill = Color32::from_rgb(26, 82, 54);
-            w.hovered.bg_stroke = Stroke::new(1.0, Palette::SUCCESS);
-        }
-        let text = if active {
-            RichText::new(label_on).strong().color(Palette::SUCCESS)
-        } else {
-            RichText::new(label_off)
+    let label = if active { label_on } else { label_off };
+    let font = egui::FontId::proportional(12.0);
+    let galley = ui.painter().layout_no_wrap(
+        label.to_owned(),
+        font,
+        Color32::WHITE,
+    );
+
+    let dot_r = 3.2_f32;
+    let dot_gap = 6.0_f32;
+    let pad_x = 10.0_f32;
+    let content_w = dot_r * 2.0 + dot_gap + galley.size().x;
+    let desired = match size {
+        Some([w, h]) => egui::vec2(w, h),
+        None => egui::vec2(
+            (content_w + pad_x * 2.0).ceil(),
+            (galley.size().y + 6.0).max(22.0),
+        ),
+    };
+
+    let sense = if enabled {
+        egui::Sense::click()
+    } else {
+        egui::Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(desired, sense);
+
+    if ui.is_rect_visible(rect) {
+        let hovered = enabled && response.hovered();
+        let pressed = enabled && response.is_pointer_button_down_on();
+        let t = ui.ctx().animate_bool_responsive(response.id, active);
+        let painter = ui.painter();
+
+        let mix = |a: Color32, b: Color32, f: f32| {
+            let lerp = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * f).round() as u8;
+            Color32::from_rgb(lerp(a.r(), b.r()), lerp(a.g(), b.g()), lerp(a.b(), b.b()))
         };
-        let mut btn = egui::Button::new(text);
-        if let Some(s) = size {
-            btn = btn.min_size(s.into());
+
+        let off_fill = if pressed {
+            Palette::BG_BUTTON_ACTIVE
+        } else if hovered {
+            Palette::BG_BUTTON_HOVER
+        } else {
+            Palette::BG_BUTTON
+        };
+        let on_fill = if pressed {
+            Color32::from_rgb(16, 62, 40)
+        } else if hovered {
+            Color32::from_rgb(26, 94, 60)
+        } else {
+            Color32::from_rgb(20, 74, 48)
+        };
+
+        let mut fill = mix(off_fill, on_fill, t);
+        let off_border = if hovered {
+            Palette::BORDER_HOVER
+        } else {
+            Palette::BORDER_CONTROL
+        };
+        let on_border = if hovered {
+            Palette::SUCCESS
+        } else {
+            Color32::from_rgb(52, 184, 108)
+        };
+        let mut border_color = mix(off_border, on_border, t);
+
+        if !enabled {
+            fill = fill.gamma_multiply(0.55);
+            border_color = border_color.gamma_multiply(0.45);
         }
-        ui.add_enabled(enabled, btn)
-    })
-    .inner
+
+        painter.rect(
+            rect,
+            CornerRadius::same(5),
+            fill,
+            Stroke::new(1.0, border_color),
+            egui::StrokeKind::Inside,
+        );
+
+        // Center [dot + gap + label] horizontally inside the button
+        let total_w = content_w.min(rect.width() - 8.0);
+        let start_x = rect.center().x - total_w * 0.5;
+        let dot_center = egui::pos2(start_x + dot_r, rect.center().y);
+
+        // Subtle emerald halo around the status dot when active
+        if t > 0.05 && enabled {
+            painter.circle_filled(
+                dot_center,
+                dot_r + 2.4,
+                Color32::from_rgba_unmultiplied(74, 222, 128, (55.0 * t) as u8),
+            );
+        }
+
+        let off_dot = if hovered {
+            Palette::ACCENT_BRAND
+        } else {
+            Palette::TEXT_MUTED
+        };
+        let mut dot_color = mix(off_dot, Palette::SUCCESS, t);
+        if !enabled {
+            dot_color = dot_color.gamma_multiply(0.45);
+        }
+        painter.circle_filled(dot_center, dot_r, dot_color);
+
+        let text_color = if !enabled {
+            Palette::TEXT_MUTED.gamma_multiply(0.65)
+        } else if active {
+            Color32::from_rgb(228, 252, 236)
+        } else if hovered {
+            Color32::WHITE
+        } else {
+            Palette::TEXT_PRIMARY
+        };
+        let text_pos = egui::pos2(
+            dot_center.x + dot_r + dot_gap,
+            rect.center().y - galley.size().y * 0.5,
+        );
+        painter.galley(text_pos, galley, text_color);
+    }
+
+    if enabled {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
+    }
+}
+
+/// Reusable flat checkbox with a crimson accent fill (`Palette::ACCENT_BRAND`) and crisp white checkmark.
+/// Drop-in replacement for `ui.checkbox(checked, text)`.
+pub fn checkbox(ui: &mut Ui, checked: &mut bool, text: impl Into<WidgetText>) -> Response {
+    let widget_text: WidgetText = text.into();
+    let box_size = 15.0_f32;
+    let icon_gap = 6.0_f32;
+
+    let galley = if widget_text.is_empty() {
+        None
+    } else {
+        let wrap_w = (ui.available_width() - box_size - icon_gap).max(20.0);
+        Some(widget_text.into_galley(ui, None, wrap_w, egui::TextStyle::Body))
+    };
+
+    let desired_size = if let Some(ref g) = galley {
+        egui::vec2(
+            box_size + icon_gap + g.size().x,
+            box_size.max(g.size().y).max(18.0),
+        )
+    } else {
+        egui::vec2(box_size.max(16.0), box_size.max(16.0))
+    };
+
+    let (rect, mut response) = ui.allocate_exact_size(desired_size, egui::Sense::click());
+    if response.clicked() && ui.is_enabled() {
+        *checked = !*checked;
+        response.mark_changed();
+    }
+
+    if ui.is_rect_visible(rect) {
+        let enabled = ui.is_enabled();
+        let hovered = response.hovered() && enabled;
+        let t = ui.ctx().animate_bool_responsive(response.id, *checked);
+        let painter = ui.painter();
+
+        let box_rect = egui::Rect::from_center_size(
+            egui::pos2(rect.left() + box_size * 0.5, rect.center().y),
+            egui::vec2(box_size, box_size),
+        );
+
+        let unchecked_fill = if hovered {
+            Palette::BG_BUTTON_HOVER
+        } else {
+            Palette::BG_BUTTON
+        };
+        let checked_fill = if hovered {
+            Color32::from_rgb(242, 74, 86)
+        } else {
+            Palette::ACCENT_BRAND
+        };
+
+        let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t).round() as u8;
+        let mut fill = Color32::from_rgb(
+            mix(unchecked_fill.r(), checked_fill.r()),
+            mix(unchecked_fill.g(), checked_fill.g()),
+            mix(unchecked_fill.b(), checked_fill.b()),
+        );
+        if !enabled {
+            fill = fill.gamma_multiply(0.5);
+        }
+
+        let border = if t < 0.5 {
+            let stroke_color = if hovered {
+                Palette::BORDER_HOVER
+            } else {
+                Palette::BORDER_CONTROL
+            };
+            Stroke::new(1.0, stroke_color.gamma_multiply(1.0 - t * 2.0))
+        } else {
+            Stroke::NONE
+        };
+
+        painter.rect(
+            box_rect,
+            CornerRadius::same(4),
+            fill,
+            border,
+            egui::StrokeKind::Inside,
+        );
+
+        // Crisp white checkmark when checked
+        if t > 0.05 {
+            let check_color = Color32::WHITE.gamma_multiply(if enabled { t } else { t * 0.5 });
+            let p1 = egui::pos2(box_rect.left() + box_size * 0.24, box_rect.top() + box_size * 0.53);
+            let p2 = egui::pos2(box_rect.left() + box_size * 0.43, box_rect.top() + box_size * 0.72);
+            let p3 = egui::pos2(box_rect.left() + box_size * 0.77, box_rect.top() + box_size * 0.30);
+            painter.add(egui::Shape::line(
+                vec![p1, p2, p3],
+                Stroke::new(1.8, check_color),
+            ));
+        }
+
+        if let Some(g) = galley {
+            let text_pos = egui::pos2(
+                box_rect.right() + icon_gap,
+                rect.center().y - g.size().y * 0.5,
+            );
+            let text_color = if !enabled {
+                Palette::TEXT_MUTED
+            } else if hovered {
+                Color32::WHITE
+            } else {
+                Palette::TEXT_PRIMARY
+            };
+            painter.galley(text_pos, g, text_color);
+        }
+    }
+
+    if ui.is_enabled() {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
+    }
 }
 
 /// Outcome of a single frame of [`confirm_dialog`].
@@ -601,7 +881,7 @@ pub enum ConfirmAction {
     Cancelled,
 }
 
-/// Reusable centered confirmation window (`Cancel` / `confirm_label`) for destructive or
+/// Reusable centered flat confirmation window (`Cancel` / `confirm_label`) for destructive or
 /// important actions across any Grimlite Ri tool window.
 pub fn confirm_dialog(
     ctx: &Context,
@@ -617,13 +897,13 @@ pub fn confirm_dialog(
     let frame = egui::Frame::new()
         .fill(Palette::BG_BASE)
         .stroke(Stroke::new(1.0, Palette::BORDER_CONTROL))
-        .corner_radius(CornerRadius::same(7))
+        .corner_radius(CornerRadius::same(8))
         .inner_margin(Margin::symmetric(12, 10))
         .shadow(egui::Shadow {
-            offset: [0, 6],
-            blur: 18,
+            offset: [0, 8],
+            blur: 20,
             spread: 0,
-            color: Color32::from_black_alpha(170),
+            color: Color32::from_black_alpha(165),
         });
 
     egui::Window::new(title)

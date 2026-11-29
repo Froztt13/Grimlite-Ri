@@ -136,19 +136,21 @@ impl MaidWindow {
                 ui.spacing_mut().button_padding = egui::vec2(7.0, 3.0);
                 ui.spacing_mut().interact_size.y = 20.0;
 
-                // ---- Top Bar: Primary Start/Stop + Status + Load/Save ----
+                // ---- Top Bar: Load/Save + Status + Primary Start/Stop ----
                 ui.horizontal(|ui| {
-                    if theme::toggle_button(
-                        ui,
-                        rt.running,
-                        true,
-                        "Start Maid",
-                        "Maid: ON",
-                        Some([96.0, 24.0]),
-                    )
-                    .clicked()
+                    if ui
+                        .add_sized([48.0, 22.0], egui::Button::new("Load"))
+                        .on_hover_text("Load MaidConfig (.json)")
+                        .clicked()
                     {
-                        self.bot.maid.toggle(self.bot.clone());
+                        self.handle_load_config();
+                    }
+                    if ui
+                        .add_sized([48.0, 22.0], egui::Button::new("Save"))
+                        .on_hover_text("Save MaidConfig (.json)")
+                        .clicked()
+                    {
+                        self.handle_save_config();
                     }
 
                     if rt.on_pause {
@@ -174,19 +176,17 @@ impl MaidWindow {
                     }
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .add_sized([48.0, 22.0], egui::Button::new("Save"))
-                            .on_hover_text("Save MaidConfig (.json)")
-                            .clicked()
+                        if theme::toggle_button(
+                            ui,
+                            rt.running,
+                            true,
+                            "Start Maid",
+                            "Maid: ON",
+                            Some([104.0, 24.0]),
+                        )
+                        .clicked()
                         {
-                            self.handle_save_config();
-                        }
-                        if ui
-                            .add_sized([48.0, 22.0], egui::Button::new("Load"))
-                            .on_hover_text("Load MaidConfig (.json)")
-                            .clicked()
-                        {
-                            self.handle_load_config();
+                            self.bot.maid.toggle(self.bot.clone());
                         }
                     });
                 });
@@ -308,13 +308,11 @@ impl MaidWindow {
 
             ui.add_space(2.0);
             ui.horizontal_wrapped(|ui| {
-                dirty |= ui
-                    .checkbox(&mut cfg.copy_walk, "Copy Walk")
+                dirty |= crate::theme::checkbox(ui, &mut cfg.copy_walk, "Copy Walk")
                     .on_hover_text("Mirror target player's X/Y movement")
                     .changed();
                 ui.add_space(10.0);
-                dirty |= ui
-                    .checkbox(&mut cfg.anti_counter, "Anti Counter")
+                dirty |= crate::theme::checkbox(ui, &mut cfg.anti_counter, "Anti Counter")
                     .on_hover_text("Auto pause attack on counter attack")
                     .changed();
             });
@@ -389,8 +387,7 @@ impl MaidWindow {
                             )
                             .changed();
                         ui.add_space(8.0);
-                        dirty |= ui
-                            .checkbox(&mut cfg.wait_skill, "Wait Skill")
+                        dirty |= crate::theme::checkbox(ui, &mut cfg.wait_skill, "Wait Skill")
                             .on_hover_text("Wait until each skill in the rotation is off cooldown")
                             .changed();
                     });
@@ -406,7 +403,7 @@ impl MaidWindow {
 
         theme::card(ui, "Safe Skill (Auto Heal)", |ui| {
             ui.horizontal(|ui| {
-                dirty |= ui.checkbox(&mut cfg.safe_skill, "Enable").changed();
+                dirty |= crate::theme::checkbox(ui, &mut cfg.safe_skill, "Enable").changed();
                 ui.label("HP <=");
                 dirty |= ui
                     .add_sized(
@@ -431,7 +428,7 @@ impl MaidWindow {
 
         theme::card(ui, "Buff When Attack Stopped", |ui| {
             ui.horizontal(|ui| {
-                dirty |= ui.checkbox(&mut cfg.buff_stop_attack, "Enable").changed();
+                dirty |= crate::theme::checkbox(ui, &mut cfg.buff_stop_attack, "Enable").changed();
                 ui.label("Skills");
                 dirty |= ui
                     .add(
@@ -447,7 +444,7 @@ impl MaidWindow {
 
         theme::card(ui, "Attack Priority", |ui| {
             ui.horizontal(|ui| {
-                dirty |= ui.checkbox(&mut cfg.attack_priority, "Enable").changed();
+                dirty |= crate::theme::checkbox(ui, &mut cfg.attack_priority, "Enable").changed();
                 dirty |= ui
                     .add(
                         TextEdit::singleline(&mut cfg.attack_priority_monster)
@@ -462,7 +459,7 @@ impl MaidWindow {
 
         theme::card(ui, "Special Anims & Taunt Cycle", |ui| {
             ui.horizontal(|ui| {
-                dirty |= ui.checkbox(&mut cfg.special_anims, "Enable").changed();
+                dirty |= crate::theme::checkbox(ui, &mut cfg.special_anims, "Enable").changed();
                 ui.label("Force Skill #");
                 dirty |= ui
                     .add_sized(
@@ -497,8 +494,7 @@ impl MaidWindow {
             let mut changed = false;
 
             ui.horizontal(|ui| {
-                dirty |= ui
-                    .checkbox(&mut cfg.locked_zone_handler, "Enable")
+                dirty |= crate::theme::checkbox(ui, &mut cfg.locked_zone_handler, "Enable")
                     .changed();
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.button("Clear").clicked() && !items.is_empty() {
@@ -594,7 +590,7 @@ impl MaidWindow {
             let mut changed = false;
 
             ui.horizontal(|ui| {
-                dirty |= ui.checkbox(&mut cfg.whitelist_map, "Enable").changed();
+                dirty |= crate::theme::checkbox(ui, &mut cfg.whitelist_map, "Enable").changed();
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.button("Clear").clicked() && !items.is_empty() {
                         items.clear();
@@ -697,8 +693,7 @@ impl MaidWindow {
                     .changed();
             });
             ui.horizontal(|ui| {
-                dirty |= ui
-                    .checkbox(&mut cfg.stop_failed_goto, "Stop if Goto Fails")
+                dirty |= crate::theme::checkbox(ui, &mut cfg.stop_failed_goto, "Stop if Goto Fails")
                     .on_hover_text("Stop Maid after consecutive failed goto attempts")
                     .changed();
                 ui.label("Max Fails");

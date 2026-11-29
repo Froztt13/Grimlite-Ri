@@ -174,7 +174,7 @@ impl LoadersWindow {
                             egui::Layout::left_to_right(egui::Align::Center),
                             |ui| {
                                 ui.add_enabled_ui(is_quest, |ui| {
-                                    ui.checkbox(&mut self.ghost_accept, "Ghost");
+                                    crate::theme::checkbox(ui, &mut self.ghost_accept, "Ghost");
                                 });
                             },
                         );

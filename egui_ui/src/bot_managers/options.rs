@@ -41,7 +41,7 @@ impl BotManagerWindow {
                     });
                 });
                 ui.add_space(2.0);
-                if ui.checkbox(&mut cfg.auto_relogin, "Auto relogin").changed() {
+                if crate::theme::checkbox(ui, &mut cfg.auto_relogin, "Auto relogin").changed() {
                     dirty = true;
                     if !cfg.auto_relogin {
                         cfg.auto_relogin_any = false;
@@ -89,40 +89,33 @@ impl BotManagerWindow {
                 });
                 ui.add_space(3.0);
                 ui.separator();
-                dirty |= ui
-                    .checkbox(&mut cfg.restart_upon_death, "Restart upon death")
+                dirty |= crate::theme::checkbox(ui, &mut cfg.restart_upon_death, "Restart upon death")
                     .changed();
-                dirty |= ui
-                    .checkbox(&mut cfg.restart_on_afk, "Restart bot on AFK")
+                dirty |= crate::theme::checkbox(ui, &mut cfg.restart_on_afk, "Restart bot on AFK")
                     .changed();
             });
 
             // Column 2: Game Options (unified with standalone Game Options window via `bot.options`)
             group_box(&mut cols[1], "Game Options", |ui| {
-                let c1 = ui
-                    .checkbox(&mut cfg.infinite_attack_range, "Infinite attack range")
+                let c1 = crate::theme::checkbox(ui, &mut cfg.infinite_attack_range, "Infinite attack range")
                     .changed();
-                let c2 = ui
-                    .checkbox(&mut cfg.provoke_monsters, "Provoke monsters")
+                let c2 = crate::theme::checkbox(ui, &mut cfg.provoke_monsters, "Provoke monsters")
                     .changed();
-                let c3 = ui.checkbox(&mut cfg.enemy_magnet, "Enemy magnet").changed();
-                let c4 = ui.checkbox(&mut cfg.lag_killer, "Lag killer").changed();
-                let c5 = ui.checkbox(&mut cfg.hide_players, "Hide players").changed();
+                let c3 = crate::theme::checkbox(ui, &mut cfg.enemy_magnet, "Enemy magnet").changed();
+                let c4 = crate::theme::checkbox(ui, &mut cfg.lag_killer, "Lag killer").changed();
+                let c5 = crate::theme::checkbox(ui, &mut cfg.hide_players, "Hide players").changed();
                 if c5 {
                     hide_players_toggled = true;
                 }
-                let c6 = ui
-                    .checkbox(&mut cfg.disable_animations, "Disable FX / Anims")
+                let c6 = crate::theme::checkbox(ui, &mut cfg.disable_animations, "Disable FX / Anims")
                     .changed();
-                let c7 = ui
-                    .checkbox(&mut cfg.skip_cutscenes, "Skip cutscenes")
+                let c7 = crate::theme::checkbox(ui, &mut cfg.skip_cutscenes, "Skip cutscenes")
                     .changed();
 
                 // Walk speed (checkbox locks numeric input while active, matching chkWalkSpeed)
                 let mut c8 = false;
                 ui.horizontal(|ui| {
-                    if ui
-                        .checkbox(&mut cfg.walk_speed_enabled, "Walk speed")
+                    if crate::theme::checkbox(ui, &mut cfg.walk_speed_enabled, "Walk speed")
                         .changed()
                     {
                         c8 = true;
@@ -138,7 +131,7 @@ impl BotManagerWindow {
                 let mut c9 = false;
                 ui.horizontal(|ui| {
                     ui.add_enabled_ui(!live_enabled, |ui| {
-                        c9 |= ui.checkbox(&mut cfg.follow_check, "Follow").changed();
+                        c9 |= crate::theme::checkbox(ui, &mut cfg.follow_check, "Follow").changed();
                         c9 |= ui
                             .add(
                                 TextEdit::singleline(&mut cfg.follow_name)
@@ -150,8 +143,7 @@ impl BotManagerWindow {
                 });
 
                 // Anti counter attack (checked by default)
-                let c10 = ui
-                    .checkbox(&mut cfg.anti_counter, "Anti counter attack")
+                let c10 = crate::theme::checkbox(ui, &mut cfg.anti_counter, "Anti counter attack")
                     .changed();
 
                 if c1 || c2 || c3 || c4 || c5 || c6 || c7 || c8 || c9 || c10 {
@@ -162,8 +154,7 @@ impl BotManagerWindow {
                 ui.add_space(3.0);
                 ui.separator();
                 ui.horizontal(|ui| {
-                    if ui
-                        .checkbox(&mut live_enabled, "Enable options without starting")
+                    if crate::theme::checkbox(ui, &mut live_enabled, "Enable options without starting")
                         .changed()
                     {
                         self.bot.options.set_live_without_starting(live_enabled);

@@ -179,8 +179,7 @@ impl PacketsWindows {
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             let mut log_client = self.bot.capture.is_logging_client();
-                            if ui
-                                .checkbox(&mut log_client, "Client")
+                            if crate::theme::checkbox(ui, &mut log_client, "Client")
                                 .on_hover_text("Log packets sent by Client -> Server")
                                 .changed()
                             {
@@ -188,8 +187,7 @@ impl PacketsWindows {
                             }
 
                             let mut log_server = self.bot.capture.is_logging_server();
-                            if ui
-                                .checkbox(&mut log_server, "Server")
+                            if crate::theme::checkbox(ui, &mut log_server, "Server")
                                 .on_hover_text("Log packets received from Server -> Client")
                                 .changed()
                             {
@@ -747,7 +745,7 @@ impl PacketsWindows {
                                         );
                                     },
                                 );
-                                ui.checkbox(&mut self.tamper_is_block, "Block");
+                                crate::theme::checkbox(ui, &mut self.tamper_is_block, "Block");
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
@@ -836,7 +834,7 @@ impl PacketsWindows {
                                         crate::theme::list_row(ui, idx, false, 0, |ui| {
                                             ui.horizontal(|ui| {
                                                 let mut enabled = rule.enabled;
-                                                if ui.checkbox(&mut enabled, "").changed() {
+                                                if crate::theme::checkbox(ui, &mut enabled, "").changed() {
                                                     self.bot.tamper.set_enabled(rule.id, enabled);
                                                 }
                                                 ui.label(

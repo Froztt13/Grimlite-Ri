@@ -276,7 +276,7 @@ impl BotManagerWindow {
                 let mut sp_on = self.bot.special_handler.is_enabled();
                 self.special_zone = self.bot.special_handler.zone();
                 ui.horizontal(|ui| {
-                    if ui.checkbox(&mut sp_on, "On").changed() {
+                    if crate::theme::checkbox(ui, &mut sp_on, "On").changed() {
                         self.bot.special_handler.set_enabled(sp_on);
                     }
                     let cb_w = ui.available_width().max(60.0);

@@ -240,7 +240,7 @@ impl HotkeysWindow {
 
                 // Header bar
                 ui.horizontal(|ui| {
-                    ui.checkbox(&mut self.enabled, "Enable Hotkeys");
+                    crate::theme::checkbox(ui, &mut self.enabled, "Enable Hotkeys");
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let active = self.bindings.iter().filter(|b| b.enabled).count();
                         ui.label(
@@ -297,7 +297,7 @@ impl HotkeysWindow {
                             for (idx, b) in self.bindings.iter_mut().enumerate() {
                                 theme::list_row(ui, idx, false, 0, |ui| {
                                     ui.horizontal(|ui| {
-                                        ui.checkbox(&mut b.enabled, "");
+                                        crate::theme::checkbox(ui, &mut b.enabled, "");
                                         ui.label(
                                             RichText::new(format!("[{}]", b.key.name()))
                                                 .monospace()

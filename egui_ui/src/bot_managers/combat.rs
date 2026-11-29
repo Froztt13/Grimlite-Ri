@@ -45,7 +45,7 @@ impl BotManagerWindow {
                     ui.available_width(),
                 );
                 ui.add_space(2.0);
-                ui.checkbox(&mut self.kf_add_whitelist, "Add to Whitelist");
+                crate::theme::checkbox(ui, &mut self.kf_add_whitelist, "Add to Whitelist");
                 ui.add(
                     TextEdit::singleline(&mut self.kf_monster)
                         .hint_text("Monster (* = random)")

@@ -526,7 +526,7 @@ impl TravelsWindow {
             .show_separator_line(false)
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.checkbox(&mut self.private_room, "Private");
+                    crate::theme::checkbox(ui, &mut self.private_room, "Private");
                     ui.add_enabled_ui(self.private_room, |ui| {
                         theme::num_input(ui, &mut self.private_num, 1..=999_999, 72.0);
                     });

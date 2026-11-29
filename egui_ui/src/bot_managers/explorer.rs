@@ -148,7 +148,7 @@ impl BotManagerWindow {
                                 self.anchor = None;
                                 dirty = true;
                             }
-                            ui.checkbox(&mut self.clear_all_lists, "All");
+                            crate::theme::checkbox(ui, &mut self.clear_all_lists, "All");
                         },
                     );
                     ui.add_space(4.0);
@@ -201,12 +201,15 @@ impl BotManagerWindow {
                 });
             });
 
-        // Framed full-width List Box occupying exact remaining height
+        // Flat dark List Box occupying exact remaining height
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ui, |ui| {
-                egui::Frame::group(ui.style())
-                    .inner_margin(egui::Margin::symmetric(3, 3))
+                egui::Frame::new()
+                    .fill(theme::Palette::BG_SURFACE)
+                    .stroke(egui::Stroke::new(1.0, theme::Palette::BORDER_SUBTLE))
+                    .corner_radius(egui::CornerRadius::same(6))
+                    .inner_margin(egui::Margin::same(4))
                     .show(ui, |ui| {
                         ui.set_min_size(ui.available_size());
                         ScrollArea::vertical()
@@ -216,7 +219,11 @@ impl BotManagerWindow {
                                 ui.spacing_mut().item_spacing.y = 2.0;
                                 let len = self.current_list_len(cfg);
                                 if len == 0 {
-                                    ui.label(RichText::new("  (empty)").small().weak());
+                                    ui.label(
+                                        RichText::new("  (empty)")
+                                            .small()
+                                            .color(theme::Palette::TEXT_MUTED),
+                                    );
                                     return;
                                 }
                                 let cmds_locked = running && self.list_kind == ListKind::Commands;
@@ -241,11 +248,11 @@ impl BotManagerWindow {
                                     let is_cur = cmds_locked && i == active_idx;
 
                                     let row_fill = if is_selected {
-                                        Color32::from_rgb(16, 82, 118)
+                                        theme::Palette::ACCENT_SELECT
                                     } else if is_cur {
-                                        Color32::from_rgb(20, 62, 42)
+                                        theme::Palette::SUCCESS_BG
                                     } else if shown % 2 == 0 {
-                                        Color32::from_rgba_unmultiplied(255, 255, 255, 6)
+                                        Color32::from_rgba_unmultiplied(255, 255, 255, 4)
                                     } else {
                                         Color32::TRANSPARENT
                                     };
@@ -253,37 +260,47 @@ impl BotManagerWindow {
                                     let text_color = if is_selected {
                                         Color32::WHITE
                                     } else if is_cur {
-                                        Color32::from_rgb(120, 225, 150)
+                                        theme::Palette::SUCCESS
                                     } else {
                                         self.item_text_color(cfg, i)
                                     };
 
                                     let index_color = if is_selected {
-                                        Color32::from_rgb(220, 238, 255)
+                                        Color32::from_rgb(255, 196, 202)
                                     } else if is_cur {
-                                        Color32::from_rgb(120, 225, 150)
+                                        theme::Palette::SUCCESS
                                     } else {
-                                        Color32::from_rgb(0xD9, 0xEE, 0xCB)
+                                        theme::Palette::TEXT_MUTED
                                     };
 
-                                    let prefix = if is_cur { "> " } else { "" };
+                                    let prefix = if is_cur { "▸ " } else { "" };
                                     let mut job = egui::text::LayoutJob::default();
-                                    let mono = egui::FontId::monospace(11.5);
                                     job.append(
-                                        &format!("{prefix}[{i:02}] "),
+                                        &format!("{prefix}{i:02}  "),
                                         0.0,
-                                        egui::TextFormat::simple(mono.clone(), index_color),
+                                        egui::TextFormat::simple(
+                                            egui::FontId::monospace(10.5),
+                                            index_color,
+                                        ),
                                     );
                                     job.append(
                                         &label,
                                         0.0,
-                                        egui::TextFormat::simple(mono, text_color),
+                                        egui::TextFormat::simple(
+                                            egui::FontId::proportional(theme::LIST_ITEM_FONT_SIZE),
+                                            text_color,
+                                        ),
                                     );
 
                                     let mut resp = egui::Frame::new()
                                         .fill(row_fill)
-                                        .corner_radius(3.0)
-                                        .inner_margin(egui::Margin::symmetric(6, 4))
+                                        .corner_radius(egui::CornerRadius::same(4))
+                                        .inner_margin(egui::Margin {
+                                            left: 9,
+                                            right: 8,
+                                            top: 4,
+                                            bottom: 4,
+                                        })
                                         .show(ui, |ui| {
                                             ui.set_min_width(ui.available_width());
                                             ui.add(
@@ -291,6 +308,26 @@ impl BotManagerWindow {
                                             )
                                         })
                                         .response;
+
+                                    if is_selected {
+                                        theme::paint_row_accent_bar(
+                                            ui,
+                                            resp.rect,
+                                            theme::Palette::ACCENT_BRAND,
+                                        );
+                                    } else if is_cur {
+                                        theme::paint_row_accent_bar(
+                                            ui,
+                                            resp.rect,
+                                            theme::Palette::SUCCESS,
+                                        );
+                                    } else if !cmds_locked && ui.rect_contains_pointer(resp.rect) {
+                                        ui.painter().rect_filled(
+                                            resp.rect,
+                                            egui::CornerRadius::same(4),
+                                            Color32::from_rgba_unmultiplied(255, 255, 255, 9),
+                                        );
+                                    }
 
                                     if is_cur && should_scroll_to_active {
                                         resp.scroll_to_me(Some(egui::Align::Center));
@@ -302,6 +339,7 @@ impl BotManagerWindow {
                                     } else {
                                         resp = resp
                                             .interact(egui::Sense::click())
+                                            .on_hover_cursor(egui::CursorIcon::PointingHand)
                                             .on_hover_text(&label);
                                     }
 

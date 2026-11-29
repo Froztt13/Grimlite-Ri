@@ -283,8 +283,8 @@ fn render_skill_fields(ui: &mut Ui, s: &mut SkillEntry) {
 
             ui.label("Safe Target:");
             ui.horizontal(|ui| {
-                ui.checkbox(&mut s.safe_health, "HP");
-                ui.checkbox(&mut s.safe_mana, "MP");
+                crate::theme::checkbox(ui, &mut s.safe_health, "HP");
+                crate::theme::checkbox(ui, &mut s.safe_mana, "MP");
             });
             ui.end_row();
         });
@@ -308,7 +308,7 @@ fn render_quest_fields(ui: &mut Ui, q: &mut QuestEntry, item_id_text: &mut Strin
             ui.end_row();
 
             ui.label("Safe Relogin:");
-            ui.checkbox(&mut q.safe_relogin, "");
+            crate::theme::checkbox(ui, &mut q.safe_relogin, "");
             ui.end_row();
         });
 }
@@ -339,7 +339,7 @@ fn render_command_fields(ui: &mut Ui, cmd: &mut BotCommand, unknown_json: &mut S
                 ui.add(TextEdit::singleline(quantity).desired_width(120.0));
                 ui.end_row();
                 ui.label("Temp Item:");
-                ui.checkbox(is_temp, "Temp inventory");
+                crate::theme::checkbox(ui, is_temp, "Temp inventory");
                 ui.end_row();
             }
             BotCommand::ShortHunt {
@@ -372,7 +372,7 @@ fn render_command_fields(ui: &mut Ui, cmd: &mut BotCommand, unknown_json: &mut S
                 ui.end_row();
                 ui.label("Temp / Delay:");
                 ui.horizontal(|ui| {
-                    ui.checkbox(is_temp, "Temp");
+                    crate::theme::checkbox(ui, is_temp, "Temp");
                     ui.label("Delay:");
                     theme::num_input(ui, delay_after_kill, 0..=30_000, 65.0);
                     ui.label("ms");
@@ -424,8 +424,8 @@ fn render_command_fields(ui: &mut Ui, cmd: &mut BotCommand, unknown_json: &mut S
                 ui.end_row();
                 ui.label("Options:");
                 ui.horizontal(|ui| {
-                    ui.checkbox(wait, "Wait CD");
-                    ui.checkbox(force, "Force");
+                    crate::theme::checkbox(ui, wait, "Wait CD");
+                    crate::theme::checkbox(ui, force, "Force");
                 });
                 ui.end_row();
             }
@@ -438,7 +438,7 @@ fn render_command_fields(ui: &mut Ui, cmd: &mut BotCommand, unknown_json: &mut S
             }
             BotCommand::Rest { full } => {
                 ui.label("Full Rest:");
-                ui.checkbox(full, "Wait until full HP & MP");
+                crate::theme::checkbox(ui, full, "Wait until full HP & MP");
                 ui.end_row();
             }
             BotCommand::Join { map, cell, pad } => {
@@ -500,7 +500,7 @@ fn render_command_fields(ui: &mut Ui, cmd: &mut BotCommand, unknown_json: &mut S
                 ui.add(TextEdit::singleline(item_name).desired_width(230.0));
                 ui.end_row();
                 ui.label("Direction:");
-                ui.checkbox(to_bank, "Transfer to Bank (unchecked = to Inventory)");
+                crate::theme::checkbox(ui, to_bank, "Transfer to Bank (unchecked = to Inventory)");
                 ui.end_row();
             }
             BotCommand::MapItem { item_id } => {
@@ -513,7 +513,7 @@ fn render_command_fields(ui: &mut Ui, cmd: &mut BotCommand, unknown_json: &mut S
                 ui.add(TextEdit::singleline(item_name).desired_width(230.0));
                 ui.end_row();
                 ui.label("Action:");
-                ui.checkbox(add, "Add to whitelist (unchecked = remove)");
+                crate::theme::checkbox(ui, add, "Add to whitelist (unchecked = remove)");
                 ui.end_row();
             }
             BotCommand::AcceptQuest { quest_id } | BotCommand::RemoveQuestList { quest_id } => {
@@ -581,7 +581,7 @@ fn render_command_fields(ui: &mut Ui, cmd: &mut BotCommand, unknown_json: &mut S
                 ui.add(TextEdit::singleline(packet).desired_width(240.0));
                 ui.end_row();
                 ui.label("To Client:");
-                ui.checkbox(to_client, "Inject to client");
+                crate::theme::checkbox(ui, to_client, "Inject to client");
                 ui.end_row();
                 ui.label("Spam Times:");
                 theme::num_input(ui, spam_times, 1..=1000, 70.0);
@@ -618,7 +618,7 @@ fn render_command_fields(ui: &mut Ui, cmd: &mut BotCommand, unknown_json: &mut S
                 ui.add(TextEdit::singleline(text).desired_width(240.0));
                 ui.end_row();
                 ui.label("Target:");
-                ui.checkbox(debug, "Log Debug (unchecked = Log Script)");
+                crate::theme::checkbox(ui, debug, "Log Debug (unchecked = Log Script)");
                 ui.end_row();
             }
             BotCommand::Blank { text } => {
@@ -634,7 +634,7 @@ fn render_command_fields(ui: &mut Ui, cmd: &mut BotCommand, unknown_json: &mut S
                 ui.add(TextEdit::singleline(message).desired_width(240.0));
                 ui.end_row();
                 ui.label("Type:");
-                ui.checkbox(is_warning, "Warning (unchecked = Info)");
+                crate::theme::checkbox(ui, is_warning, "Warning (unchecked = Info)");
                 ui.end_row();
             }
             BotCommand::LoadMap { swf } => {
@@ -644,7 +644,7 @@ fn render_command_fields(ui: &mut Ui, cmd: &mut BotCommand, unknown_json: &mut S
             }
             BotCommand::Provoke { enabled } => {
                 ui.label("Provoke:");
-                ui.checkbox(enabled, "Enable provoke monsters");
+                crate::theme::checkbox(ui, enabled, "Enable provoke monsters");
                 ui.end_row();
             }
             BotCommand::SetFPS { fps } => {
