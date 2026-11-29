@@ -1,0 +1,610 @@
+//! Lua API bindings exposed to every Grimlite-Ri plugin (`player`, `options`, `packet`, `flash`, `ui`, `log`, `sleep`).
+
+use crate::Bot;
+use crate::host::FlashArg;
+use crate::plugins::{PluginSharedState, UiValue};
+use mlua::{Lua, MultiValue, Result as LuaResult, Table, Value};
+use parking_lot::RwLock;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::Duration;
+
+/// Registers all Grimlite-Ri global APIs on a plugin's Lua VM.
+pub(super) fn register_api(
+    lua: &Lua,
+    bot: Arc<Bot>,
+    plugin_name: String,
+    alive: Arc<AtomicBool>,
+    ui_state: Arc<RwLock<PluginSharedState>>,
+) -> LuaResult<()> {
+    let g = lua.globals();
+
+    // ---- log(msg) ----
+    {
+        let bot = bot.clone();
+        let pname = plugin_name.clone();
+        g.set(
+            "log",
+            lua.create_function(move |_, msg: String| {
+                bot.logs.push_debug(format!("[Plugin:{pname}] {msg}"));
+                Ok(())
+            })?,
+        )?;
+    }
+
+    // ---- sleep(ms) (interruptible on unload) ----
+    {
+        let alive = alive.clone();
+        g.set(
+            "sleep",
+            lua.create_function(move |_, ms: u64| {
+                let total = Duration::from_millis(ms);
+                let step = Duration::from_millis(50);
+                let mut elapsed = Duration::ZERO;
+                while elapsed < total {
+                    if !alive.load(Ordering::Acquire) {
+                        break;
+                    }
+                    let d = (total - elapsed).min(step);
+                    thread::sleep(d);
+                    elapsed += d;
+                }
+                Ok(())
+            })?,
+        )?;
+    }
+
+    // ---- ui table: ui.get(id), ui.set(id, val) ----
+    {
+        let ui_tbl = lua.create_table()?;
+        {
+            let st = ui_state.clone();
+            ui_tbl.set(
+                "get",
+                lua.create_function(move |lua, id: String| {
+                    let guard = st.read();
+                    match guard.values.get(&id) {
+                        Some(UiValue::Text(s)) => Ok(Value::String(lua.create_string(s)?)),
+                        Some(UiValue::Bool(b)) => Ok(Value::Boolean(*b)),
+                        Some(UiValue::Number(n)) => Ok(Value::Number(*n)),
+                        None => Ok(Value::Nil),
+                    }
+                })?,
+            )?;
+        }
+        {
+            let st = ui_state.clone();
+            ui_tbl.set(
+                "set",
+                lua.create_function(move |_, (id, val): (String, Value)| {
+                    let parsed = match val {
+                        Value::Boolean(b) => Some(UiValue::Bool(b)),
+                        Value::Integer(n) => Some(UiValue::Number(n as f64)),
+                        Value::Number(n) => Some(UiValue::Number(n)),
+                        Value::String(s) => Some(UiValue::Text(s.to_str()?.to_string())),
+                        _ => None,
+                    };
+                    if let Some(v) = parsed {
+                        st.write().values.insert(id, v);
+                    }
+                    Ok(())
+                })?,
+            )?;
+        }
+        g.set("ui_state", ui_tbl)?;
+    }
+
+    // ---- player table ----
+    let player = lua.create_table()?;
+    {
+        let b = bot.clone();
+        player.set(
+            "is_logged_in",
+            lua.create_function(move |_, ()| Ok(b.is_logged_in()))?,
+        )?;
+    }
+    {
+        let b = bot.clone();
+        player.set(
+            "username",
+            lua.create_function(move |_, ()| Ok(b.player_snapshot().username))?,
+        )?;
+    }
+    {
+        let b = bot.clone();
+        player.set(
+            "map",
+            lua.create_function(move |_, ()| Ok(b.player_snapshot().map))?,
+        )?;
+    }
+    {
+        let b = bot.clone();
+        player.set(
+            "cell",
+            lua.create_function(move |_, ()| Ok(b.player_snapshot().cell))?,
+        )?;
+    }
+    {
+        let b = bot.clone();
+        player.set(
+            "pad",
+            lua.create_function(move |_, ()| Ok(b.player_snapshot().pad))?,
+        )?;
+    }
+    {
+        let b = bot.clone();
+        player.set(
+            "hp",
+            lua.create_function(move |_, ()| Ok(b.player_snapshot().hp))?,
+        )?;
+    }
+    {
+        let b = bot.clone();
+        player.set(
+            "max_hp",
+            lua.create_function(move |_, ()| Ok(b.player_snapshot().max_hp))?,
+        )?;
+    }
+    {
+        let b = bot.clone();
+        player.set(
+            "mp",
+            lua.create_function(move |_, ()| Ok(b.player_snapshot().mp))?,
+        )?;
+    }
+    {
+        let b = bot.clone();
+        player.set(
+            "max_mp",
+            lua.create_function(move |_, ()| Ok(b.player_snapshot().max_mp))?,
+        )?;
+    }
+    {
+        let b = bot.clone();
+        player.set(
+            "level",
+            lua.create_function(move |_, ()| Ok(b.player_snapshot().level))?,
+        )?;
+    }
+    {
+        let b = bot.clone();
+        player.set(
+            "class_name",
+            lua.create_function(move |_, ()| {
+                let name = b
+                    .flash()
+                    .and_then(|f| {
+                        f.call_str(
+                            "getGameObject",
+                            &[FlashArg::from("world.myAvatar.objData.strClassName")],
+                        )
+                        .ok()
+                    })
+                    .map(|s| s.trim().trim_matches('"').to_string())
+                    .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("null"))
+                    .unwrap_or_default();
+                Ok(name)
+            })?,
+        )?;
+    }
+    {
+        let b = bot.clone();
+        player.set(
+            "has_target",
+            lua.create_function(move |_, ()| {
+                Ok(b.flash()
+                    .and_then(|f| f.call_bool("hasTarget", &[]).ok())
+                    .unwrap_or(false))
+            })?,
+        )?;
+    }
+    {
+        let b = bot.clone();
+        player.set(
+            "position",
+            lua.create_function(move |_, ()| {
+                let pos = b
+                    .flash()
+                    .and_then(|f| f.call_json::<[i32; 2]>("getPosition", &[]).ok())
+                    .unwrap_or([0, 0]);
+                Ok((pos[0], pos[1]))
+            })?,
+        )?;
+    }
+    {
+        let b = bot.clone();
+        player.set(
+            "join_map",
+            lua.create_function(
+                move |_, (map, cell, pad): (String, Option<String>, Option<String>)| {
+                    if let Some(f) = b.flash() {
+                        let c = cell.unwrap_or_else(|| "Enter".to_string());
+                        let p = pad.unwrap_or_else(|| "Spawn".to_string());
+                        let _ = f.call_bool(
+                            "joinMap",
+                            &[
+                                FlashArg::from(map.as_str()),
+                                FlashArg::from(c.as_str()),
+                                FlashArg::from(p.as_str()),
+                            ],
+                        );
+                    }
+                    Ok(())
+                },
+            )?,
+        )?;
+    }
+    {
+        let b = bot.clone();
+        player.set(
+            "jump",
+            lua.create_function(move |_, (cell, pad): (String, Option<String>)| {
+                let p = pad.unwrap_or_else(|| "Spawn".to_string());
+                b.smart_jump_to_cell(&cell, &p);
+                Ok(())
+            })?,
+        )?;
+    }
+    {
+        let b = bot.clone();
+        player.set(
+            "walk_to",
+            lua.create_function(move |_, (x, y): (i32, i32)| {
+                if let Some(f) = b.flash() {
+                    let _ = f.call_bool("walkTo", &[FlashArg::from(x), FlashArg::from(y)]);
+                }
+                Ok(())
+            })?,
+        )?;
+    }
+    {
+        let b = bot.clone();
+        player.set(
+            "set_spawn_point",
+            lua.create_function(move |_, ()| {
+                if let Some(f) = b.flash() {
+                    let _ = f.call_bool("setSpawnPoint", &[]);
+                }
+                Ok(())
+            })?,
+        )?;
+    }
+    {
+        let b = bot.clone();
+        player.set(
+            "attack",
+            lua.create_function(move |_, target: Option<String>| {
+                if let Some(f) = b.flash() {
+                    let t = target.unwrap_or_else(|| "*".to_string());
+                    let _ = f.call_bool("attackMonster", &[FlashArg::from(t.as_str())]);
+                }
+                Ok(())
+            })?,
+        )?;
+    }
+    {
+        let b = bot.clone();
+        player.set(
+            "use_skill",
+            lua.create_function(move |_, idx: String| {
+                if let Some(f) = b.flash() {
+                    let _ = f.call_bool("useSkill", &[FlashArg::from(idx.as_str())]);
+                }
+                Ok(())
+            })?,
+        )?;
+    }
+    {
+        let b = bot.clone();
+        player.set(
+            "force_use_skill",
+            lua.create_function(move |_, idx: String| {
+                if let Some(f) = b.flash() {
+                    let _ = f.call_bool("forceUseSkill", &[FlashArg::from(idx.as_str())]);
+                }
+                Ok(())
+            })?,
+        )?;
+    }
+    {
+        let b = bot.clone();
+        player.set(
+            "skill_available",
+            lua.create_function(move |_, idx: String| {
+                let cd = b
+                    .flash()
+                    .and_then(|f| f.call_str("skillAvailable", &[FlashArg::from(idx.as_str())]).ok())
+                    .and_then(|s| s.trim().parse::<i32>().ok())
+                    .unwrap_or(1);
+                Ok(cd)
+            })?,
+        )?;
+    }
+    {
+        let b = bot.clone();
+        player.set(
+            "get_aura",
+            lua.create_function(move |_, (is_self, aura_name): (bool, String)| {
+                let flag = if is_self { "true" } else { "false" };
+                let val = b
+                    .flash()
+                    .and_then(|f| {
+                        f.call_str(
+                            "GetAurasValue",
+                            &[FlashArg::from(flag), FlashArg::from(aura_name.as_str())],
+                        )
+                        .ok()
+                    })
+                    .and_then(|s| s.trim().parse::<i32>().ok())
+                    .unwrap_or(0);
+                Ok(val)
+            })?,
+        )?;
+    }
+    {
+        let b = bot.clone();
+        player.set(
+            "has_item",
+            lua.create_function(move |_, (name, qty): (String, Option<i32>)| {
+                let q = qty.unwrap_or(1);
+                Ok(b.flash()
+                    .and_then(|f| {
+                        f.call_bool("hasItem", &[FlashArg::from(name.as_str()), FlashArg::from(q)])
+                            .ok()
+                    })
+                    .unwrap_or(false))
+            })?,
+        )?;
+    }
+    {
+        let b = bot.clone();
+        player.set(
+            "is_equipped",
+            lua.create_function(move |_, name: String| {
+                Ok(b.flash()
+                    .and_then(|f| f.call_bool("isEquipped", &[FlashArg::from(name.as_str())]).ok())
+                    .unwrap_or(false))
+            })?,
+        )?;
+    }
+    {
+        let b = bot.clone();
+        player.set(
+            "equip_item",
+            lua.create_function(move |_, name: String| {
+                if let Some(f) = b.flash() {
+                    let _ = f.call_bool("equipItem", &[FlashArg::from(name.as_str())]);
+                }
+                Ok(())
+            })?,
+        )?;
+    }
+    {
+        let b = bot.clone();
+        player.set(
+            "equip_potion",
+            lua.create_function(move |_, name: String| {
+                if let Some(f) = b.flash() {
+                    equip_potion_by_name(&f, &name);
+                }
+                Ok(())
+            })?,
+        )?;
+    }
+    {
+        let b = bot.clone();
+        player.set(
+            "accept_quest",
+            lua.create_function(move |_, id: i32| {
+                if let Some(f) = b.flash() {
+                    let _ = f.call_bool("acceptQuest", &[FlashArg::from(id)]);
+                }
+                Ok(())
+            })?,
+        )?;
+    }
+    {
+        let b = bot.clone();
+        player.set(
+            "complete_quest",
+            lua.create_function(move |_, id: i32| {
+                if let Some(f) = b.flash() {
+                    let _ = f.call_bool("completeQuest", &[FlashArg::from(id)]);
+                }
+                Ok(())
+            })?,
+        )?;
+    }
+    g.set("player", player)?;
+
+    // ---- options table ----
+    let options = lua.create_table()?;
+    register_option_setter(lua, &options, &bot, "set_infinite_range", |o, v| o.infinite_range = v)?;
+    register_option_setter(lua, &options, &bot, "set_lag_killer", |o, v| o.lag_killer = v)?;
+    register_option_setter(lua, &options, &bot, "set_hide_players", |o, v| o.hide_players = v)?;
+    register_option_setter(lua, &options, &bot, "set_disable_animations", |o, v| o.disable_animations = v)?;
+    register_option_setter(lua, &options, &bot, "set_provoke_monsters", |o, v| o.provoke_monsters = v)?;
+    register_option_setter(lua, &options, &bot, "set_enemy_magnet", |o, v| o.enemy_magnet = v)?;
+    register_option_setter(lua, &options, &bot, "set_skip_cutscenes", |o, v| o.skip_cutscenes = v)?;
+    {
+        let b = bot.clone();
+        options.set(
+            "set_walk_speed",
+            lua.create_function(move |_, speed: i32| {
+                let opts = b.options.update(|o| {
+                    o.walk_speed = speed.clamp(4, 40);
+                    o.walk_speed_enabled = o.walk_speed != 8;
+                });
+                b.apply_live_options(opts);
+                Ok(())
+            })?,
+        )?;
+    }
+    {
+        let b = bot.clone();
+        options.set(
+            "set_fps",
+            lua.create_function(move |_, fps: i32| {
+                let opts = b.options.update(|o| o.fps = fps.clamp(10, 60));
+                b.apply_live_options(opts);
+                Ok(())
+            })?,
+        )?;
+    }
+    {
+        let b = bot.clone();
+        options.set(
+            "set_low_resource",
+            lua.create_function(move |_, enabled: bool| {
+                b.options.set_low_resource_mode(enabled);
+                Ok(())
+            })?,
+        )?;
+    }
+    g.set("options", options)?;
+
+    // ---- packet table ----
+    let packet = lua.create_table()?;
+    {
+        let b = bot.clone();
+        packet.set(
+            "send_server",
+            lua.create_function(move |_, raw: String| {
+                let _ = b.capture.send_to_server(&raw);
+                Ok(())
+            })?,
+        )?;
+    }
+    {
+        let b = bot.clone();
+        packet.set(
+            "send_client",
+            lua.create_function(move |_, raw: String| {
+                let _ = b.capture.send_to_client(&raw);
+                Ok(())
+            })?,
+        )?;
+    }
+    g.set("packet", packet)?;
+
+    // ---- flash table (raw escape hatch) ----
+    let flash_tbl = lua.create_table()?;
+    {
+        let b = bot.clone();
+        flash_tbl.set(
+            "call",
+            lua.create_function(move |_, (method, args): (String, MultiValue)| {
+                let Some(f) = b.flash() else {
+                    return Ok(String::new());
+                };
+                let mut fargs = Vec::with_capacity(args.len());
+                for v in args {
+                    match v {
+                        Value::Boolean(bv) => fargs.push(FlashArg::Bool(bv)),
+                        Value::Integer(iv) => fargs.push(FlashArg::from(iv as i32)),
+                        Value::Number(nv) => fargs.push(FlashArg::from(nv as i32)),
+                        Value::String(sv) => fargs.push(FlashArg::from(sv.to_str()?.to_string())),
+                        _ => fargs.push(FlashArg::from("")),
+                    }
+                }
+                Ok(f.call_str(&method, &fargs).unwrap_or_default())
+            })?,
+        )?;
+    }
+    {
+        let b = bot;
+        flash_tbl.set(
+            "get_object",
+            lua.create_function(move |_, path: String| {
+                Ok(b.flash()
+                    .and_then(|f| f.call_str("getGameObject", &[FlashArg::from(path.as_str())]).ok())
+                    .unwrap_or_default())
+            })?,
+        )?;
+    }
+    g.set("flash", flash_tbl)?;
+
+    Ok(())
+}
+
+fn register_option_setter(
+    lua: &Lua,
+    table: &Table,
+    bot: &Arc<Bot>,
+    name: &str,
+    updater: impl Fn(&mut crate::options::BotOptions, bool) + Send + Sync + 'static,
+) -> LuaResult<()> {
+    let b = bot.clone();
+    table.set(
+        name,
+        lua.create_function(move |_, enabled: bool| {
+            let opts = b.options.update(|o| updater(o, enabled));
+            b.apply_live_options(opts);
+            Ok(())
+        })?,
+    )
+}
+
+/// Finds `item_name` in `world.myAvatar.items` and calls `Player.EquipPotion(id, desc, file, name)`
+/// until equipped (bounded to 6 attempts so missing items never hang).
+fn equip_potion_by_name(flash: &crate::flash::Flash, item_name: &str) {
+    let Ok(items) = flash.call_json::<Vec<serde_json::Value>>(
+        "getGameObject",
+        &[FlashArg::from("world.myAvatar.items")],
+    ) else {
+        return;
+    };
+
+    let Some(item) = items.iter().find(|it| {
+        it.get("sName")
+            .and_then(|v| v.as_str())
+            .is_some_and(|n| n.eq_ignore_ascii_case(item_name))
+    }) else {
+        return;
+    };
+
+    let item_id = item
+        .get("ItemID")
+        .map(|v| {
+            v.as_i64()
+                .map(|n| n.to_string())
+                .or_else(|| v.as_str().map(str::to_string))
+                .unwrap_or_default()
+        })
+        .unwrap_or_default();
+    if item_id.is_empty() {
+        return;
+    }
+    let desc = item
+        .get("sDesc")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
+    let file = item
+        .get("sFile")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
+    let name = item
+        .get("sName")
+        .and_then(|v| v.as_str())
+        .unwrap_or(item_name);
+
+    for _ in 0..6 {
+        if flash
+            .call_bool("isEquipped", &[FlashArg::from(name)])
+            .unwrap_or(false)
+        {
+            break;
+        }
+        let _ = flash.call_str(
+            "EquipPotion",
+            &[
+                FlashArg::from(item_id.as_str()),
+                FlashArg::from(desc),
+                FlashArg::from(file),
+                FlashArg::from(name),
+            ],
+        );
+        thread::sleep(Duration::from_millis(250));
+    }
+}

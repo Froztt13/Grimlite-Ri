@@ -5,6 +5,7 @@ pub mod engine;
 pub mod game;
 pub mod log;
 pub mod network;
+pub mod plugins;
 
 // Convenience re-exports for clean crate-root imports
 pub use engine::{auto_attack, gbot, maid, options, runner};
@@ -20,6 +21,7 @@ use crate::host::{FlashArg, FlashHost};
 use crate::log::LogBuffer;
 use crate::maid::MaidEngine;
 use crate::options::{BotOptions, OptionsStore};
+use crate::plugins::PluginManager;
 use crate::runner::BotRunner;
 use crate::spammer::PacketSpammer;
 use crate::state::{GameState, PlayerSnapshot, StatePacketInterceptor};
@@ -44,6 +46,7 @@ pub struct Bot {
     pub runner: Arc<BotRunner>,
     pub auto_attack: Arc<AutoAttack>,
     pub maid: Arc<MaidEngine>,
+    pub plugins: Arc<PluginManager>,
     pub anti_counter: Arc<AntiCounterHandler>,
     pub anti_mod: Arc<AntiModHandler>,
     pub special_handler: Arc<SpecialHandlerManager>,
@@ -65,6 +68,7 @@ impl Bot {
         let anti_mod = Arc::new(AntiModHandler::new(logs.clone()));
         let special_handler = Arc::new(SpecialHandlerManager::new(logs.clone()));
         let maid_router = Arc::new(MaidPacketRouter::default());
+        let plugins = Arc::new(PluginManager::default());
 
         capture.add_interceptor(Arc::new(StatePacketInterceptor::new(
             state.clone(),
@@ -74,6 +78,7 @@ impl Bot {
         capture.add_interceptor(anti_mod.clone());
         capture.add_interceptor(special_handler.clone());
         capture.add_interceptor(maid_router.clone());
+        capture.add_interceptor(plugins.clone());
         capture.add_interceptor(tamper.clone());
         capture.start();
 
@@ -88,6 +93,7 @@ impl Bot {
             runner: Arc::new(BotRunner::default()),
             auto_attack: Arc::new(AutoAttack::default()),
             maid: Arc::new(MaidEngine::default()),
+            plugins,
             anti_counter: anti_counter.clone(),
             anti_mod: anti_mod.clone(),
             special_handler: special_handler.clone(),
@@ -143,6 +149,7 @@ impl Bot {
                 b.stop_bot();
                 b.auto_attack.stop(b.clone());
                 b.maid.stop(&b);
+                b.plugins.unload_all();
                 b.spawn_flash_action("Logout", vec![]);
                 b.anti_mod.set_alert(StaffAlert {
                     username: username.to_string(),
@@ -153,6 +160,9 @@ impl Bot {
                 });
             }));
         }
+
+        #[cfg(not(test))]
+        bot.plugins.load_all_installed(bot.clone());
 
         bot
     }

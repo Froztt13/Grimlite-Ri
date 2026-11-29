@@ -5,6 +5,7 @@ pub mod cosmetics;
 pub mod hotkeys;
 pub mod loaders;
 pub mod packets;
+pub mod plugins;
 pub mod travels;
 
 use crate::bot_managers::FileDialogFn;
@@ -14,6 +15,7 @@ use crate::tools::cosmetics::CosmeticsWindow;
 use crate::tools::hotkeys::{HotkeyEffects, HotkeysWindow};
 use crate::tools::loaders::LoadersWindow;
 use crate::tools::packets::PacketsWindows;
+use crate::tools::plugins::PluginsWindow;
 use crate::tools::travels::TravelsWindow;
 use egui::{Context, Key, Ui};
 use grimlite_bot::Bot;
@@ -26,6 +28,7 @@ pub struct ToolsWindows {
     pub loaders: LoadersWindow,
     pub hotkeys: HotkeysWindow,
     pub cosmetics: CosmeticsWindow,
+    pub plugins: PluginsWindow,
     pub packets: PacketsWindows,
 }
 
@@ -38,6 +41,7 @@ impl ToolsWindows {
             loaders: LoadersWindow::new(bot.clone()),
             hotkeys: HotkeysWindow::new(bot.clone()),
             cosmetics: CosmeticsWindow::new(bot.clone()),
+            plugins: PluginsWindow::new(bot.clone()),
             packets: PacketsWindows::new(bot),
         }
     }
@@ -50,6 +54,10 @@ impl ToolsWindows {
         self.maid.set_dialogs(pick_json, save_json);
     }
 
+    pub fn set_plugin_dialog(&mut self, pick_plugin: Option<FileDialogFn>) {
+        self.plugins.set_plugin_dialog(pick_plugin);
+    }
+
     /// Whether any tool window is currently open.
     pub fn has_open_window(&self) -> bool {
         self.accounts.open
@@ -58,6 +66,7 @@ impl ToolsWindows {
             || self.loaders.open
             || self.hotkeys.open
             || self.cosmetics.open
+            || self.plugins.has_open_window()
             || self.packets.show_logger
             || self.packets.show_spammer
             || self.packets.show_tamperer
@@ -97,6 +106,11 @@ impl ToolsWindows {
         self.packets.menu_items(ui);
     }
 
+    /// Renders the `Plugins` dropdown menu items in the top navigation bar.
+    pub fn plugins_menu_items(&mut self, ui: &mut Ui) {
+        self.plugins.menu_items(ui);
+    }
+
     /// Polls active hotkeys and renders all open tool windows.
     pub fn show(&mut self, ctx: &Context) -> HotkeyEffects {
         let child_keys: Vec<Key> = ctx.data_mut(|d| {
@@ -128,6 +142,7 @@ impl ToolsWindows {
         self.loaders.show(ctx);
         self.hotkeys.show(ctx);
         self.cosmetics.show(ctx);
+        self.plugins.show(ctx);
         self.packets.show(ctx);
         effects
     }

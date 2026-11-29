@@ -735,6 +735,11 @@ impl GrimliteUi {
         self
     }
 
+    pub fn with_plugin_dialog(mut self, pick_plugin: Option<FileDialogFn>) -> Self {
+        self.tools.set_plugin_dialog(pick_plugin);
+        self
+    }
+
     pub fn with_mobile_perf(mut self, mobile_perf: Arc<MobilePerfState>) -> Self {
         self.game_options.set_mobile_perf(mobile_perf.clone());
         self.mobile_perf = Some(mobile_perf);
@@ -859,6 +864,9 @@ impl GrimliteUi {
                         });
                         ui.menu_button("Packets", |ui| {
                             self.tools.packets_menu_items(ui);
+                        });
+                        ui.menu_button("Plugins", |ui| {
+                            self.tools.plugins_menu_items(ui);
                         });
                     });
 

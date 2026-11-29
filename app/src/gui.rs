@@ -77,6 +77,11 @@ fn build_grimlite_ui(bot: Arc<grimlite_bot::Bot>) -> grimlite_egui::GrimliteUi {
             .add_filter("Image", &["png", "jpg", "jpeg"])
             .pick_file()
     })))
+    .with_plugin_dialog(Some(Box::new(|| {
+        rfd::FileDialog::new()
+            .add_filter("Lua Plugin", &["lua"])
+            .pick_file()
+    })))
 }
 
 /// The main controller for the Ruffle GUI.

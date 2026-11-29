@@ -925,6 +925,10 @@ impl GrimliteUi {
                         self.tools.cosmetics.open = !self.tools.cosmetics.open;
                         close_flyout = true;
                     }
+                    if flyout_menu_row(ui, "Lua Plugins", self.tools.plugins.open).clicked() {
+                        self.tools.plugins.open = !self.tools.plugins.open;
+                        close_flyout = true;
+                    }
                 }
 
                 MobileFlyout::Packets => {

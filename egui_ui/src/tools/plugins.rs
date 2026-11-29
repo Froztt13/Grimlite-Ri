@@ -1,0 +1,502 @@
+//! Lua Plugin Manager window & dynamic declarative plugin UI renderer.
+
+use crate::bot_managers::FileDialogFn;
+use crate::{show_detached_window_sized, theme};
+use egui::{Color32, Context, RichText, ScrollArea, Slider, Ui};
+use grimlite_bot::Bot;
+use grimlite_bot::plugins::{PluginListEntry, PluginManager, UiNode, UiValue};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+pub struct PluginsWindow {
+    bot: Arc<Bot>,
+    pub open: bool,
+    pick_plugin: Option<FileDialogFn>,
+    entries: Vec<PluginListEntry>,
+    needs_scan: bool,
+    status_msg: Option<(String, bool)>,
+}
+
+impl PluginsWindow {
+    pub fn new(bot: Arc<Bot>) -> Self {
+        Self {
+            bot,
+            open: false,
+            pick_plugin: None,
+            entries: Vec::new(),
+            needs_scan: true,
+            status_msg: None,
+        }
+    }
+
+    pub fn set_plugin_dialog(&mut self, pick_plugin: Option<FileDialogFn>) {
+        self.pick_plugin = pick_plugin;
+    }
+
+    pub fn has_open_window(&self) -> bool {
+        self.open || self.bot.plugins.any_window_open()
+    }
+
+    /// Renders quick items for the top navbar `Plugins` dropdown menu.
+    pub fn menu_items(&mut self, ui: &mut Ui) {
+        if ui
+            .selectable_label(self.open, "Plugin Manager...")
+            .clicked()
+        {
+            self.open = !self.open;
+            if self.open {
+                self.needs_scan = true;
+            }
+            ui.close();
+        }
+
+        let loaded: Vec<PluginListEntry> = self
+            .bot
+            .plugins
+            .list_entries()
+            .into_iter()
+            .filter(|e| e.loaded && e.has_ui)
+            .collect();
+
+        if !loaded.is_empty() {
+            ui.separator();
+            for entry in loaded {
+                if ui
+                    .selectable_label(entry.window_open, &entry.meta.name)
+                    .clicked()
+                {
+                    self.bot
+                        .plugins
+                        .set_window_open(&entry.id, !entry.window_open);
+                    ui.close();
+                }
+            }
+        }
+    }
+
+    pub fn show(&mut self, ctx: &Context) {
+        if self.open {
+            if self.needs_scan {
+                self.entries = self.bot.plugins.list_entries();
+                self.needs_scan = false;
+            }
+            self.show_manager_window(ctx);
+        }
+
+        self.show_plugin_ui_windows(ctx);
+    }
+
+    fn show_manager_window(&mut self, ctx: &Context) {
+        let mut open = self.open;
+        let plugins_dir = PluginManager::plugins_dir();
+
+        show_detached_window_sized(
+            ctx,
+            "grimlite_plugin_manager",
+            "Lua Plugins",
+            [420.0, 360.0],
+            Some([360.0, 260.0]),
+            &mut open,
+            |ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+
+                // Top toolbar
+                ui.horizontal(|ui| {
+                    if self.pick_plugin.is_some()
+                        && theme::primary_button(ui, "Browse & Load...", [112.0, 22.0])
+                            .on_hover_text(
+                                "Pick a .lua plugin file — copies it to plugins/ and loads it",
+                            )
+                            .clicked()
+                        && let Some(ref picker) = self.pick_plugin
+                        && let Some(path) = picker()
+                    {
+                        match self
+                            .bot
+                            .plugins
+                            .install_and_load_plugin(self.bot.clone(), &path)
+                        {
+                            Ok(id) => {
+                                self.entries = self.bot.plugins.list_entries();
+                                self.status_msg = Some((format!("Installed & loaded {id}"), false));
+                            }
+                            Err(e) => {
+                                self.status_msg = Some((e, true));
+                            }
+                        }
+                    }
+
+                    if ui.button("Refresh").clicked() {
+                        self.entries = self.bot.plugins.list_entries();
+                        self.status_msg = None;
+                    }
+                });
+
+                ui.label(
+                    RichText::new(format!("Folder: {}", plugins_dir.display()))
+                        .small()
+                        .color(theme::Palette::TEXT_MUTED),
+                );
+
+                if let Some((ref msg, is_err)) = self.status_msg {
+                    ui.label(RichText::new(msg).small().color(if is_err {
+                        theme::Palette::DANGER
+                    } else {
+                        theme::Palette::SUCCESS
+                    }));
+                }
+
+                ui.separator();
+
+                let mut rescan = false;
+                ScrollArea::vertical()
+                    .id_salt("grimlite_plugin_manager_scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        if self.entries.is_empty() {
+                            theme::card(ui, "No Plugins Found", |ui| {
+                                ui.label(
+                                    RichText::new(
+                                        "Click \"Browse & Load...\" to install a .lua plugin, or place .lua files directly in the plugins folder above.",
+                                    )
+                                    .small()
+                                    .color(theme::Palette::TEXT_MUTED),
+                                );
+                            });
+                            return;
+                        }
+
+                        for entry in &self.entries {
+                            theme::card(ui, "", |ui| {
+                                ui.horizontal(|ui| {
+                                    // Status indicator dot
+                                    let dot_color = if entry.last_error.is_some() {
+                                        theme::Palette::DANGER
+                                    } else if entry.loaded {
+                                        theme::Palette::SUCCESS
+                                    } else {
+                                        theme::Palette::TEXT_MUTED
+                                    };
+                                    let (rect, _) = ui.allocate_exact_size(
+                                        egui::vec2(8.0, 8.0),
+                                        egui::Sense::hover(),
+                                    );
+                                    ui.painter().circle_filled(rect.center(), 3.5, dot_color);
+
+                                    ui.label(
+                                        RichText::new(&entry.meta.name)
+                                            .strong()
+                                            .color(Color32::WHITE),
+                                    );
+                                    ui.label(
+                                        RichText::new(format!("v{}", entry.meta.version))
+                                            .small()
+                                            .color(theme::Palette::TEXT_MUTED),
+                                    );
+
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if entry.loaded {
+                                                if theme::danger_button(
+                                                    ui,
+                                                    "Unload",
+                                                    true,
+                                                    [56.0, 22.0],
+                                                )
+                                                .on_hover_text("Unload plugin and delete from plugins/")
+                                                .clicked()
+                                                {
+                                                    match self
+                                                        .bot
+                                                        .plugins
+                                                        .unload_and_remove_plugin(&entry.id)
+                                                    {
+                                                        Ok(()) => {
+                                                            self.status_msg = Some((
+                                                                format!(
+                                                                    "Unloaded & removed {}",
+                                                                    entry.id
+                                                                ),
+                                                                false,
+                                                            ));
+                                                        }
+                                                        Err(e) => {
+                                                            self.status_msg = Some((e, true));
+                                                        }
+                                                    }
+                                                    rescan = true;
+                                                }
+                                                if ui
+                                                    .add_sized(
+                                                        [54.0, 22.0],
+                                                        egui::Button::new("Reload"),
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    match self
+                                                        .bot
+                                                        .plugins
+                                                        .reload_plugin(self.bot.clone(), &entry.id)
+                                                    {
+                                                        Ok(_) => {
+                                                            self.status_msg = Some((
+                                                                format!("Reloaded {}", entry.id),
+                                                                false,
+                                                            ));
+                                                        }
+                                                        Err(e) => {
+                                                            self.status_msg = Some((e, true));
+                                                        }
+                                                    }
+                                                    rescan = true;
+                                                }
+                                                if entry.has_ui
+                                                    && ui
+                                                        .add_sized(
+                                                            [36.0, 22.0],
+                                                            egui::Button::new("UI"),
+                                                        )
+                                                        .on_hover_text("Toggle plugin window")
+                                                        .clicked()
+                                                {
+                                                    self.bot.plugins.set_window_open(
+                                                        &entry.id,
+                                                        !entry.window_open,
+                                                    );
+                                                    rescan = true;
+                                                }
+                                            } else if theme::primary_button(
+                                                ui,
+                                                "Load",
+                                                [54.0, 22.0],
+                                            )
+                                            .clicked()
+                                            {
+                                                match self.bot.plugins.load_plugin(
+                                                    self.bot.clone(),
+                                                    entry.path.clone(),
+                                                ) {
+                                                    Ok(_) => {
+                                                        self.status_msg = Some((
+                                                            format!("Loaded {}", entry.id),
+                                                            false,
+                                                        ));
+                                                    }
+                                                    Err(e) => {
+                                                        self.status_msg = Some((e, true));
+                                                    }
+                                                }
+                                                rescan = true;
+                                            }
+                                        },
+                                    );
+                                });
+
+                                if !entry.meta.author.is_empty() {
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "by {}  ·  {}.lua",
+                                            entry.meta.author, entry.id
+                                        ))
+                                        .small()
+                                        .color(theme::Palette::TEXT_MUTED),
+                                    );
+                                }
+                                if !entry.meta.description.is_empty() {
+                                    ui.label(
+                                        RichText::new(&entry.meta.description)
+                                            .small()
+                                            .color(theme::Palette::TEXT_PRIMARY),
+                                    );
+                                }
+                                if let Some(ref err) = entry.last_error {
+                                    ui.label(
+                                        RichText::new(format!("Error: {err}"))
+                                            .small()
+                                            .color(theme::Palette::DANGER),
+                                    );
+                                }
+                            });
+                            ui.add_space(4.0);
+                        }
+                    });
+
+                if rescan {
+                    self.entries = self.bot.plugins.list_entries();
+                }
+            },
+        );
+
+        self.open = open;
+    }
+
+    fn show_plugin_ui_windows(&mut self, ctx: &Context) {
+        let snapshots = self.bot.plugins.open_ui_snapshots();
+        for (id, snap) in snapshots {
+            let mut open = true;
+            let win_id = format!("grimlite_lua_plugin_{id}");
+            let title = snap.meta.name.clone();
+            let mut values = snap.values;
+
+            show_detached_window_sized(
+                ctx,
+                &win_id,
+                &title,
+                [290.0, 230.0],
+                Some([240.0, 140.0]),
+                &mut open,
+                |ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 5.0);
+                    ScrollArea::vertical()
+                        .id_salt(format!("lua_plugin_scroll_{id}"))
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            render_nodes(ui, &self.bot, &id, &snap.nodes, &mut values);
+                            if let Some(ref err) = snap.last_error {
+                                ui.add_space(4.0);
+                                ui.label(
+                                    RichText::new(format!("Lua Error: {err}"))
+                                        .small()
+                                        .color(theme::Palette::DANGER),
+                                );
+                            }
+                        });
+                },
+            );
+
+            if !open {
+                self.bot.plugins.set_window_open(&id, false);
+                self.needs_scan = true;
+            }
+        }
+    }
+}
+
+fn render_nodes(
+    ui: &mut Ui,
+    bot: &Arc<Bot>,
+    plugin_id: &str,
+    nodes: &[UiNode],
+    values: &mut HashMap<String, UiValue>,
+) {
+    for node in nodes {
+        match node {
+            UiNode::Card { title, items } => {
+                theme::card(ui, title, |ui| {
+                    render_nodes(ui, bot, plugin_id, items, values);
+                });
+                ui.add_space(4.0);
+            }
+            UiNode::Row { items } => {
+                ui.horizontal(|ui| {
+                    render_nodes(ui, bot, plugin_id, items, values);
+                });
+            }
+            UiNode::Label {
+                text,
+                muted,
+                strong,
+                color,
+            } => {
+                let mut rt = RichText::new(text);
+                if *muted {
+                    rt = rt.small().color(theme::Palette::TEXT_MUTED);
+                }
+                if *strong {
+                    rt = rt.strong();
+                }
+                if let Some([r, g, b]) = *color {
+                    rt = rt.color(Color32::from_rgb(r, g, b));
+                }
+                ui.label(rt);
+            }
+            UiNode::Input { id, hint, width } => {
+                let mut buf = match values.get(id) {
+                    Some(UiValue::Text(s)) => s.clone(),
+                    _ => String::new(),
+                };
+                let w = width.unwrap_or_else(|| ui.available_width().max(80.0));
+                if theme::text_input(ui, &mut buf, hint, w).changed() {
+                    let val = UiValue::Text(buf);
+                    values.insert(id.clone(), val.clone());
+                    bot.plugins.send_change(plugin_id, id.clone(), val, None);
+                }
+            }
+            UiNode::Checkbox {
+                id,
+                label,
+                on_change,
+            } => {
+                let mut checked = matches!(values.get(id), Some(UiValue::Bool(true)));
+                if theme::checkbox(ui, &mut checked, label).changed() {
+                    let val = UiValue::Bool(checked);
+                    values.insert(id.clone(), val.clone());
+                    bot.plugins
+                        .send_change(plugin_id, id.clone(), val, on_change.clone());
+                }
+            }
+            UiNode::Toggle {
+                id,
+                label_off,
+                label_on,
+                on_change,
+                full_width,
+            } => {
+                let active = matches!(values.get(id), Some(UiValue::Bool(true)));
+                let size = full_width.then(|| [ui.available_width(), 24.0]);
+                if theme::toggle_button(ui, active, true, label_off, label_on, size).clicked() {
+                    let val = UiValue::Bool(!active);
+                    values.insert(id.clone(), val.clone());
+                    bot.plugins
+                        .send_change(plugin_id, id.clone(), val, on_change.clone());
+                }
+            }
+            UiNode::Button {
+                label,
+                primary,
+                danger,
+                on_click,
+                width,
+            } => {
+                let size = [width.unwrap_or(72.0), 22.0];
+                let clicked = if *danger {
+                    theme::danger_button(ui, label, true, size).clicked()
+                } else if *primary {
+                    theme::primary_button(ui, label, size).clicked()
+                } else {
+                    ui.add_sized(size, egui::Button::new(label)).clicked()
+                };
+                if clicked && !on_click.is_empty() {
+                    bot.plugins.send_click(plugin_id, on_click.clone());
+                }
+            }
+            UiNode::Slider {
+                id,
+                label,
+                min,
+                max,
+                on_change,
+            } => {
+                let mut num = match values.get(id) {
+                    Some(UiValue::Number(n)) => *n,
+                    _ => *min,
+                };
+                ui.horizontal(|ui| {
+                    if !label.is_empty() {
+                        ui.label(label);
+                    }
+                    if ui.add(Slider::new(&mut num, *min..=*max)).changed() {
+                        let val = UiValue::Number(num);
+                        values.insert(id.clone(), val.clone());
+                        bot.plugins
+                            .send_change(plugin_id, id.clone(), val, on_change.clone());
+                    }
+                });
+            }
+            UiNode::Separator => {
+                ui.separator();
+            }
+        }
+    }
+}
