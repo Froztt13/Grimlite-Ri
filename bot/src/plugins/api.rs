@@ -300,8 +300,17 @@ pub(super) fn register_api(
         player.set(
             "force_use_skill",
             lua.create_function(move |_, idx: String| {
+                let pause_guard = b.auto_attack.pause_guard();
+                if pause_guard.is_some() {
+                    std::thread::sleep(std::time::Duration::from_millis(700));
+                }
                 if let Some(f) = b.flash() {
                     let _ = f.call_bool("forceUseSkill", &[FlashArg::from(idx.as_str())]);
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                    let _ = f.call_bool("forceUseSkill", &[FlashArg::from(idx.as_str())]);
+                    if pause_guard.is_some() {
+                        std::thread::sleep(std::time::Duration::from_millis(250));
+                    }
                 }
                 Ok(())
             })?,
@@ -314,7 +323,10 @@ pub(super) fn register_api(
             lua.create_function(move |_, idx: String| {
                 let cd = b
                     .flash()
-                    .and_then(|f| f.call_str("skillAvailable", &[FlashArg::from(idx.as_str())]).ok())
+                    .and_then(|f| {
+                        f.call_str("skillAvailable", &[FlashArg::from(idx.as_str())])
+                            .ok()
+                    })
                     .and_then(|s| s.trim().parse::<i32>().ok())
                     .unwrap_or(1);
                 Ok(cd)
@@ -350,8 +362,11 @@ pub(super) fn register_api(
                 let q = qty.unwrap_or(1);
                 Ok(b.flash()
                     .and_then(|f| {
-                        f.call_bool("hasItem", &[FlashArg::from(name.as_str()), FlashArg::from(q)])
-                            .ok()
+                        f.call_bool(
+                            "hasItem",
+                            &[FlashArg::from(name.as_str()), FlashArg::from(q)],
+                        )
+                        .ok()
                     })
                     .unwrap_or(false))
             })?,
@@ -363,7 +378,10 @@ pub(super) fn register_api(
             "is_equipped",
             lua.create_function(move |_, name: String| {
                 Ok(b.flash()
-                    .and_then(|f| f.call_bool("isEquipped", &[FlashArg::from(name.as_str())]).ok())
+                    .and_then(|f| {
+                        f.call_bool("isEquipped", &[FlashArg::from(name.as_str())])
+                            .ok()
+                    })
                     .unwrap_or(false))
             })?,
         )?;
@@ -420,13 +438,27 @@ pub(super) fn register_api(
 
     // ---- options table ----
     let options = lua.create_table()?;
-    register_option_setter(lua, &options, &bot, "set_infinite_range", |o, v| o.infinite_range = v)?;
-    register_option_setter(lua, &options, &bot, "set_lag_killer", |o, v| o.lag_killer = v)?;
-    register_option_setter(lua, &options, &bot, "set_hide_players", |o, v| o.hide_players = v)?;
-    register_option_setter(lua, &options, &bot, "set_disable_animations", |o, v| o.disable_animations = v)?;
-    register_option_setter(lua, &options, &bot, "set_provoke_monsters", |o, v| o.provoke_monsters = v)?;
-    register_option_setter(lua, &options, &bot, "set_enemy_magnet", |o, v| o.enemy_magnet = v)?;
-    register_option_setter(lua, &options, &bot, "set_skip_cutscenes", |o, v| o.skip_cutscenes = v)?;
+    register_option_setter(lua, &options, &bot, "set_infinite_range", |o, v| {
+        o.infinite_range = v
+    })?;
+    register_option_setter(lua, &options, &bot, "set_lag_killer", |o, v| {
+        o.lag_killer = v
+    })?;
+    register_option_setter(lua, &options, &bot, "set_hide_players", |o, v| {
+        o.hide_players = v
+    })?;
+    register_option_setter(lua, &options, &bot, "set_disable_animations", |o, v| {
+        o.disable_animations = v
+    })?;
+    register_option_setter(lua, &options, &bot, "set_provoke_monsters", |o, v| {
+        o.provoke_monsters = v
+    })?;
+    register_option_setter(lua, &options, &bot, "set_enemy_magnet", |o, v| {
+        o.enemy_magnet = v
+    })?;
+    register_option_setter(lua, &options, &bot, "set_skip_cutscenes", |o, v| {
+        o.skip_cutscenes = v
+    })?;
     {
         let b = bot.clone();
         options.set(
@@ -518,7 +550,10 @@ pub(super) fn register_api(
             "get_object",
             lua.create_function(move |_, path: String| {
                 Ok(b.flash()
-                    .and_then(|f| f.call_str("getGameObject", &[FlashArg::from(path.as_str())]).ok())
+                    .and_then(|f| {
+                        f.call_str("getGameObject", &[FlashArg::from(path.as_str())])
+                            .ok()
+                    })
                     .unwrap_or_default())
             })?,
         )?;
