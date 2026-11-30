@@ -184,6 +184,179 @@ package grimoire.game
 			return GetMonsterByMonMapId(monMapID) != null ? Root.TrueString : Root.FalseString;
 		}
 
+		/**
+		 * Resolves the best cell to hunt `nameFilter` (mirrors `HuntCommand.as`):
+		 * - If `mostMonstersOnly` is true, returns the cell with the most matching monsters.
+		 * - Otherwise: current cell if an alive match is present, else any cell with an alive
+		 *   match, else current cell if it is a spawn cell, else the best spawn cell.
+		 */
+		public static function FindHuntCell(nameFilter:String, mostMonstersOnly:Boolean = false):String
+		{
+			try
+			{
+				if (Root.Game == null || Root.Game.world == null || Root.Game.world.monsters == null)
+				{
+					return "";
+				}
+
+				var cleanFilter:String = normalizeHuntFilter(nameFilter);
+				if (mostMonstersOnly)
+				{
+					return findCellWithMostMonsters(cleanFilter);
+				}
+
+				var curFrame:String = (Root.Game.world.strFrame != null) ? String(Root.Game.world.strFrame) : "";
+				var curLower:String = curFrame.toLowerCase();
+				var mons:* = Root.Game.world.monsters;
+
+				// 1. Alive matching monster in current cell
+				var inSpawnCell:Boolean = false;
+				var firstAliveOtherCell:String = "";
+				for each (var m:Object in mons)
+				{
+					if (m == null || m.dataLeaf == null || m.dataLeaf.strFrame == null)
+					{
+						continue;
+					}
+					if (!matchesHuntFilter(m, cleanFilter))
+					{
+						continue;
+					}
+					var mCell:String = String(m.dataLeaf.strFrame);
+					if (mCell.length == 0)
+					{
+						continue;
+					}
+					var isAlive:Boolean = (int(m.dataLeaf.intState) > 0 && int(m.dataLeaf.intHP) > 0);
+					if (mCell.toLowerCase() == curLower)
+					{
+						inSpawnCell = true;
+						if (isAlive)
+						{
+							return curFrame;
+						}
+					}
+					else if (isAlive && firstAliveOtherCell.length == 0)
+					{
+						firstAliveOtherCell = mCell;
+					}
+				}
+
+				// 2. Alive matching monster in another cell
+				if (firstAliveOtherCell.length > 0)
+				{
+					return firstAliveOtherCell;
+				}
+
+				// 3. No alive match anywhere: stay if already in a spawn cell, else move to spawn cell
+				if (inSpawnCell)
+				{
+					return curFrame;
+				}
+				return findCellWithMostMonsters(cleanFilter);
+			}
+			catch (e:Error) {}
+			return "";
+		}
+
+		private static function normalizeHuntFilter(nameFilter:String):String
+		{
+			if (nameFilter == null)
+			{
+				return "*";
+			}
+			var trimmed:String = nameFilter.replace(/^\s+|\s+$/g, "").toLowerCase();
+			return (trimmed.length == 0) ? "*" : trimmed;
+		}
+
+		private static function matchesHuntFilter(mon:Object, cleanFilter:String):Boolean
+		{
+			if (mon == null)
+			{
+				return false;
+			}
+			if (cleanFilter == "*" || cleanFilter.length == 0)
+			{
+				return true;
+			}
+
+			var idFilter:String = cleanFilter;
+			if (idFilter.indexOf("id'") == 0 || idFilter.indexOf("id.") == 0 || idFilter.indexOf("id:") == 0 || idFilter.indexOf("id-") == 0)
+			{
+				idFilter = idFilter.substr(3);
+			}
+			if (mon.dataLeaf != null && mon.dataLeaf.MonMapID != null)
+			{
+				if (String(mon.dataLeaf.MonMapID).toLowerCase() == idFilter)
+				{
+					return true;
+				}
+			}
+
+			if (mon.objData != null && mon.objData.strMonName != null)
+			{
+				var name1:String = String(mon.objData.strMonName).replace(/^\s+|\s+$/g, "").toLowerCase();
+				if (name1 == cleanFilter)
+				{
+					return true;
+				}
+			}
+
+			try
+			{
+				if (mon.pMC != null && mon.pMC.pname != null && mon.pMC.pname.ti != null && mon.pMC.pname.ti.text != null)
+				{
+					var name2:String = String(mon.pMC.pname.ti.text).replace(/^\s+|\s+$/g, "").toLowerCase();
+					if (name2 == cleanFilter)
+					{
+						return true;
+					}
+				}
+			}
+			catch (e:Error) {}
+
+			return false;
+		}
+
+		private static function findCellWithMostMonsters(cleanFilter:String):String
+		{
+			var curLower:String = (Root.Game.world.strFrame != null) ? String(Root.Game.world.strFrame).toLowerCase() : "";
+			var cellCounts:Object = {};
+			var cellOrigName:Object = {};
+
+			for each (var m:Object in Root.Game.world.monsters)
+			{
+				if (m != null && m.dataLeaf != null && m.dataLeaf.strFrame != null)
+				{
+					var rawCell:String = String(m.dataLeaf.strFrame);
+					if (rawCell.length > 0 && matchesHuntFilter(m, cleanFilter))
+					{
+						var lowerCell:String = rawCell.toLowerCase();
+						if (cellCounts[lowerCell] == null)
+						{
+							cellCounts[lowerCell] = 0;
+							cellOrigName[lowerCell] = rawCell;
+						}
+						cellCounts[lowerCell]++;
+					}
+				}
+			}
+
+			var maxCount:int = 0;
+			var bestCellLower:String = "";
+			for (var c:String in cellCounts)
+			{
+				var count:int = int(cellCounts[c]);
+				if (count > maxCount || (count == maxCount && c == curLower))
+				{
+					maxCount = count;
+					bestCellLower = c;
+				}
+			}
+
+			return (bestCellLower.length > 0) ? String(cellOrigName[bestCellLower]) : "";
+		}
+
 		public static function GetMonsterByName(name:String):Object
 		{
 			try

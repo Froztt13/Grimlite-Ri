@@ -388,12 +388,14 @@ pub enum BotCommand {
     // Combat
     Kill {
         monster: String,
+        hunt: bool,
     },
     KillFor {
         monster: String,
         item_name: String,
         quantity: String,
         is_temp: bool,
+        hunt: bool,
     },
     ShortHunt {
         map: String,
@@ -598,21 +600,24 @@ impl BotCommand {
     pub fn to_gbot_value(&self) -> Value {
         use serde_json::json;
         match self {
-            Self::Kill { monster } => json!({
+            Self::Kill { monster, hunt } => json!({
                 "$type": "Grimoire.Botting.Commands.Combat.CmdKill, Grimoire",
                 "Monster": monster,
+                "Hunt": hunt,
             }),
             Self::KillFor {
                 monster,
                 item_name,
                 quantity,
                 is_temp,
+                hunt,
             } => json!({
                 "$type": "Grimoire.Botting.Commands.Combat.CmdKillFor, Grimoire",
                 "Monster": monster,
                 "ItemName": item_name,
                 "Quantity": quantity,
                 "ItemType": if *is_temp { 1 } else { 0 },
+                "Hunt": hunt,
             }),
             Self::ShortHunt {
                 map,
@@ -882,15 +887,20 @@ impl BotCommand {
 impl fmt::Display for BotCommand {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Kill { monster } => write!(f, "Kill {monster}"),
+            Self::Kill { monster, hunt } => {
+                let verb = if *hunt { "Hunt" } else { "Kill" };
+                write!(f, "{verb} {monster}")
+            }
             Self::KillFor {
                 monster,
                 item_name,
                 quantity,
                 is_temp,
+                hunt,
             } => {
+                let verb = if *hunt { "Hunt" } else { "Kill" };
                 let kind = if *is_temp { "temp" } else { "item" };
-                write!(f, "Kill for {kind}: {monster} -> {item_name} x{quantity}")
+                write!(f, "{verb} for {kind}: {monster} -> {item_name} x{quantity}")
             }
             Self::ShortHunt {
                 map,
@@ -930,7 +940,7 @@ impl fmt::Display for BotCommand {
             }
             Self::SkillSet { name } => write!(f, "Skill set: [{name}]"),
             Self::Rest { full } => write!(f, "Rest{}", if *full { " (full)" } else { "" }),
-            Self::CancelTarget => write!(f, "Cancel target"),
+            Self::CancelTarget => write!(f, "Leave combat"),
             Self::Join { map, cell, pad } => write!(f, "Join {map}, {cell}, {pad}"),
             Self::MoveToCell { cell, pad } => write!(f, "Move to cell {cell}, {pad}"),
             Self::Walk { x, y } => write!(f, "Walk to ({x}, {y})"),
@@ -1128,12 +1138,14 @@ impl<'de> Deserialize<'de> for BotCommand {
         let cmd = match short {
             "CmdKill" => Self::Kill {
                 monster: str_field(&v, &["Monster"]),
+                hunt: bool_field(&v, &["Hunt"], false),
             },
             "CmdKillFor" => Self::KillFor {
                 monster: str_field(&v, &["Monster"]),
                 item_name: str_field(&v, &["ItemName"]),
                 quantity: str_field(&v, &["Quantity"]),
                 is_temp: int_field(&v, &["ItemType"], 0) == 1,
+                hunt: bool_field(&v, &["Hunt"], false),
             },
             "CmdShortHunt" => Self::ShortHunt {
                 map: str_field(&v, &["Map"]),

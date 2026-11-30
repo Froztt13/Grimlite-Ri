@@ -150,6 +150,7 @@ public class Main extends MovieClip {
         expose("cancelTarget", cancelTarget);
         expose("rest", rest);
         expose("isMonsterAvailable", isMonsterAvailable);
+        expose("findHuntCell", findHuntCell);
         expose("hasTarget", hasTarget);
 
         // Inventory / Bank / Shop
@@ -747,6 +748,9 @@ public class Main extends MovieClip {
 
     private function isMonsterAvailable(name:String = "*"):String {
         return World.IsMonsterAvailable(name) == Root.TrueString ? "true" : "false";
+    }
+    private function findHuntCell(nameFilter:String = "*", mostMonstersOnly:Boolean = false):String {
+        return World.FindHuntCell(nameFilter, mostMonstersOnly);
     }
 
     private function attackMonster(name:String = "*"):String {

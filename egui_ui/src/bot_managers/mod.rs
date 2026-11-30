@@ -132,8 +132,9 @@ pub struct BotManagerWindow {
 
     // Combat inputs
     combat_monster: String,
+    combat_hunt: bool,
     kf_is_temp: bool,
-    kf_add_whitelist: bool,
+    kf_hunt: bool,
     kf_monster: String,
     kf_item: String,
     kf_qty: String,
@@ -223,8 +224,9 @@ impl BotManagerWindow {
             disk_bot_files: Vec::new(),
             disk_bots_loaded: false,
             combat_monster: "*".into(),
+            combat_hunt: false,
             kf_is_temp: false,
-            kf_add_whitelist: true,
+            kf_hunt: false,
             kf_monster: "*".into(),
             kf_item: String::new(),
             kf_qty: "1".into(),

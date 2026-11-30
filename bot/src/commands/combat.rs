@@ -54,6 +54,21 @@ pub fn execute(ctx: &mut CommandContext<'_>, cmd: &BotCommand) -> usize {
         }
         BotCommand::CancelTarget => {
             let _ = ctx.flash.call_bool("cancelTarget", &[]);
+            let snap = ctx.bot.player_snapshot();
+            let cell = if snap.cell.is_empty() {
+                "Enter"
+            } else {
+                snap.cell.as_str()
+            };
+            let pad = if snap.pad.is_empty() {
+                "Spawn"
+            } else {
+                snap.pad.as_str()
+            };
+            let _ = ctx
+                .flash
+                .call_bool("moveToCell", &[FlashArg::from(cell), FlashArg::from(pad)]);
+            ctx.sleep(1000);
         }
         BotCommand::Rest { full } => {
             // 1. Always leave combat by cancelling target and jumping to Blank before resting
@@ -96,8 +111,11 @@ pub fn execute(ctx: &mut CommandContext<'_>, cmd: &BotCommand) -> usize {
                 ctx.sleep(800);
             }
         }
-        BotCommand::Kill { monster } => {
+        BotCommand::Kill { monster, hunt } => {
             let m = ctx.resolve(monster);
+            if *hunt {
+                hunt_monster_cell_if_needed(ctx, &m, "Spawn");
+            }
             kill_once(ctx, &m);
         }
         BotCommand::KillFor {
@@ -105,11 +123,15 @@ pub fn execute(ctx: &mut CommandContext<'_>, cmd: &BotCommand) -> usize {
             item_name,
             quantity,
             is_temp,
+            hunt,
         } => {
             let m = ctx.resolve(monster);
             let items = ctx.resolve(item_name);
             let qtys = ctx.resolve(quantity);
             while ctx.is_running() && !has_all_items(ctx, &items, &qtys, *is_temp) {
+                if *hunt && hunt_monster_cell_if_needed(ctx, &m, "Spawn") {
+                    continue;
+                }
                 kill_once(ctx, &m);
                 ctx.handle_drops();
                 ctx.sleep(250);
@@ -149,26 +171,33 @@ pub fn execute(ctx: &mut CommandContext<'_>, cmd: &BotCommand) -> usize {
             let first_cell = cells.first().map(String::as_str).unwrap_or("Enter");
             let first_pad = pads.first().map(String::as_str).unwrap_or("Spawn");
             map::ensure_in_map_and_cell(ctx, target_map, first_cell, first_pad);
+            let _ = ctx.flash.call_bool("setSpawnPoint", &[]);
 
             let mon = ctx.resolve(monster);
             let mut cell_idx = 0usize;
             while ctx.is_running() && !has_all_items(ctx, &items, &qtys, *is_temp) {
-                // Multi-cell rotation (matches Grimlite-Li `CmdShortHunt.cs`)
-                if cells.len() > 1
-                    && !ctx
+                if cells.len() > 1 {
+                    // Explicit multi-cell rotation (`.gbot` comma-separated cells)
+                    if !ctx
                         .flash
                         .call_bool("isMonsterAvailable", &[FlashArg::from(mon.as_str())])
                         .unwrap_or(false)
-                {
-                    cell_idx = (cell_idx + 1) % cells.len();
-                    let next_cell = &cells[cell_idx];
-                    let next_pad = pads.get(cell_idx).map(String::as_str).unwrap_or("Left");
-                    map::move_to_cell_loop(ctx, next_cell, next_pad);
+                    {
+                        cell_idx = (cell_idx + 1) % cells.len();
+                        let next_cell = &cells[cell_idx];
+                        let next_pad = pads.get(cell_idx).map(String::as_str).unwrap_or("Left");
+                        map::move_to_cell_loop(ctx, next_cell, next_pad);
+                    }
+                } else if hunt_monster_cell_if_needed(ctx, &mon, first_pad) {
+                    continue;
                 }
+
                 kill_once(ctx, &mon);
                 ctx.handle_drops();
                 if *delay_after_kill > 0 {
                     ctx.sleep(*delay_after_kill);
+                } else {
+                    ctx.sleep(150);
                 }
             }
             if ctx.flash.call_bool("hasTarget", &[]).unwrap_or(false) {
@@ -219,6 +248,28 @@ pub fn execute(ctx: &mut CommandContext<'_>, cmd: &BotCommand) -> usize {
         _ => {}
     }
     ctx.idx + 1
+}
+
+/// Jumps to the cell with an alive matching monster (or its spawn cell) if not already there.
+/// Returns `true` when a cell jump was performed.
+fn hunt_monster_cell_if_needed(ctx: &CommandContext<'_>, monster: &str, pad: &str) -> bool {
+    let hunt_cell = ctx
+        .flash
+        .call_str(
+            "findHuntCell",
+            &[FlashArg::from(monster), FlashArg::Bool(false)],
+        )
+        .unwrap_or_default();
+    let cur_cell = ctx.bot.player_snapshot().cell;
+    if !hunt_cell.is_empty() && !hunt_cell.eq_ignore_ascii_case(&cur_cell) {
+        if ctx.flash.call_bool("hasTarget", &[]).unwrap_or(false) {
+            let _ = ctx.flash.call_bool("cancelTarget", &[]);
+        }
+        map::move_to_cell_loop(ctx, &hunt_cell, pad);
+        ctx.sleep(1000);
+        return true;
+    }
+    false
 }
 
 /// Targets a monster matching Grimlite-Li `FindTarget`:
@@ -280,9 +331,9 @@ fn should_execute_skill(ctx: &CommandContext<'_>, s: &SkillEntry) -> bool {
     };
     let threshold = s.safe_value as f64;
     match s.safe_type {
-        1 => pct >= threshold,                     // GreaterThan (>=)
-        2 => (pct - threshold).abs() < 0.5,        // Equals (==)
-        _ => pct <= threshold,                     // LowerThan (<=)
+        1 => pct >= threshold,              // GreaterThan (>=)
+        2 => (pct - threshold).abs() < 0.5, // Equals (==)
+        _ => pct <= threshold,              // LowerThan (<=)
     }
 }
 
@@ -292,7 +343,10 @@ fn active_skill_range(skills: &[SkillEntry], active_set: &str) -> (usize, usize)
         return (0, 0);
     }
     if !active_set.is_empty() {
-        let target = active_set.trim().trim_start_matches('[').trim_end_matches(']');
+        let target = active_set
+            .trim()
+            .trim_start_matches('[')
+            .trim_end_matches(']');
         if let Some(label_pos) = skills.iter().position(|s| {
             s.skill_type == 2
                 && s.text

@@ -318,7 +318,15 @@ fn render_command_fields(ui: &mut Ui, cmd: &mut BotCommand, unknown_json: &mut S
         .num_columns(2)
         .spacing([10.0, 5.0])
         .show(ui, |ui| match cmd {
-            BotCommand::Kill { monster } | BotCommand::Attack { monster } => {
+            BotCommand::Kill { monster, hunt } => {
+                ui.label("Monster:");
+                ui.add(TextEdit::singleline(monster).desired_width(230.0));
+                ui.end_row();
+                ui.label("Hunt:");
+                crate::theme::checkbox(ui, hunt, "Hunt monster across cells");
+                ui.end_row();
+            }
+            BotCommand::Attack { monster } => {
                 ui.label("Monster:");
                 ui.add(TextEdit::singleline(monster).desired_width(230.0));
                 ui.end_row();
@@ -328,6 +336,7 @@ fn render_command_fields(ui: &mut Ui, cmd: &mut BotCommand, unknown_json: &mut S
                 item_name,
                 quantity,
                 is_temp,
+                hunt,
             } => {
                 ui.label("Monster:");
                 ui.add(TextEdit::singleline(monster).desired_width(230.0));
@@ -340,6 +349,9 @@ fn render_command_fields(ui: &mut Ui, cmd: &mut BotCommand, unknown_json: &mut S
                 ui.end_row();
                 ui.label("Temp Item:");
                 crate::theme::checkbox(ui, is_temp, "Temp inventory");
+                ui.end_row();
+                ui.label("Hunt:");
+                crate::theme::checkbox(ui, hunt, "Hunt monster across cells");
                 ui.end_row();
             }
             BotCommand::ShortHunt {
