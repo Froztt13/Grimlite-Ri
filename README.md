@@ -1,20 +1,60 @@
 # Grimlite Ri
 
-**Grimlite Ri** is a multiplatform Rust revamp of **Grimlite-Li** for AdventureQuest Worlds, built on top of **Ruffle (`muktiarafi/ruffle-aqw`)** and **egui**.
+**Grimlite Ri** is a modern, cross-platform AdventureQuest Worlds (AQW) client and bot built in Rust on top of **Ruffle (`muktiarafi/ruffle-aqw`)** and **egui** — no Adobe Flash Player required.
 
-It preserves **Grimlite-Li's bot behavior and `.gbot` compatibility** while replacing the legacy Windows-only Flash runtime and WinForms UI with a modern cross-platform engine supporting **Desktop (macOS, Windows, Linux)**, **Headless**, and **Android**.
+Inspired by **Grimlite-Li**, it runs your existing **`.gbot` scripts** and classic bot features on **Windows**, **macOS**, **Linux**, and **Android**, plus an ultra-lightweight **Headless** mode for multi-account AFK farming.
+
+---
+
+## Screenshots
+
+| Main Window & Resource Monitor | Bot Manager (`.gbot` Scripts & Options) |
+|---|---|
+| ![Grimlite Ri Overview & About](docs/screenshots/overview-about.jpg) | ![Grimlite Ri Bot Manager](docs/screenshots/bot-manager.jpg) |
+
+---
+
+## Quick Start (For AQW Players)
+
+1. **Download**: Grab the latest build for your device from **Releases** (or run the [GitHub Actions build workflow](.github/workflows/build.yml)):
+   - **Windows (x64)**: `grimlite-ri-*-windows-x64.zip` (or `grimlite-headless-*-windows-x64.zip` for low-CPU farming)
+   - **macOS (Apple Silicon)**: `grimlite-ri-*-macos-arm64.zip`
+   - **Android (`arm64-v8a`)**: `grimlite-ri-*-android-arm64-v8a.apk`
+2. **Log In**: Launch Grimlite Ri and log in to your AQW account.
+   - Use the **Accounts** menu to save accounts for one-click login, or click **`+`** in the top tab bar to run multiple accounts at once.
+3. **Run a Bot**:
+   - Open **Bot → Bots** to load any existing Grimoire / Grimlite-Li `.gbot` file, then click **Start Bot**.
+   - Want quick combat without a script? Click **Auto Attack** in the top bar (or in **Quick Controls** on Android).
+   - Playing in a support/party comp? Check **Maid** to configure **Maid Remake** (auto-follow, heals/buffs, and ultra boss mechanics).
+
+### What Each Menu Does
+
+| Menu | What It's For |
+|---|---|
+| **Accounts** | Save AQW login profiles and manage account tabs. |
+| **Bot** | Load, edit, and run `.gbot` scripts (`Combat`, `Skills`, `Map`, `Item`, `Quest`, `Misc`, `Options`, `Bots`, `Info`). |
+| **Tools** | **Fast Travel**, **Loader / Grabber** (load shops/quests/SWFs or grab IDs), **Hotkeys**, **Cosmetics**, **Logs**, and **Packets** (Logger, Spammer, Tamperer). |
+| **Packets** *(Desktop)* | Quick access to Packet Logger, Spammer & Sender, and Tamperer / Interceptor (also inside **Tools** on Android). |
+| **Plugins** | Load cross-platform `.lua` addons via **Plugin Manager** without restarting (see [docs/PLUGINS.md](docs/PLUGINS.md)). |
+| **Options** | Toggle game helpers like Infinite Attack Range, Enemy Magnet, Lag Killer, Hide Players, Disable FX, Skip Cutscenes, Walk Speed, and Anti-Counter Attack. |
+| **Maid** | Party/follower automation (Maid Remake) with presets and ultra boss support. |
+
+---
 
 ## Highlights
 
-- **Grimlite-Li Bot Behavior Parity**: `.gbot` JSON compatibility (`$type` + `$values`) and command execution aligned with Grimlite-Li (`Combat`, `SkillSet` + Safe Skill, `Map`, `Item`, `Quest`, `Misc`, `Misc 2`, conditional `StatementKind` evaluators, Anti-Counter Attack, Anti-Mod staff alert, Ultra/boss special handlers, and Auto-Relogin).
+- **Grimlite-Li & `.gbot` Compatibility**: Supports `$type` + `$values` `.gbot` files and command execution (`Combat`, `SkillSet` + Safe Skill, `Map`, `Item`, `Quest`, `Misc`, `Misc 2`, conditional statements, Anti-Counter Attack, Anti-Mod staff alert, Ultra/boss special handlers, and Auto-Relogin).
+- **No Adobe Flash Required**: Powered by `ruffle-aqw`, with built-in disk SWF caching (`HttpCache`), socket packet capture/injection (`CaptureNavigator`), and multi-tab support.
 - **Maid Remake**: Built-in support/follower engine with party coordination, cell jumping, copy-walk, and boss-specific packet handlers.
-- **Cross-Platform Lua 5.4 Plugins**: Single-file `.lua` addons powered by `mlua` with dedicated worker threads, packet hooks, Flash calls, hot-reload, and declarative `egui` UIs (see [docs/PLUGINS.md](docs/PLUGINS.md)).
-- **Powered by Ruffle (`ruffle-aqw`)**: Runs AQW natively without Adobe Flash Player, with in-process socket packet capture/injection (`CaptureNavigator`), disk SWF `HttpCache`, and multi-tab support.
-- **Multiplatform `egui` UI**:
-  - **Desktop**: Responsive top navigation bar, detached tool windows, Low Resource Mode, and a lightweight multi-account **Headless** dashboard (`NullRenderer`, 0% GPU).
-  - **Android**: Touch-friendly collapsible left icon rail with flyout menus (`Accounts`, `Quick Controls`, `Tools` incl. `Logs` & `Packets`, `Plugins`, `Options`, `Maid`), frame-paced loop, opaque hardware `GpuBlit`, and mobile memory-pressure management.
+- **Cross-Platform Lua 5.4 Plugins**: Single-file `.lua` addons powered by `mlua` with dedicated worker threads, packet hooks, Flash calls, hot-reload, and declarative `egui` UIs.
+- **Desktop, Android & Headless**:
+  - **Desktop**: Responsive top navigation bar, detached tool windows, and Low Resource Mode.
+  - **Android**: Touch-friendly collapsible left icon rail with flyout menus, frame-paced loop, hardware `GpuBlit`, and mobile memory management.
+  - **Headless**: Multi-account dashboard using Ruffle `NullRenderer` (0% GPU, 2 FPS in-game).
 
-## Workspace Architecture
+---
+
+## Workspace Architecture (For Developers)
 
 - `ruffle/` — [`muktiarafi/ruffle-aqw`](https://github.com/muktiarafi/ruffle-aqw) submodule (Ruffle + Mugetsu 2.0.0 + Turu patches)
 - `host/` — `grimlite_host`: ActionScript 3 host SWF (`grimlite.swf`), based on `grimlite-li-swf` and compiled with Ruffle's `asc.jar`
