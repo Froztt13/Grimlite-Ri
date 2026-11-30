@@ -2,27 +2,32 @@
 
 **Grimlite Ri** is a multiplatform Rust revamp of **Grimlite-Li** for AdventureQuest Worlds, built on top of **Ruffle (`muktiarafi/ruffle-aqw`)** and **egui**.
 
-It preserves **Grimlite-Li's bot behavior and `.gbot` compatibility** while replacing the legacy Windows-only Flash runtime and WinForms UI with a modern cross-platform engine supporting **Desktop (macOS, Windows, Linux)**, **Headless**, and **Android (planned)**.
+It preserves **Grimlite-Li's bot behavior and `.gbot` compatibility** while replacing the legacy Windows-only Flash runtime and WinForms UI with a modern cross-platform engine supporting **Desktop (macOS, Windows, Linux)**, **Headless**, and **Android**.
 
 ## Highlights
 
-- **Grimlite-Li Bot Behavior Parity**: `.gbot` JSON compatibility (`$type` + `$values`) and command execution aligned with Grimlite-Li (`Combat`, `SkillSet` + Safe Skill, `Map`, `Item`, `Quest`, `Misc`, `Misc 2`, 37 conditional statements, Anti-Counter Attack, 15 Special Handlers, and Auto-Relogin).
-- **Powered by Ruffle (`ruffle-aqw`)**: Runs AQW natively without Adobe Flash Player, with in-process socket packet capture/injection (`CaptureNavigator`).
-- **Multiplatform `egui` UI**: Modern dark UI with native always-on-top detached tool windows on desktop and a lightweight multi-account **Headless** dashboard.
+- **Grimlite-Li Bot Behavior Parity**: `.gbot` JSON compatibility (`$type` + `$values`) and command execution aligned with Grimlite-Li (`Combat`, `SkillSet` + Safe Skill, `Map`, `Item`, `Quest`, `Misc`, `Misc 2`, conditional `StatementKind` evaluators, Anti-Counter Attack, Anti-Mod staff alert, Ultra/boss special handlers, and Auto-Relogin).
+- **Maid Remake**: Built-in support/follower engine with party coordination, cell jumping, copy-walk, and boss-specific packet handlers.
+- **Cross-Platform Lua 5.4 Plugins**: Single-file `.lua` addons powered by `mlua` with dedicated worker threads, packet hooks, Flash calls, hot-reload, and declarative `egui` UIs (see [docs/PLUGINS.md](docs/PLUGINS.md)).
+- **Powered by Ruffle (`ruffle-aqw`)**: Runs AQW natively without Adobe Flash Player, with in-process socket packet capture/injection (`CaptureNavigator`), disk SWF `HttpCache`, and multi-tab support.
+- **Multiplatform `egui` UI**:
+  - **Desktop**: Responsive top navigation bar, detached tool windows, Low Resource Mode, and a lightweight multi-account **Headless** dashboard (`NullRenderer`, 0% GPU).
+  - **Android**: Touch-friendly collapsible left icon rail with flyout menus (`Accounts`, `Quick Controls`, `Tools` incl. `Logs` & `Packets`, `Plugins`, `Options`, `Maid`), frame-paced loop, opaque hardware `GpuBlit`, and mobile memory-pressure management.
 
 ## Workspace Architecture
 
-- `ruffle/` — [`muktiarafi/ruffle-aqw`](https://github.com/muktiarafi/ruffle-aqw) submodule (Ruffle + Mugetsu + Turu patches)
+- `ruffle/` — [`muktiarafi/ruffle-aqw`](https://github.com/muktiarafi/ruffle-aqw) submodule (Ruffle + Mugetsu 2.0.0 + Turu patches)
 - `host/` — `grimlite_host`: ActionScript 3 host SWF (`grimlite.swf`), based on `grimlite-li-swf` and compiled with Ruffle's `asc.jar`
-- `bot/` — `grimlite_bot`: Core bot engine (`.gbot` runner, command executors, packet capture/handlers, grabber, auto-relogin, state) with zero Ruffle/UI dependencies
-- `frontend/` — `grimlite_frontend`: Ruffle `Player` ↔ `grimlite_bot` bridge (`FlashHost`, `ExternalInterface`, `CaptureNavigator`)
-- `egui_ui/` — `grimlite_egui`: Shared cross-platform `egui` interface, reusable design system (`theme.rs`), modular Bot Manager (`bot_managers/`), Command Editor, and Tools
-- `app/` — `grimlite-ri`: Desktop application (`winit` + `wgpu`) with native multi-viewport support
-- `headless/` — `grimlite-headless`: Multi-account headless runner using Ruffle `NullRenderer` (0% GPU, 2 FPS)
+- `bot/` — `grimlite_bot`: Core bot engine (`.gbot` runner, Maid Remake, auto-attack, command executors, packet capture/tampering/spamming, boss/Maid handlers, grabber, Lua 5.4 plugin runtime, state) with zero Ruffle/UI dependencies
+- `frontend/` — `grimlite_frontend`: Shared Ruffle `Player` ↔ `grimlite_bot` bridge (`RuffleFlashHost`, `GrimliteExternalInterface`, `CaptureNavigator`, `shared_http_cache`, and `wgpu` helpers)
+- `egui_ui/` — `grimlite_egui`: Shared cross-platform `egui` interface, design system (`theme.rs`), modular Bot Manager (`bot_managers/`), Maid UI, Command Editor, Tools, and mobile left-rail UI (`mobile.rs`)
+- `app/` — `grimlite-ri`: Desktop application (`winit` + `wgpu`) with multi-tab support
+- `headless/` — `grimlite-headless`: Multi-account headless runner using Ruffle `NullRenderer` (0% GPU, 2 FPS in-game)
+- `android/` — `grimlite_android`: Android runtime (`cdylib` via `android-activity` `GameActivity` + `wgpu` + `egui`) packaged with Gradle
 
 ## Build & Run
 
-Requires **Rust (`1.99.1`, via `rust-toolchain.toml`)** and **Java 17+** (only if rebuilding `bot/assets/grimlite.swf`).
+Requires **Rust (`1.99.1`, via `rust-toolchain.toml`)** and **Java 17+** (for Gradle/Android or if rebuilding `bot/assets/grimlite.swf`).
 
 ```bash
 # Clone with the ruffle-aqw submodule
@@ -37,13 +42,28 @@ cargo run -p grimlite_host
 
 ```bash
 # Fast debug .app bundle (build & launch)
-./scripts/build-macos-app.sh --run
+./scripts/build-macos-app.sh --debug --run
 
 # Release .app bundle (target/release/bundle/Grimlite Ri.app)
 ./scripts/build-macos-app.sh --release
 
 # Headless multi-account client
 cargo run -p grimlite-headless
+```
+
+### Android (`arm64-v8a`)
+
+Requires Android SDK/NDK (`ANDROID_HOME` / `ANDROID_NDK_HOME`) and [`cargo-ndk`](https://github.com/bbqsrc/cargo-ndk) with target `aarch64-linux-android` installed.
+
+```bash
+# Build native library + debug APK (android/app/build/outputs/apk/debug/app-debug.apk)
+./scripts/build-android-apk.sh --debug
+
+# Build release APK
+./scripts/build-android-apk.sh --release
+
+# Install debug APK onto a connected device/emulator via adb
+adb install -r android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
 ### Windows (x64)
@@ -56,12 +76,12 @@ cargo build --release -p grimlite-ri --no-default-features --features software_v
 cargo build --release -p grimlite-headless
 ```
 
-Prebuilt **macOS** and **Windows** artifacts can also be generated on demand via **GitHub Actions** ([`.github/workflows/build.yml`](.github/workflows/build.yml)).
+Prebuilt artifacts can also be generated on demand via **GitHub Actions** ([`.github/workflows/build.yml`](.github/workflows/build.yml)).
 
 ## Documentation
 
-- [docs/PLAN.md](docs/PLAN.md) — Roadmap, Grimlite-Li parity principles, and platform plan
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Crate map and threading rules
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Workspace crate map, key files, and threading rules
+- [docs/PLUGINS.md](docs/PLUGINS.md) — Cross-platform Lua 5.4 plugin development guide
 
 ## References & Credits
 

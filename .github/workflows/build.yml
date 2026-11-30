@@ -68,11 +68,15 @@ jobs:
 
       - name: Archive macOS artifacts
         run: |
+          VERSION="${{ inputs.release_tag }}"
+          if [ -z "$VERSION" ]; then
+            VERSION="v$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)"
+          fi
           mkdir -p dist
           ditto -c -k --sequesterRsrc --keepParent \
             "target/release/bundle/Grimlite Ri.app" \
-            "dist/grimlite-ri-macos-arm64.zip"
-          zip -j "dist/grimlite-headless-macos-arm64.zip" "target/release/grimlite-headless"
+            "dist/grimlite-ri-${VERSION}-macos-arm64.zip"
+          zip -j "dist/grimlite-headless-${VERSION}-macos-arm64.zip" "target/release/grimlite-headless"
 
       - name: Upload macOS artifacts
         uses: actions/upload-artifact@v4
@@ -113,9 +117,14 @@ jobs:
       - name: Archive Windows artifacts
         shell: pwsh
         run: |
+          $version = "${{ inputs.release_tag }}"
+          if ([string]::IsNullOrWhiteSpace($version)) {
+            $match = Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
+            $version = "v$($match.Matches.Groups[1].Value)"
+          }
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Compress-Archive -Path "target/release/grimlite-ri.exe" -DestinationPath "dist/grimlite-ri-windows-x64.zip" -Force
-          Compress-Archive -Path "target/release/grimlite-headless.exe" -DestinationPath "dist/grimlite-headless-windows-x64.zip" -Force
+          Compress-Archive -Path "target/release/grimlite-ri.exe" -DestinationPath "dist/grimlite-ri-$version-windows-x64.zip" -Force
+          Compress-Archive -Path "target/release/grimlite-headless.exe" -DestinationPath "dist/grimlite-headless-$version-windows-x64.zip" -Force
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
@@ -178,9 +187,13 @@ jobs:
 
       - name: Collect Android APK artifact
         run: |
+          VERSION="${{ inputs.release_tag }}"
+          if [ -z "$VERSION" ]; then
+            VERSION="v$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)"
+          fi
           mkdir -p dist
           cp android/app/build/outputs/apk/release/app-release.apk \
-            dist/grimlite-ri-android-arm64-v8a.apk
+            "dist/grimlite-ri-${VERSION}-android-arm64-v8a.apk"
 
       - name: Upload Android artifacts
         uses: actions/upload-artifact@v4
