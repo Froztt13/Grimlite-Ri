@@ -162,7 +162,9 @@ pub fn text_input(ui: &mut Ui, value: &mut String, hint: &str, width: f32) -> Re
 
         let mut edit = TextEdit::singleline(value)
             .background_color(Palette::BG_INPUT)
-            .desired_width(width);
+            .desired_width(width)
+            .min_size(egui::vec2(0.0, 22.0))
+            .vertical_align(egui::Align::Center);
         if !hint.is_empty() {
             edit = edit.hint_text(RichText::new(hint).color(Palette::TEXT_MUTED));
         }
@@ -323,6 +325,68 @@ pub fn danger_button(ui: &mut Ui, label: &str, enabled: bool, size: [f32; 2]) ->
     .inner
 }
 
+/// Reusable N-option flat segmented pill switch (e.g., `[ All | Odd | Even ]`).
+/// `selected` is the 0-based index of the active segment.
+pub fn segmented_options(
+    ui: &mut Ui,
+    selected: &mut usize,
+    options: &[&str],
+    total_width: f32,
+) -> Response {
+    let height = 21.0;
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(total_width, height), egui::Sense::click());
+    let count = options.len().max(1);
+    if *selected >= count {
+        *selected = 0;
+    }
+
+    if response.clicked()
+        && let Some(pos) = response.interact_pointer_pos()
+    {
+        let rel_x = (pos.x - rect.min.x).clamp(0.0, rect.width() - 0.001);
+        let idx = ((rel_x / rect.width().max(1.0)) * count as f32).floor() as usize;
+        *selected = idx.min(count - 1);
+    }
+
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter();
+        painter.rect_filled(rect, CornerRadius::same(10), Palette::BORDER_SUBTLE);
+
+        let seg_w = rect.width() / count as f32;
+        let seg_rect = |i: usize| -> egui::Rect {
+            let min_x = rect.min.x + seg_w * i as f32;
+            let max_x = if i + 1 == count {
+                rect.max.x
+            } else {
+                rect.min.x + seg_w * (i + 1) as f32
+            };
+            egui::Rect::from_min_max(egui::pos2(min_x, rect.min.y), egui::pos2(max_x, rect.max.y))
+        };
+
+        let active_rect = seg_rect(*selected).shrink(1.5);
+        painter.rect_filled(active_rect, CornerRadius::same(8), Palette::ACCENT_BRAND);
+
+        let font = egui::FontId::proportional(11.5);
+        for (i, label) in options.iter().enumerate() {
+            let color = if i == *selected {
+                Color32::WHITE
+            } else {
+                Palette::TEXT_MUTED
+            };
+            painter.text(
+                seg_rect(i).center(),
+                egui::Align2::CENTER_CENTER,
+                *label,
+                font.clone(),
+                color,
+            );
+        }
+    }
+
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 /// Reusable 2-option flat segmented pill switch (e.g., `[ HP | MP ]`, `[ <= Lower | >= Greater ]`).
 /// `value == false` selects the left segment; `value == true` selects the right segment.
 pub fn segmented_switch(
@@ -332,59 +396,10 @@ pub fn segmented_switch(
     right_label: &str,
     total_width: f32,
 ) -> Response {
-    let height = 21.0;
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(total_width, height), egui::Sense::click());
-
-    if response.clicked()
-        && let Some(pos) = response.interact_pointer_pos()
-    {
-        *value = pos.x >= rect.center().x;
-    }
-
-    if ui.is_rect_visible(rect) {
-        let painter = ui.painter();
-
-        // Flat pill track (matching context menu choice bar)
-        painter.rect_filled(rect, CornerRadius::same(10), Palette::BORDER_SUBTLE);
-
-        let mid_x = rect.center().x;
-        let left_rect = egui::Rect::from_min_max(rect.min, egui::pos2(mid_x, rect.max.y));
-        let right_rect = egui::Rect::from_min_max(egui::pos2(mid_x, rect.min.y), rect.max);
-        let active_rect = if *value { right_rect } else { left_rect }.shrink(1.5);
-
-        // Flat crimson active pill
-        painter.rect_filled(active_rect, CornerRadius::same(8), Palette::ACCENT_BRAND);
-
-        let font = egui::FontId::proportional(11.5);
-        let left_color = if !*value {
-            Color32::WHITE
-        } else {
-            Palette::TEXT_MUTED
-        };
-        let right_color = if *value {
-            Color32::WHITE
-        } else {
-            Palette::TEXT_MUTED
-        };
-
-        painter.text(
-            left_rect.center(),
-            egui::Align2::CENTER_CENTER,
-            left_label,
-            font.clone(),
-            left_color,
-        );
-        painter.text(
-            right_rect.center(),
-            egui::Align2::CENTER_CENTER,
-            right_label,
-            font,
-            right_color,
-        );
-    }
-
-    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    let mut idx = usize::from(*value);
+    let resp = segmented_options(ui, &mut idx, &[left_label, right_label], total_width);
+    *value = idx != 0;
+    resp
 }
 
 /// Standard font size (in logical points) for all reusable list item rows.

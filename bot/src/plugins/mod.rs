@@ -82,6 +82,13 @@ pub enum UiNode {
         on_change: Option<String>,
         full_width: bool,
     },
+    Segmented {
+        id: String,
+        options: Vec<String>,
+        bool_mode: bool,
+        on_change: Option<String>,
+        width: Option<f32>,
+    },
     Button {
         label: String,
         primary: bool,
@@ -774,6 +781,41 @@ fn parse_ui_nodes(tbl: &Table, values: &mut HashMap<String, UiValue>) -> Vec<UiN
                     label_on,
                     on_change,
                     full_width,
+                });
+            }
+            "segmented" => {
+                let id: String = item.get("id").unwrap_or_default();
+                let on_change: Option<String> = item.get("on_change").ok();
+                let width: Option<f32> = item.get("width").ok();
+                let mut options: Vec<String> = Vec::new();
+                if let Ok(opts_tbl) = item.get::<mlua::Table>("options") {
+                    for opt in opts_tbl.sequence_values::<String>().flatten() {
+                        options.push(opt);
+                    }
+                }
+                let bool_mode = options.is_empty();
+                if bool_mode {
+                    let left: String = item.get("left").unwrap_or_else(|_| "Off".to_string());
+                    let right: String = item.get("right").unwrap_or_else(|_| "On".to_string());
+                    options = vec![left, right];
+                    if !id.is_empty() && !values.contains_key(&id) {
+                        let def: bool = item.get("default").unwrap_or(false);
+                        values.insert(id.clone(), UiValue::Bool(def));
+                    }
+                } else if !id.is_empty() && !values.contains_key(&id) {
+                    let def: String = item
+                        .get("default")
+                        .ok()
+                        .filter(|s: &String| options.contains(s))
+                        .unwrap_or_else(|| options.first().cloned().unwrap_or_default());
+                    values.insert(id.clone(), UiValue::Text(def));
+                }
+                out.push(UiNode::Segmented {
+                    id,
+                    options,
+                    bool_mode,
+                    on_change,
+                    width,
                 });
             }
             "button" => {

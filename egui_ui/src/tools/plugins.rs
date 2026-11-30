@@ -343,29 +343,40 @@ impl PluginsWindow {
             let title = snap.meta.name.clone();
             let mut values = snap.values;
 
+            let is_mobile = ctx
+                .data(|d| {
+                    d.get_temp::<egui::Rect>(egui::Id::new(crate::mobile::MOBILE_CONSTRAIN_RECT_KEY))
+                })
+                .is_some();
+
             show_detached_window_sized(
                 ctx,
                 &win_id,
                 &title,
-                [290.0, 230.0],
-                Some([240.0, 140.0]),
+                [290.0, 0.0],
+                Some([240.0, 80.0]),
                 &mut open,
                 |ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(6.0, 5.0);
-                    ScrollArea::vertical()
-                        .id_salt(format!("lua_plugin_scroll_{id}"))
-                        .auto_shrink([false, true])
-                        .show(ui, |ui| {
-                            render_nodes(ui, &self.bot, &id, &snap.nodes, &mut values);
-                            if let Some(ref err) = snap.last_error {
-                                ui.add_space(4.0);
-                                ui.label(
-                                    RichText::new(format!("Lua Error: {err}"))
-                                        .small()
-                                        .color(theme::Palette::DANGER),
-                                );
-                            }
-                        });
+                    let mut render_body = |ui: &mut Ui| {
+                        render_nodes(ui, &self.bot, &id, &snap.nodes, &mut values);
+                        if let Some(ref err) = snap.last_error {
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new(format!("Lua Error: {err}"))
+                                    .small()
+                                    .color(theme::Palette::DANGER),
+                            );
+                        }
+                    };
+                    if is_mobile {
+                        ScrollArea::vertical()
+                            .id_salt(format!("lua_plugin_scroll_{id}"))
+                            .auto_shrink([false, true])
+                            .show(ui, render_body);
+                    } else {
+                        render_body(ui);
+                    }
                 },
             );
 
@@ -454,6 +465,45 @@ fn render_nodes(
                     values.insert(id.clone(), val.clone());
                     bot.plugins
                         .send_change(plugin_id, id.clone(), val, on_change.clone());
+                }
+            }
+            UiNode::Segmented {
+                id,
+                options,
+                bool_mode,
+                on_change,
+                width,
+            } => {
+                let total_w = width.unwrap_or_else(|| ui.available_width()).max(80.0);
+                let opt_refs: Vec<&str> = options.iter().map(String::as_str).collect();
+                if *bool_mode {
+                    let prev = matches!(values.get(id), Some(UiValue::Bool(true)));
+                    let mut idx = usize::from(prev);
+                    theme::segmented_options(ui, &mut idx, &opt_refs, total_w);
+                    let active = idx != 0;
+                    if active != prev {
+                        let val = UiValue::Bool(active);
+                        values.insert(id.clone(), val.clone());
+                        bot.plugins
+                            .send_change(plugin_id, id.clone(), val, on_change.clone());
+                    }
+                } else {
+                    let prev_idx = match values.get(id) {
+                        Some(UiValue::Text(s)) => {
+                            options.iter().position(|o| o == s).unwrap_or(0)
+                        }
+                        _ => 0,
+                    };
+                    let mut idx = prev_idx;
+                    theme::segmented_options(ui, &mut idx, &opt_refs, total_w);
+                    if idx != prev_idx
+                        && let Some(selected) = options.get(idx)
+                    {
+                        let val = UiValue::Text(selected.clone());
+                        values.insert(id.clone(), val.clone());
+                        bot.plugins
+                            .send_change(plugin_id, id.clone(), val, on_change.clone());
+                    }
                 }
             }
             UiNode::Button {

@@ -121,6 +121,12 @@ Animated ON/OFF status-dot toggle button. Optional `on_change(value, id)` callba
 { type = "toggle", id = "enabled", label_off = "Start", label_on = "Running", on_change = "on_toggle", full_width = true }
 ```
 
+#### `segmented`
+Multi-option segmented pill switch. Supports either `options = { "A", "B", ... }` (string value) or `left` / `right` (boolean value). Optional `width` and `on_change(value, id)` callback.
+```lua
+{ type = "segmented", id = "mode", options = { "All", "Odd", "Even" }, default = "All", on_change = "on_mode_changed" }
+```
+
 #### `button`
 Action button (`primary = true` for crimson, `danger = true` for destructive, or neutral default).
 ```lua
