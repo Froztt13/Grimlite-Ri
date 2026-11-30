@@ -65,6 +65,8 @@ pub struct MaidConfig {
     pub party_cmd: bool,
     #[serde(rename = "ClassPreset")]
     pub class_preset: MaidPreset,
+    #[serde(rename = "UseSmartCombat")]
+    pub use_smart_combat: bool,
 }
 
 impl Default for MaidConfig {
@@ -97,6 +99,7 @@ impl Default for MaidConfig {
             special_anims: false,
             party_cmd: true,
             class_preset: MaidPreset::None,
+            use_smart_combat: false,
         }
     }
 }
@@ -124,6 +127,50 @@ impl MaidConfig {
 
     pub fn set_ultra_boss_mode(&mut self, mode: UltraBossMode) {
         self.ultra_boss_extra = mode.as_index();
+    }
+
+    /// Sets `ultra_boss_extra` and auto-fills `AttackPriority` & `SpecialAnims` fields
+    /// matching Grimlite-Li `MaidRemake.cs::cmbUltraBoss_SelectedIndexChanged`.
+    pub fn apply_ultra_boss_mode(&mut self, mode: UltraBossMode) {
+        self.ultra_boss_extra = mode.as_index();
+        match mode {
+            UltraBossMode::None | UltraBossMode::AutoPotion => {}
+            UltraBossMode::AscSolsticeP1 | UltraBossMode::AscSolsticeP2 => {
+                self.attack_priority = true;
+                self.attack_priority_monster = "Ascended Solstice".to_string();
+                self.special_anims = true;
+                self.special_msg = "sun converges".to_string();
+                self.special_act = 5;
+            }
+            UltraBossMode::AscMidnightP1 | UltraBossMode::AscMidnightP2 => {
+                self.attack_priority = true;
+                self.attack_priority_monster = "Ascended Midnight".to_string();
+                self.special_anims = true;
+                self.special_msg = "moon converges".to_string();
+                self.special_act = 5;
+            }
+            UltraBossMode::AstEmpyreanP1 | UltraBossMode::AstEmpyreanP2 => {
+                self.attack_priority = true;
+                self.attack_priority_monster = "Astral Empyrean".to_string();
+                self.special_anims = true;
+                self.special_msg = "behold our starfire".to_string();
+                self.special_act = 5;
+            }
+            UltraBossMode::GramielL1 | UltraBossMode::GramielL2 => {
+                self.attack_priority = true;
+                self.attack_priority_monster = "id.2,crystal".to_string();
+                self.special_anims = true;
+                self.special_msg = "shattering".to_string();
+                self.special_act = 5;
+            }
+            UltraBossMode::GramielR1 | UltraBossMode::GramielR2 => {
+                self.attack_priority = true;
+                self.attack_priority_monster = "id.3,crystal".to_string();
+                self.special_anims = true;
+                self.special_msg = "shattering".to_string();
+                self.special_act = 5;
+            }
+        }
     }
 
     pub fn parsed_skills(&self) -> Vec<String> {

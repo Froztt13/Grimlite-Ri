@@ -73,7 +73,7 @@ pub fn apply(ctx: &Context) {
     visuals.menu_corner_radius = CornerRadius::same(7);
 
     visuals.selection.bg_fill = Palette::ACCENT_SELECT;
-    visuals.selection.stroke = Stroke::new(1.0, Palette::ACCENT_BRAND);
+    visuals.selection.stroke = Stroke::new(1.0, Color32::WHITE);
 
     // Non-interactive surfaces (labels, separators, frames)
     visuals.widgets.noninteractive.bg_fill = Palette::BG_SURFACE;

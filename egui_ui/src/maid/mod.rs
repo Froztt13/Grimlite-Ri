@@ -128,7 +128,7 @@ impl MaidWindow {
             ctx,
             "grimlite_maid",
             "Maid",
-            [380.0, 425.0],
+            [380.0, 440.0],
             Some([340.0, 280.0]),
             &mut open,
             |ui| {
@@ -227,6 +227,7 @@ impl MaidWindow {
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         let inner_w = (ui.available_width() - 2.0).floor().max(60.0);
+                        ui.set_width(inner_w);
                         ui.set_max_width(inner_w);
                         match self.tab {
                             MaidTab::Main => dirty |= self.show_main_tab(ui, &mut cfg),
@@ -292,7 +293,7 @@ impl MaidWindow {
                         self.refresh_players();
                     }
 
-                    let rem = ui.available_width().max(40.0);
+                    let rem = (ui.available_width() - 8.0).max(40.0);
                     if ui
                         .add(
                             TextEdit::singleline(&mut cfg.target)
@@ -320,59 +321,128 @@ impl MaidWindow {
 
         ui.add_space(4.0);
 
+        theme::card(ui, "Attack Priority", |ui| {
+            ui.horizontal(|ui| {
+                dirty |= crate::theme::checkbox(ui, &mut cfg.attack_priority, "Enable").changed();
+                dirty |= ui
+                    .add(
+                        TextEdit::singleline(&mut cfg.attack_priority_monster)
+                            .hint_text("Monster1, id:2, Monster2")
+                            .desired_width((ui.available_width() - 2.0).max(60.0)),
+                    )
+                    .changed();
+            });
+        });
+
+        ui.add_space(4.0);
+
+        theme::card(ui, "Preset Ultra Boss", |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Mode");
+                let mut ultra = cfg.ultra_boss_mode();
+                theme::dropdown(
+                    ui,
+                    "maid_ultra_boss",
+                    ultra.display_name(),
+                    (ui.available_width() - 6.0).max(100.0),
+                    |ui| {
+                        for &mode in UltraBossMode::DISPLAY_ORDER {
+                            if ui
+                                .selectable_value(&mut ultra, mode, mode.display_name())
+                                .changed()
+                            {
+                                cfg.apply_ultra_boss_mode(mode);
+                                dirty = true;
+                            }
+                        }
+                    },
+                );
+            });
+        });
+
+        ui.add_space(4.0);
+
+        theme::card(ui, "Special Anims", |ui| {
+            ui.horizontal(|ui| {
+                dirty |= crate::theme::checkbox(ui, &mut cfg.special_anims, "Enable").changed();
+                ui.label("Force Skill #");
+                dirty |= ui
+                    .add_sized(
+                        [48.0, 20.0],
+                        egui::DragValue::new(&mut cfg.special_act).range(0..=5),
+                    )
+                    .changed();
+            });
+            ui.add_space(3.0);
+            dirty |= ui
+                .add(
+                    TextEdit::singleline(&mut cfg.special_msg)
+                        .hint_text("Anim msg CSV or tc;cycle;monster;sec;order")
+                        .desired_width((ui.available_width() - 2.0).max(60.0)),
+                )
+                .changed();
+            ui.label(
+                RichText::new("Tip: `tc;2;Ultra Gramiel;0;1` for timed taunt cycles.")
+                    .small()
+                    .weak(),
+            );
+        });
+
+        dirty
+    }
+
+    fn show_combat_tab(&mut self, ui: &mut Ui, cfg: &mut MaidConfig) -> bool {
+        let mut dirty = false;
+
         theme::card(ui, "Class Preset & Skills", |ui| {
-            let field_w = (ui.available_width() - 80.0).max(110.0);
+            dirty |= crate::theme::checkbox(ui, &mut cfg.use_smart_combat, "Use Smart Combat")
+                .on_hover_text(
+                    "Use customizable Smart Combat rules instead of Preset, Skills & Safe Skill",
+                )
+                .changed();
+            ui.add_space(4.0);
+
+            let field_w = (ui.available_width() - 86.0).max(100.0);
             egui::Grid::new("maid_skills_grid")
                 .num_columns(2)
                 .min_col_width(68.0)
                 .spacing([8.0, 6.0])
                 .show(ui, |ui| {
                     ui.label("Preset");
-                    let mut selected_preset = cfg.class_preset;
-                    theme::dropdown(
-                        ui,
-                        "maid_class_preset",
-                        selected_preset.label(),
-                        field_w,
-                        |ui| {
-                            for &p in MaidPreset::ALL {
-                                if ui
-                                    .selectable_value(&mut selected_preset, p, p.label())
-                                    .changed()
-                                {
-                                    p.apply_to(cfg);
-                                    dirty = true;
+                    ui.add_enabled_ui(!cfg.use_smart_combat, |ui| {
+                        let mut selected_preset = cfg.class_preset;
+                        theme::dropdown(
+                            ui,
+                            "maid_class_preset",
+                            selected_preset.label(),
+                            field_w,
+                            |ui| {
+                                for &p in MaidPreset::ALL {
+                                    if ui
+                                        .selectable_value(&mut selected_preset, p, p.label())
+                                        .changed()
+                                    {
+                                        p.apply_to(cfg);
+                                        dirty = true;
+                                    }
                                 }
-                            }
-                        },
-                    );
-                    ui.end_row();
-
-                    ui.label("Ultra Boss");
-                    let mut ultra = cfg.ultra_boss_mode();
-                    theme::dropdown(ui, "maid_ultra_boss", ultra.display_name(), field_w, |ui| {
-                        for &mode in UltraBossMode::DISPLAY_ORDER {
-                            if ui
-                                .selectable_value(&mut ultra, mode, mode.display_name())
-                                .changed()
-                            {
-                                cfg.set_ultra_boss_mode(mode);
-                                dirty = true;
-                            }
-                        }
+                            },
+                        );
                     });
                     ui.end_row();
 
                     ui.label("Skills");
-                    if ui
-                        .add_sized(
-                            [field_w, 22.0],
-                            TextEdit::singleline(&mut cfg.skill_list).hint_text("1,2,3,4"),
-                        )
-                        .changed()
-                    {
-                        dirty = true;
-                    }
+                    ui.add_enabled_ui(!cfg.use_smart_combat, |ui| {
+                        if ui
+                            .add_sized(
+                                [field_w, 22.0],
+                                TextEdit::singleline(&mut cfg.skill_list).hint_text("1,2,3,4"),
+                            )
+                            .changed()
+                        {
+                            dirty = true;
+                        }
+                    });
                     ui.end_row();
 
                     ui.label("Delay");
@@ -387,40 +457,42 @@ impl MaidWindow {
                             )
                             .changed();
                         ui.add_space(8.0);
-                        dirty |= crate::theme::checkbox(ui, &mut cfg.wait_skill, "Wait Skill")
-                            .on_hover_text("Wait until each skill in the rotation is off cooldown")
-                            .changed();
+                        ui.add_enabled_ui(!cfg.use_smart_combat, |ui| {
+                            dirty |= crate::theme::checkbox(ui, &mut cfg.wait_skill, "Wait Skill")
+                                .on_hover_text(
+                                    "Wait until each skill in the rotation is off cooldown",
+                                )
+                                .changed();
+                        });
                     });
                     ui.end_row();
                 });
         });
 
-        dirty
-    }
-
-    fn show_combat_tab(&mut self, ui: &mut Ui, cfg: &mut MaidConfig) -> bool {
-        let mut dirty = false;
+        ui.add_space(4.0);
 
         theme::card(ui, "Safe Skill (Auto Heal)", |ui| {
-            ui.horizontal(|ui| {
-                dirty |= crate::theme::checkbox(ui, &mut cfg.safe_skill, "Enable").changed();
-                ui.label("HP <=");
-                dirty |= ui
-                    .add_sized(
-                        [52.0, 20.0],
-                        egui::DragValue::new(&mut cfg.safe_skill_hp)
-                            .range(1..=100)
-                            .suffix("%"),
-                    )
-                    .changed();
-                ui.label("Skills");
-                dirty |= ui
-                    .add(
-                        TextEdit::singleline(&mut cfg.safe_skill_list)
-                            .hint_text("e.g. 2,3")
-                            .desired_width(ui.available_width()),
-                    )
-                    .changed();
+            ui.add_enabled_ui(!cfg.use_smart_combat, |ui| {
+                ui.horizontal(|ui| {
+                    dirty |= crate::theme::checkbox(ui, &mut cfg.safe_skill, "Enable").changed();
+                    ui.label("HP <=");
+                    dirty |= ui
+                        .add_sized(
+                            [52.0, 20.0],
+                            egui::DragValue::new(&mut cfg.safe_skill_hp)
+                                .range(1..=100)
+                                .suffix("%"),
+                        )
+                        .changed();
+                    ui.label("Skills");
+                    dirty |= ui
+                        .add(
+                            TextEdit::singleline(&mut cfg.safe_skill_list)
+                                .hint_text("e.g. 2,3")
+                                .desired_width((ui.available_width() - 2.0).max(60.0)),
+                        )
+                        .changed();
+                });
             });
         });
 
@@ -434,52 +506,10 @@ impl MaidWindow {
                     .add(
                         TextEdit::singleline(&mut cfg.buff_stop_attack_list)
                             .hint_text("e.g. 1,2,3 or 5")
-                            .desired_width(ui.available_width()),
+                            .desired_width((ui.available_width() - 2.0).max(60.0)),
                     )
                     .changed();
             });
-        });
-
-        ui.add_space(4.0);
-
-        theme::card(ui, "Attack Priority", |ui| {
-            ui.horizontal(|ui| {
-                dirty |= crate::theme::checkbox(ui, &mut cfg.attack_priority, "Enable").changed();
-                dirty |= ui
-                    .add(
-                        TextEdit::singleline(&mut cfg.attack_priority_monster)
-                            .hint_text("Monster1, id:2, Monster2")
-                            .desired_width(ui.available_width()),
-                    )
-                    .changed();
-            });
-        });
-
-        ui.add_space(4.0);
-
-        theme::card(ui, "Special Anims & Taunt Cycle", |ui| {
-            ui.horizontal(|ui| {
-                dirty |= crate::theme::checkbox(ui, &mut cfg.special_anims, "Enable").changed();
-                ui.label("Force Skill #");
-                dirty |= ui
-                    .add_sized(
-                        [48.0, 20.0],
-                        egui::DragValue::new(&mut cfg.special_act).range(0..=5),
-                    )
-                    .changed();
-            });
-            dirty |= ui
-                .add(
-                    TextEdit::singleline(&mut cfg.special_msg)
-                        .hint_text("Anim msg CSV or tc;cycle;monster;sec;order")
-                        .desired_width(ui.available_width()),
-                )
-                .changed();
-            ui.label(
-                RichText::new("Tip: `tc;2;Ultra Gramiel;0;1` for timed taunt cycles.")
-                    .small()
-                    .weak(),
-            );
         });
 
         dirty
@@ -494,8 +524,8 @@ impl MaidWindow {
             let mut changed = false;
 
             ui.horizontal(|ui| {
-                dirty |= crate::theme::checkbox(ui, &mut cfg.locked_zone_handler, "Enable")
-                    .changed();
+                dirty |=
+                    crate::theme::checkbox(ui, &mut cfg.locked_zone_handler, "Enable").changed();
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.button("Clear").clicked() && !items.is_empty() {
                         items.clear();
@@ -524,7 +554,7 @@ impl MaidWindow {
                     let resp = ui.add(
                         TextEdit::singleline(&mut self.locked_map_draft)
                             .hint_text("whitemap-100000;Enter;Spawn")
-                            .desired_width(ui.available_width().max(60.0)),
+                            .desired_width((ui.available_width() - 8.0).max(60.0)),
                     );
                     let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
                     if (add_clicked || enter) && !self.locked_map_draft.trim().is_empty() {
@@ -619,7 +649,7 @@ impl MaidWindow {
                     let resp = ui.add(
                         TextEdit::singleline(&mut self.whitelist_map_draft)
                             .hint_text("map;cell  or  map;all")
-                            .desired_width(ui.available_width().max(60.0)),
+                            .desired_width((ui.available_width() - 8.0).max(60.0)),
                     );
                     let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
                     if (add_clicked || enter) && !self.whitelist_map_draft.trim().is_empty() {
@@ -693,9 +723,10 @@ impl MaidWindow {
                     .changed();
             });
             ui.horizontal(|ui| {
-                dirty |= crate::theme::checkbox(ui, &mut cfg.stop_failed_goto, "Stop if Goto Fails")
-                    .on_hover_text("Stop Maid after consecutive failed goto attempts")
-                    .changed();
+                dirty |=
+                    crate::theme::checkbox(ui, &mut cfg.stop_failed_goto, "Stop if Goto Fails")
+                        .on_hover_text("Stop Maid after consecutive failed goto attempts")
+                        .changed();
                 ui.label("Max Fails");
                 dirty |= ui
                     .add_sized(

@@ -541,8 +541,8 @@ impl MaidEngine {
                 continue;
             }
 
-            // 6. Safe Skill (Heal when HP% <= SafeSkillHP)
-            if cfg.safe_skill && snap.max_hp > 0 {
+            // 6. Safe Skill (Heal when HP% <= SafeSkillHP; disabled when UseSmartCombat is active)
+            if cfg.safe_skill && !cfg.use_smart_combat && snap.max_hp > 0 {
                 let hp_pct = (snap.hp.max(0).saturating_mul(100)) / snap.max_hp;
                 if hp_pct <= cfg.safe_skill_hp as i32 {
                     for s in cfg.parsed_safe_skills() {
@@ -585,7 +585,18 @@ impl MaidEngine {
                 continue;
             }
 
-            // 8. Aura-aware SpecialCombo for presets (CSH, AI, AM, AP)
+            // 8. Smart Combat override (bypasses Preset, Skills, Special Anims & Taunt Cycle)
+            if cfg.use_smart_combat {
+                crate::commands::combat::cast_smart_skill(
+                    &flash,
+                    &bot.smart_combat,
+                    &bot.smart_combat_store,
+                );
+                std::thread::sleep(Duration::from_millis(cfg.skill_delay.max(80) as u64));
+                continue;
+            }
+
+            // 9. Aura-aware SpecialCombo for presets (CSH, AI, AM, AP)
             if let Some(combo_skill) = self.pick_special_combo_skill(&flash, cfg.class_preset) {
                 if is_skill_ready(&flash, combo_skill) {
                     let _ = flash.call_str("UseSkill", &[FlashArg::from(combo_skill)]);
