@@ -284,6 +284,7 @@ impl GrimliteUi {
             || self.tools.loaders.open
             || self.tools.hotkeys.open
             || self.tools.cosmetics.open
+            || self.tools.smart_combat.open
             || self.show_logs
             || self.tools.packets.show_logger
             || self.tools.packets.show_spammer
@@ -886,6 +887,10 @@ impl GrimliteUi {
                     }
                     if flyout_menu_row(ui, "Cosmetics", self.tools.cosmetics.open).clicked() {
                         self.tools.cosmetics.open = !self.tools.cosmetics.open;
+                        close_flyout = true;
+                    }
+                    if flyout_menu_row(ui, "Smart Combat", self.tools.smart_combat.open).clicked() {
+                        self.tools.smart_combat.open = !self.tools.smart_combat.open;
                         close_flyout = true;
                     }
                     if flyout_menu_row(ui, "Logs", self.show_logs).clicked() {

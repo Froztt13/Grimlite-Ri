@@ -6,6 +6,7 @@ pub mod hotkeys;
 pub mod loaders;
 pub mod packets;
 pub mod plugins;
+pub mod smart_combat;
 pub mod travels;
 
 use crate::bot_managers::FileDialogFn;
@@ -16,6 +17,7 @@ use crate::tools::hotkeys::{HotkeyEffects, HotkeysWindow};
 use crate::tools::loaders::LoadersWindow;
 use crate::tools::packets::PacketsWindows;
 use crate::tools::plugins::PluginsWindow;
+use crate::tools::smart_combat::SmartCombatWindow;
 use crate::tools::travels::TravelsWindow;
 use egui::{Context, Key, Ui};
 use grimlite_bot::Bot;
@@ -28,6 +30,7 @@ pub struct ToolsWindows {
     pub loaders: LoadersWindow,
     pub hotkeys: HotkeysWindow,
     pub cosmetics: CosmeticsWindow,
+    pub smart_combat: SmartCombatWindow,
     pub plugins: PluginsWindow,
     pub packets: PacketsWindows,
 }
@@ -41,6 +44,7 @@ impl ToolsWindows {
             loaders: LoadersWindow::new(bot.clone()),
             hotkeys: HotkeysWindow::new(bot.clone()),
             cosmetics: CosmeticsWindow::new(bot.clone()),
+            smart_combat: SmartCombatWindow::new(bot.clone()),
             plugins: PluginsWindow::new(bot.clone()),
             packets: PacketsWindows::new(bot),
         }
@@ -66,6 +70,7 @@ impl ToolsWindows {
             || self.loaders.open
             || self.hotkeys.open
             || self.cosmetics.open
+            || self.smart_combat.open
             || self.plugins.has_open_window()
             || self.packets.show_logger
             || self.packets.show_spammer
@@ -97,6 +102,13 @@ impl ToolsWindows {
             .clicked()
         {
             self.cosmetics.open = !self.cosmetics.open;
+            ui.close();
+        }
+        if ui
+            .selectable_label(self.smart_combat.open, "Smart Combat")
+            .clicked()
+        {
+            self.smart_combat.open = !self.smart_combat.open;
             ui.close();
         }
     }
@@ -142,6 +154,7 @@ impl ToolsWindows {
         self.loaders.show(ctx);
         self.hotkeys.show(ctx);
         self.cosmetics.show(ctx);
+        self.smart_combat.show(ctx);
         self.plugins.show(ctx);
         self.packets.show(ctx);
         effects

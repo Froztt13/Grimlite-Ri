@@ -8,7 +8,7 @@ pub mod network;
 pub mod plugins;
 
 // Convenience re-exports for clean crate-root imports
-pub use engine::{auto_attack, gbot, maid, options, runner};
+pub use engine::{auto_attack, gbot, maid, options, runner, smart_combat};
 pub use game::{flash, grabber, host, state};
 pub use network::{capture, handlers, spammer, tamper};
 
@@ -50,7 +50,8 @@ pub struct Bot {
     pub anti_counter: Arc<AntiCounterHandler>,
     pub anti_mod: Arc<AntiModHandler>,
     pub special_handler: Arc<SpecialHandlerManager>,
-    pub smart_combat: Mutex<commands::combat::SmartCombatState>,
+    pub smart_combat: Mutex<smart_combat::SmartCombatState>,
+    pub smart_combat_store: Arc<smart_combat::SmartCombatStore>,
     game_loaded: AtomicBool,
     worker_started: AtomicBool,
     inv_syncing: AtomicBool,
@@ -97,7 +98,8 @@ impl Bot {
             anti_counter: anti_counter.clone(),
             anti_mod: anti_mod.clone(),
             special_handler: special_handler.clone(),
-            smart_combat: Mutex::new(commands::combat::SmartCombatState::default()),
+            smart_combat: Mutex::new(smart_combat::SmartCombatState::default()),
+            smart_combat_store: Arc::new(smart_combat::SmartCombatStore::default()),
             game_loaded: AtomicBool::new(false),
             worker_started: AtomicBool::new(false),
             inv_syncing: AtomicBool::new(false),

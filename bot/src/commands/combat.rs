@@ -2,11 +2,13 @@
 //! (aligned with Grimlite-Li `Grimoire/Botting/Commands/Combat/`).
 
 use super::{CommandContext, map, quest};
+pub use crate::engine::smart_combat::{
+    CombatState, SmartCombatState, SmartCombatStore, normalize_aura_key,
+};
 use crate::flash::Flash;
 use crate::gbot::{BotCommand, SkillEntry};
 use crate::host::FlashArg;
-use serde::Deserialize;
-use std::collections::HashMap;
+use parking_lot::Mutex;
 use std::time::{Duration, Instant};
 
 pub fn execute(ctx: &mut CommandContext<'_>, cmd: &BotCommand) -> usize {
@@ -435,8 +437,7 @@ pub fn kill_once(ctx: &mut CommandContext<'_>, monster: &str) {
                     .call_bool("useSkill", &[FlashArg::from(skill.index.as_str())]);
             }
         } else {
-            let mut smart = ctx.bot.smart_combat.lock();
-            cast_smart_skill(ctx.flash, &mut smart);
+            cast_smart_skill(ctx.flash, &ctx.bot.smart_combat, &ctx.bot.smart_combat_store);
         }
         ctx.sleep(skill_delay);
     }
@@ -446,251 +447,37 @@ pub fn kill_once(ctx: &mut CommandContext<'_>, monster: &str) {
     }
 }
 
-/// Live combat snapshot returned in a single JSON call from Flash (`getCombatState`).
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CombatState {
-    #[serde(default)]
-    pub class_name: String,
-    #[serde(default)]
-    pub hp: i32,
-    #[serde(default = "default_max_hp")]
-    pub max_hp: i32,
-    #[serde(default)]
-    pub mp: i32,
-    #[serde(default)]
-    pub has_target: bool,
-    #[serde(default)]
-    pub counter_attack: bool,
-    #[serde(default)]
-    pub ready: Vec<bool>,
-    #[serde(default)]
-    pub self_auras: HashMap<String, i32>,
-    #[serde(default)]
-    pub target_auras: HashMap<String, i32>,
-}
-
-fn default_max_hp() -> i32 {
-    1
-}
-
-fn normalize_aura_key(name: &str) -> String {
-    name.chars()
-        .filter(|c| !c.is_whitespace() && *c != '-' && *c != '_')
-        .map(|c| c.to_ascii_lowercase())
-        .collect()
-}
-
-impl CombatState {
-    pub fn hp_pct(&self) -> i32 {
-        let max_hp = self.max_hp.max(1) as f64;
-        ((self.hp as f64 / max_hp) * 100.0) as i32
-    }
-
-    pub fn self_aura(&self, name: &str) -> i32 {
-        let key = normalize_aura_key(name);
-        self.self_auras.get(&key).copied().unwrap_or(0)
-    }
-
-    pub fn target_aura(&self, name: &str) -> i32 {
-        if !self.has_target {
-            return 0;
-        }
-        let key = normalize_aura_key(name);
-        self.target_auras.get(&key).copied().unwrap_or(0)
-    }
-
-    pub fn normalized_class(&self) -> String {
-        self.class_name.trim().to_ascii_lowercase()
-    }
-
-    /// Evaluates class-specific HP/MP/aura safety guards (ported from `AutoBattle.as::canUseSkill`).
-    pub fn can_use_skill(&self, skill_idx: usize) -> bool {
-        let my_hp = self.hp_pct();
-        let my_mp = self.mp;
-        match self.normalized_class().as_str() {
-            "void highlord" => !(my_hp < 60 && (skill_idx == 1 || skill_idx == 3)),
-            "scarlet sorceress" => !(my_hp < 50 && (skill_idx == 1 || skill_idx == 4)),
-            "dragon of time" => !(my_hp < 50 && (skill_idx == 1 || skill_idx == 3)),
-            "lich" => !((my_hp < 70 && skill_idx == 4) || (my_mp > 40 && skill_idx == 3)),
-            "archpaladin" => !(my_hp > 60 && skill_idx == 2),
-            "hollowborn vindicator" => {
-                let has_safeguard = self.self_aura("Safeguard") > 0;
-                let has_decay = self.self_aura("Decay") > 0;
-                if (skill_idx == 1 || skill_idx == 3) && has_safeguard {
-                    return true;
-                }
-                if skill_idx == 2 && !has_safeguard && has_decay {
-                    return true;
-                }
-                if skill_idx == 4 && !has_safeguard && !has_decay {
-                    return true;
-                }
-                false
-            }
-            "king's echo" | "kings echo" => {
-                !(skill_idx == 3 && self.self_aura("Waiting For Corvak") > 0)
-            }
-            "master ranger" | "ranger" => {
-                if skill_idx == 3 && self.self_aura("Marks").max(self.target_aura("Marks")) < 6 {
-                    return false;
-                }
-                if skill_idx == 4 && self.self_aura("Vampiric Shot") > 0 {
-                    return false;
-                }
-                true
-            }
-            "kathool adept" => !(skill_idx == 3 && self.self_aura("Feeding") < 5),
-            _ => true,
-        }
-    }
-
-    pub fn is_castable(&self, skill_idx: usize) -> bool {
-        self.ready.get(skill_idx).copied().unwrap_or(false) && self.can_use_skill(skill_idx)
-    }
-}
-
-/// Persistent per-bot smart class combo state (ported from `AutoBattle.as`).
-#[derive(Clone, Debug, Default)]
-pub struct SmartCombatState {
-    pub skill_index: usize,
-    pub temporal_rift: u32,
-}
-
-impl SmartCombatState {
-    pub fn reset(&mut self) {
-        self.skill_index = 0;
-        self.temporal_rift = 0;
-    }
-
-    /// Picks the next skill index (`0..=4`) to cast based on equipped class, auras, HP/MP,
-    /// cooldowns, and mana availability. Returns `None` when paused/counter-attacking or no skill
-    /// is castable right now.
-    pub fn choose_skill(&mut self, state: &CombatState) -> Option<usize> {
-        if !state.has_target || state.counter_attack {
-            return None;
-        }
-
-        match state.normalized_class().as_str() {
-            "chrono shadowslayer" | "chrono shadowhunter" => self.choose_csh(state),
-            "arcana invoker" => self.choose_arcana_invoker(state),
-            "king's echo" | "kings echo" => self.choose_kings_echo(state),
-            "master ranger" | "ranger" => self.choose_ranger(state),
-            "kathool adept" => self.choose_kathool_adept(state),
-            _ => self.choose_rotating(state, |_| false),
-        }
-    }
-
-    fn choose_csh(&mut self, state: &CombatState) -> Option<usize> {
-        if self.temporal_rift >= 4 {
-            if state.is_castable(4) {
-                self.temporal_rift = 0;
-                return Some(4);
-            }
-            return None;
-        }
-        if state.self_aura("Rounds Empty") > 0 {
-            return state.is_castable(1).then_some(1);
-        }
-        if state.self_aura("Temporal Rift") < 1 {
-            return state.is_castable(2).then_some(2);
-        }
-        if state.is_castable(3) {
-            self.temporal_rift += 1;
-            return Some(3);
-        }
-        None
-    }
-
-    fn choose_arcana_invoker(&self, state: &CombatState) -> Option<usize> {
-        let has_world = state.self_aura("XXI - The World") > 0;
-        let has_judgement = state.self_aura("XX - Judgement") > 0;
-        let end_of_the_world = state.self_aura("End of The World");
-        let has_fool = state.self_aura("0 - The Fool") > 0;
-
-        if !has_world {
-            if !has_fool {
-                if state.is_castable(1) {
-                    return Some(1);
-                }
-            } else if has_judgement && state.is_castable(1) {
-                return Some(1);
-            }
-        }
-
-        if state.is_castable(2) {
-            return Some(2);
-        }
-        if state.is_castable(4) {
-            return Some(4);
-        }
-        if (has_judgement || state.mp > 50) && state.is_castable(3) {
-            return Some(3);
-        }
-        if end_of_the_world > 10 && state.is_castable(1) {
-            return Some(1);
-        }
-        None
-    }
-
-    fn choose_kings_echo(&mut self, state: &CombatState) -> Option<usize> {
-        let has_waiting = state.self_aura("Waiting For Corvak") > 0;
-        self.choose_rotating(state, |idx| idx == 3 && has_waiting)
-    }
-
-    fn choose_ranger(&mut self, state: &CombatState) -> Option<usize> {
-        let marks = state.self_aura("Marks").max(state.target_aura("Marks"));
-        let has_vampiric = state.self_aura("Vampiric Shot") > 0;
-        if marks >= 6 && state.is_castable(3) {
-            return Some(3);
-        }
-        self.choose_rotating(state, |idx| {
-            (idx == 3 && marks < 6) || (idx == 4 && has_vampiric)
-        })
-    }
-
-    fn choose_kathool_adept(&mut self, state: &CombatState) -> Option<usize> {
-        let feeding = state.self_aura("Feeding");
-        if feeding >= 5 && state.is_castable(3) {
-            return Some(3);
-        }
-        self.choose_rotating(state, |idx| idx == 3 && feeding < 5)
-    }
-
-    fn choose_rotating(
-        &mut self,
-        state: &CombatState,
-        skip: impl Fn(usize) -> bool,
-    ) -> Option<usize> {
-        for i in 0..5 {
-            let idx = (self.skill_index + i) % 5;
-            if skip(idx) {
-                continue;
-            }
-            if state.is_castable(idx) {
-                self.skill_index = (idx + 1) % 5;
-                return Some(idx);
-            }
-        }
-        None
-    }
-}
-
 /// Fetches live combat state from Flash in one JSON call, chooses the optimal class-combo skill
-/// in Rust, and casts it. Falls back to `1..=4` rotation if `getCombatState` is unavailable
-/// (e.g. headless mode).
-pub fn cast_smart_skill(flash: &Flash, smart: &mut SmartCombatState) -> bool {
+/// using `store` (customizable user profiles with built-in presets), and casts it. Falls back
+/// to `1..=4` rotation if `getCombatState` is unavailable (e.g. headless mode).
+///
+/// Never holds `smart` across `FlashHost::call` so the UI thread can never deadlock with worker
+/// threads when opening or saving the Smart Combat editor.
+pub fn cast_smart_skill(
+    flash: &Flash,
+    smart: &Mutex<SmartCombatState>,
+    store: &SmartCombatStore,
+) -> bool {
     match flash.call_json::<CombatState>("getCombatState", &[]) {
         Ok(state) => {
-            if let Some(idx) = smart.choose_skill(&state) {
+            let profile = store.find_profile(&state.class_name);
+            let chosen = {
+                let mut guard = smart.lock();
+                guard.choose_skill_with(&state, profile.as_ref())
+            };
+            if let Some(idx) = chosen {
                 let _ = flash.call_bool("useSkill", &[FlashArg::from(idx.to_string())]);
                 return true;
             }
             false
         }
         Err(_) => {
-            let key = ((smart.skill_index % 4) + 1).to_string();
-            smart.skill_index = smart.skill_index.wrapping_add(1);
+            let key = {
+                let mut guard = smart.lock();
+                let k = ((guard.skill_index % 4) + 1).to_string();
+                guard.skill_index = guard.skill_index.wrapping_add(1);
+                k
+            };
             let _ = flash.call_bool("useSkill", &[FlashArg::from(key)]);
             true
         }
@@ -700,6 +487,10 @@ pub fn cast_smart_skill(flash: &Flash, smart: &mut SmartCombatState) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::smart_combat::{
+        CompareOp, CounterAction, RotationMode, SmartClassProfile, SmartCondition, SmartRule,
+    };
+    use std::collections::HashMap;
 
     fn ready_state(class_name: &str) -> CombatState {
         CombatState {
@@ -750,9 +541,9 @@ mod tests {
         for _ in 0..4 {
             assert_eq!(smart.choose_skill(&s_rift), Some(3));
         }
-        assert_eq!(smart.temporal_rift, 4);
+        assert_eq!(smart.counter("rift"), 4);
         assert_eq!(smart.choose_skill(&s_rift), Some(4));
-        assert_eq!(smart.temporal_rift, 0);
+        assert_eq!(smart.counter("rift"), 0);
     }
 
     #[test]
@@ -837,5 +628,60 @@ mod tests {
         // King's Echo: skip 3 while Waiting For Corvak is active
         let ke = with_self_aura(ready_state("King's Echo"), "Waiting For Corvak", 1);
         assert!(!ke.can_use_skill(3));
+    }
+
+    #[test]
+    fn custom_profile_evaluates_rules_and_serializes_roundtrip() {
+        let custom = SmartClassProfile {
+            name: "Legion Revenant".into(),
+            aliases: vec!["LR".into()],
+            mode: RotationMode::Priority,
+            rules: vec![
+                SmartRule {
+                    skill_idx: 2,
+                    match_any: false,
+                    conditions: vec![SmartCondition::hp(CompareOp::Lt, 70)],
+                    stop_if_unready: false,
+                    counter_action: CounterAction::None,
+                },
+                SmartRule {
+                    skill_idx: 4,
+                    match_any: false,
+                    conditions: vec![SmartCondition::counter("arc", CompareOp::Ge, 2)],
+                    stop_if_unready: false,
+                    counter_action: CounterAction::Set {
+                        name: "arc".into(),
+                        value: 0,
+                    },
+                },
+                SmartRule {
+                    skill_idx: 1,
+                    match_any: false,
+                    conditions: vec![],
+                    stop_if_unready: false,
+                    counter_action: CounterAction::Increment {
+                        name: "arc".into(),
+                        delta: 1,
+                    },
+                },
+            ],
+            guards: vec![],
+        };
+
+        let json = serde_json::to_string(&vec![custom]).unwrap();
+        let parsed: Vec<SmartClassProfile> = serde_json::from_str(&json).unwrap();
+        let store = SmartCombatStore::from_profiles(parsed);
+        let prof = store.find_profile("LR").expect("alias LR should match");
+
+        let mut smart = SmartCombatState::default();
+        let mut s = ready_state("Legion Revenant");
+        assert_eq!(smart.choose_skill_with(&s, Some(&prof)), Some(1));
+        assert_eq!(smart.choose_skill_with(&s, Some(&prof)), Some(1));
+        assert_eq!(smart.counter("arc"), 2);
+        assert_eq!(smart.choose_skill_with(&s, Some(&prof)), Some(4));
+        assert_eq!(smart.counter("arc"), 0);
+
+        s.hp = 2000;
+        assert_eq!(smart.choose_skill_with(&s, Some(&prof)), Some(2));
     }
 }

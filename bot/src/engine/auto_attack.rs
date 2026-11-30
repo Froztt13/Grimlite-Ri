@@ -69,8 +69,11 @@ impl AutoAttack {
                         }
 
                         if has_target {
-                            let mut smart = bot.smart_combat.lock();
-                            crate::commands::combat::cast_smart_skill(&flash, &mut smart);
+                            crate::commands::combat::cast_smart_skill(
+                                &flash,
+                                &bot.smart_combat,
+                                &bot.smart_combat_store,
+                            );
                         }
                     }
 
