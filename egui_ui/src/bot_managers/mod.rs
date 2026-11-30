@@ -108,6 +108,7 @@ pub struct BotManagerWindow {
     bot: Arc<Bot>,
     pick_gbot: Option<FileDialogFn>,
     save_gbot: Option<FileDialogFn>,
+    pick_bots_folder: Option<FileDialogFn>,
 
     // Left list explorer state (multi-select + copy/paste + reactive search)
     list_kind: ListKind,
@@ -123,6 +124,11 @@ pub struct BotManagerWindow {
     // Right tab state
     tab: RightTab,
     status: String,
+    bot_files_search: String,
+    active_bot_file: String,
+    bots_folder: Option<PathBuf>,
+    disk_bot_files: Vec<bots::DiskBotFile>,
+    disk_bots_loaded: bool,
 
     // Combat inputs
     combat_monster: String,
@@ -199,6 +205,7 @@ impl BotManagerWindow {
             bot,
             pick_gbot,
             save_gbot,
+            pick_bots_folder: None,
             list_kind: ListKind::Commands,
             selected: BTreeSet::new(),
             anchor: None,
@@ -210,6 +217,11 @@ impl BotManagerWindow {
             command_editor: CommandEditorWindow::default(),
             tab: RightTab::Combat,
             status: String::new(),
+            bot_files_search: String::new(),
+            active_bot_file: String::new(),
+            bots_folder: None,
+            disk_bot_files: Vec::new(),
+            disk_bots_loaded: false,
             combat_monster: "*".into(),
             kf_is_temp: false,
             kf_add_whitelist: true,
@@ -344,11 +356,16 @@ impl BotManagerWindow {
         }
     }
 
+    pub fn set_bots_folder_dialog(&mut self, pick_folder: Option<FileDialogFn>) {
+        self.pick_bots_folder = pick_folder;
+    }
+
     pub fn load_gbot_from_path(&mut self, path: &std::path::Path) {
         match self.bot.load_gbot_file(path) {
             Ok(()) => {
                 self.selected.clear();
                 self.anchor = None;
+                self.active_bot_file.clear();
                 let name = path
                     .file_name()
                     .map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());

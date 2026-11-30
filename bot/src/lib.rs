@@ -325,21 +325,29 @@ impl Bot {
             });
     }
 
-    pub fn load_gbot_file(&self, path: &std::path::Path) -> Result<(), String> {
-        let raw = std::fs::read_to_string(path).map_err(|e| format!("read error: {e}"))?;
-        let cfg = BotConfig::from_gbot_json(&raw).map_err(|e| format!("parse error: {e}"))?;
-        let name = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("bot.gbot")
-            .to_string();
+    pub fn load_gbot_str(&self, name: &str, raw: &str) -> Result<(), String> {
+        let cfg = BotConfig::from_gbot_json(raw).map_err(|e| format!("parse error: {e}"))?;
+        let display_name = if name.trim().is_empty() {
+            "bot.gbot".to_string()
+        } else {
+            name.to_string()
+        };
         self.logs.push_debug(format!(
-            "[Bot] Loaded `{name}` ({} commands, {} drops)",
+            "[Bot] Loaded `{display_name}` ({} commands, {} drops)",
             cfg.commands.len(),
             cfg.drops.len()
         ));
-        self.runner.load_config(name, cfg);
+        self.runner.load_config(display_name, cfg);
         Ok(())
+    }
+
+    pub fn load_gbot_file(&self, path: &std::path::Path) -> Result<(), String> {
+        let raw = std::fs::read_to_string(path).map_err(|e| format!("read error: {e}"))?;
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("bot.gbot");
+        self.load_gbot_str(name, &raw)
     }
 
     pub fn save_gbot_file(&self, path: &std::path::Path) -> Result<(), String> {

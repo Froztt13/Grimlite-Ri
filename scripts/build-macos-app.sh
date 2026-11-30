@@ -62,6 +62,13 @@ if [[ -f "$ICNS_SRC" ]]; then
     cp "$ICNS_SRC" "$RESOURCES_DIR/GrimliteRi.icns"
 fi
 
+# Copy example .gbot scripts into Contents/Resources/bots
+if [[ -d "$ROOT_DIR/bots" ]]; then
+    rm -rf "$RESOURCES_DIR/bots"
+    cp -R "$ROOT_DIR/bots" "$RESOURCES_DIR/bots"
+    find "$RESOURCES_DIR/bots" -name '.DS_Store' -delete
+fi
+
 # Ad-hoc sign so macOS / Apple Silicon launches cleanly
 ENTITLEMENTS="$ROOT_DIR/app/assets/macOSEntitlements.plist"
 if command -v codesign >/dev/null 2>&1; then

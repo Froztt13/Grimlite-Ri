@@ -4,19 +4,99 @@ use super::{BotManagerWindow, group_box, two_columns};
 use crate::theme;
 use egui::text::LayoutJob;
 use egui::{
-    Color32, ColorImage, FontId, RichText, ScrollArea, Stroke, TextEdit, TextFormat, TextureHandle,
-    TextureOptions, Ui,
+    Color32, ColorImage, CornerRadius, FontId, Rect, RichText, ScrollArea, Sense, Shape, Stroke,
+    StrokeKind, TextEdit, TextFormat, TextureHandle, TextureOptions, Ui, pos2, vec2,
 };
 use grimlite_bot::gbot::BotConfig;
+use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+include!(concat!(env!("OUT_DIR"), "/bundled_bots.rs"));
+
+pub(super) struct DiskBotFile {
+    pub name: String,
+    pub rel_path: String,
+    pub path: PathBuf,
+}
+
+#[derive(Clone, Copy)]
+enum BotEntry<'a> {
+    Disk(&'a DiskBotFile),
+    Bundled(&'static BundledBot),
+}
+
+impl<'a> BotEntry<'a> {
+    fn name(&self) -> &str {
+        match self {
+            Self::Disk(d) => &d.name,
+            Self::Bundled(b) => b.name,
+        }
+    }
+
+    fn rel_path(&self) -> &str {
+        match self {
+            Self::Disk(d) => &d.rel_path,
+            Self::Bundled(b) => b.rel_path,
+        }
+    }
+}
+
+#[derive(Default)]
+struct BotTreeNode<'a> {
+    dirs: BTreeMap<String, BotTreeNode<'a>>,
+    files: Vec<BotEntry<'a>>,
+}
+
+impl<'a> BotTreeNode<'a> {
+    fn insert(&mut self, entry: BotEntry<'a>) {
+        let parts: Vec<&str> = entry
+            .rel_path()
+            .split('/')
+            .filter(|s| !s.is_empty())
+            .collect();
+        if parts.len() <= 1 {
+            self.files.push(entry);
+            return;
+        }
+        let mut node = self;
+        for dir in &parts[..parts.len() - 1] {
+            node = node.dirs.entry((*dir).to_string()).or_default();
+        }
+        node.files.push(entry);
+    }
+
+    fn total_files(&self) -> usize {
+        self.files.len()
+            + self
+                .dirs
+                .values()
+                .map(BotTreeNode::total_files)
+                .sum::<usize>()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.files.is_empty() && self.dirs.values().all(BotTreeNode::is_empty)
+    }
+}
+
+enum ClickedBot {
+    Disk {
+        path: PathBuf,
+        rel_path: String,
+        name: String,
+    },
+    Bundled(&'static BundledBot),
+}
 
 impl BotManagerWindow {
     // ---- Tab 9: Bots (Load / Save .gbot) ----
 
     pub(super) fn show_bots_tab(&mut self, ui: &mut Ui, cfg: &mut BotConfig, dirty: &mut bool) {
-        let panel_h = ui.available_height().max(180.0);
+        let panel_h = ui.available_height().max(260.0);
         two_columns(ui, |cols| {
+            cols[0].set_min_height(panel_h);
             group_box(&mut cols[0], "Bot File (.gbot)", |ui| {
                 let half = ((ui.available_width() - 5.0) * 0.5).max(60.0);
                 ui.horizontal(|ui| {
@@ -29,6 +109,7 @@ impl BotManagerWindow {
                                 *cfg = self.bot.runner.config();
                                 self.selected.clear();
                                 self.anchor = None;
+                                self.active_bot_file.clear();
                                 let name = file_name_or_path(&path);
                                 self.status = format!("Loaded: {name}");
                             }
@@ -67,87 +148,650 @@ impl BotManagerWindow {
                 }
             });
 
+            cols[0].add_space(6.0);
+            group_box(&mut cols[0], "", |ui| {
+                show_description_box(ui, cfg, dirty);
+            });
+
             cols[1].set_min_height(panel_h);
-            group_box(&mut cols[1], "Description", |ui| {
-                let is_rtf = is_rtf_text(&cfg.description);
-                let edit_id = ui.id().with("desc_raw_edit");
-                let mut edit_raw = is_rtf
-                    && ui.ctx().data(|d| d.get_temp::<bool>(edit_id)).unwrap_or(false);
-
-                if is_rtf {
-                    ui.horizontal(|ui| {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let lbl = if edit_raw { "Preview RTF" } else { "Edit Raw" };
-                            if ui.small_button(lbl).clicked() {
-                                edit_raw = !edit_raw;
-                                ui.ctx().data_mut(|d| d.insert_temp(edit_id, edit_raw));
-                            }
-                        });
-                    });
-                }
-
-                let box_h = (ui.available_height() - 6.0).max(120.0);
-                if is_rtf && !edit_raw {
-                    let cached = cached_rtf_doc(ui.ctx(), &cfg.description);
-                    egui::Frame::new()
-                        .fill(theme::Palette::BG_INPUT)
-                        .stroke(Stroke::new(1.0, theme::Palette::BORDER_SUBTLE))
-                        .corner_radius(egui::CornerRadius::same(4))
-                        .inner_margin(egui::Margin::same(8))
-                        .show(ui, |ui| {
-                            ui.set_min_size(egui::vec2(ui.available_width(), box_h));
-                            ScrollArea::vertical()
-                                .id_salt("bots_desc_rtf_scroll")
-                                .auto_shrink([false, false])
-                                .max_height(box_h - 16.0)
-                                .show(ui, |ui| {
-                                    if cached.blocks.is_empty() {
-                                        ui.label(
-                                            RichText::new("No description.")
-                                                .small()
-                                                .weak()
-                                                .italics(),
-                                        );
-                                    } else {
-                                        let max_w = ui.available_width().max(40.0);
-                                        for block in cached.blocks.iter() {
-                                            match block {
-                                                CachedRtfBlock::Text(job) => {
-                                                    ui.label(job.clone());
-                                                }
-                                                CachedRtfBlock::Image {
-                                                    texture,
-                                                    goal_size,
-                                                } => {
-                                                    let tex_sz = texture.size_vec2();
-                                                    let mut sz = goal_size
-                                                        .map(|[w, h]| egui::vec2(w, h))
-                                                        .unwrap_or(tex_sz);
-                                                    if sz.x > max_w && sz.x > 0.0 {
-                                                        let s = max_w / sz.x;
-                                                        sz *= s;
-                                                    }
-                                                    ui.image(egui::load::SizedTexture::new(
-                                                        texture.id(),
-                                                        sz,
-                                                    ));
-                                                }
-                                            }
-                                        }
-                                    }
-                                });
-                        });
-                } else {
-                    *dirty |= ui
-                        .add_sized(
-                            [ui.available_width(), box_h],
-                            TextEdit::multiline(&mut cfg.description)
-                                .hint_text("Notes or requirements for this bot..."),
-                        )
-                        .changed();
-                }
+            group_box(&mut cols[1], "Bot Files", |ui| {
+                self.show_bot_files_box(ui, cfg);
             });
         });
+    }
+
+    fn ensure_bots_loaded(&mut self) {
+        if self.disk_bots_loaded {
+            return;
+        }
+        self.disk_bots_loaded = true;
+        if let Some(saved) = load_saved_bots_folder() {
+            self.bots_folder = Some(saved.clone());
+            if let Ok(files) = scan_disk_bots_checked(&saved) {
+                sync_custom_bots_mirror(&saved, &files);
+                self.disk_bot_files = files;
+                return;
+            }
+            // On macOS App Sandbox, user-selected folder access expires across restarts.
+            // Fall back to the synced sandbox mirror of that folder if available.
+            let mirror = custom_bots_mirror_dir();
+            if let Ok(mirror_files) = scan_disk_bots_checked(&mirror)
+                && !mirror_files.is_empty()
+            {
+                self.disk_bot_files = mirror_files;
+                return;
+            }
+        }
+
+        if let Some(default_dir) = detect_default_bots_folder() {
+            self.bots_folder = Some(default_dir.clone());
+            self.disk_bot_files = scan_disk_bots_checked(&default_dir).unwrap_or_default();
+        } else {
+            self.bots_folder = None;
+            self.disk_bot_files.clear();
+        }
+    }
+
+    fn show_bot_files_box(&mut self, ui: &mut Ui, cfg: &mut BotConfig) {
+        self.ensure_bots_loaded();
+
+        ui.horizontal(|ui| {
+            let mut btn_reserve = 0.0;
+            if self.pick_bots_folder.is_some() {
+                btn_reserve += 76.0;
+            }
+            let has_query = !self.bot_files_search.is_empty();
+            if has_query {
+                btn_reserve += 24.0;
+            }
+
+            let input_w = (ui.available_width() - btn_reserve).max(60.0);
+            ui.add(
+                TextEdit::singleline(&mut self.bot_files_search)
+                    .hint_text("Search bots...")
+                    .desired_width(input_w),
+            );
+            if has_query && ui.small_button("x").on_hover_text("Clear search").clicked() {
+                self.bot_files_search.clear();
+            }
+
+            if let Some(pick_folder) = &self.pick_bots_folder
+                && theme::primary_button(ui, "Set Folder", [72.0, 20.0])
+                    .on_hover_text("Choose custom bots folder")
+                    .clicked()
+                && let Some(folder) = pick_folder()
+            {
+                save_bots_folder(Some(&folder));
+                let files = scan_disk_bots_checked(&folder).unwrap_or_default();
+                sync_custom_bots_mirror(&folder, &files);
+                self.bots_folder = Some(folder);
+                self.disk_bot_files = files;
+            }
+        });
+
+        let folder_label = match &self.bots_folder {
+            Some(dir) => format!("Folder: {}", dir.display()),
+            None => "Source: Example Bots (bundled)".to_string(),
+        };
+        ui.add(egui::Label::new(RichText::new(folder_label).small().weak()).truncate());
+        ui.add_space(4.0);
+
+        let query = self.bot_files_search.trim().to_ascii_lowercase();
+        let searching = !query.is_empty();
+        let use_disk = self.bots_folder.is_some();
+
+        let mut tree = BotTreeNode::default();
+        if use_disk {
+            for entry in &self.disk_bot_files {
+                if searching
+                    && !entry.name.to_ascii_lowercase().contains(&query)
+                    && !entry.rel_path.to_ascii_lowercase().contains(&query)
+                {
+                    continue;
+                }
+                tree.insert(BotEntry::Disk(entry));
+            }
+        } else {
+            for entry in BUNDLED_BOTS {
+                if searching
+                    && !entry.name.to_ascii_lowercase().contains(&query)
+                    && !entry.rel_path.to_ascii_lowercase().contains(&query)
+                {
+                    continue;
+                }
+                tree.insert(BotEntry::Bundled(entry));
+            }
+        }
+
+        let list_h = (ui.available_height() - 8.0).max(80.0);
+        let mut clicked: Option<ClickedBot> = None;
+
+        theme::list_box(ui, Some(list_h), |ui| {
+            ScrollArea::vertical()
+                .id_salt("bots_bundled_files_scroll")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    if tree.is_empty() {
+                        ui.add_space(6.0);
+                        let empty_msg = if searching {
+                            "No matching bot files."
+                        } else if use_disk {
+                            "No .gbot files in bots folder."
+                        } else {
+                            "No bot files found."
+                        };
+                        ui.label(RichText::new(empty_msg).small().weak().italics());
+                        return;
+                    }
+
+                    let mut row_idx = 0usize;
+                    render_bot_tree(
+                        ui,
+                        &tree,
+                        "",
+                        0,
+                        searching,
+                        &self.active_bot_file,
+                        &mut row_idx,
+                        &mut clicked,
+                    );
+                });
+        });
+
+        match clicked {
+            Some(ClickedBot::Disk {
+                path,
+                rel_path,
+                name,
+            }) => match self.bot.load_gbot_file(&path) {
+                Ok(()) => {
+                    *cfg = self.bot.runner.config();
+                    self.selected.clear();
+                    self.anchor = None;
+                    self.active_bot_file = rel_path;
+                    self.status = format!("Loaded: {name}");
+                }
+                Err(e) => self.status = format!("Load error: {e}"),
+            },
+            Some(ClickedBot::Bundled(entry)) => {
+                match self.bot.load_gbot_str(entry.file_name, entry.json) {
+                    Ok(()) => {
+                        *cfg = self.bot.runner.config();
+                        self.selected.clear();
+                        self.anchor = None;
+                        self.active_bot_file = entry.rel_path.to_string();
+                        self.status = format!("Loaded: {}", entry.name);
+                    }
+                    Err(e) => self.status = format!("Load error: {e}"),
+                }
+            }
+            None => {}
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_bot_tree<'a>(
+    ui: &mut Ui,
+    node: &BotTreeNode<'a>,
+    prefix: &str,
+    depth: usize,
+    searching: bool,
+    active_bot_file: &str,
+    row_idx: &mut usize,
+    clicked: &mut Option<ClickedBot>,
+) {
+    for (dir_name, child) in &node.dirs {
+        let dir_path = if prefix.is_empty() {
+            dir_name.clone()
+        } else {
+            format!("{prefix}/{dir_name}")
+        };
+        let state_id = egui::Id::new(("bot_tree_dir", dir_path.as_str()));
+        let mut is_open = if searching {
+            true
+        } else {
+            ui.ctx().data(|d| d.get_temp::<bool>(state_id)).unwrap_or(false)
+        };
+
+        let count = child.total_files();
+        let resp = bot_tree_folder_row(ui, *row_idx, depth, dir_name, count, is_open);
+        *row_idx += 1;
+
+        if resp.clicked() && !searching {
+            is_open = !is_open;
+            ui.ctx().data_mut(|d| d.insert_temp(state_id, is_open));
+        }
+
+        if is_open {
+            render_bot_tree(
+                ui,
+                child,
+                &dir_path,
+                depth + 1,
+                searching,
+                active_bot_file,
+                row_idx,
+                clicked,
+            );
+        }
+    }
+
+    for entry in &node.files {
+        let selected = active_bot_file == entry.rel_path();
+        let resp = bot_tree_file_row(ui, *row_idx, depth, entry.name(), selected)
+            .on_hover_text(entry.rel_path());
+        *row_idx += 1;
+        if resp.clicked() {
+            *clicked = Some(match entry {
+                BotEntry::Disk(d) => ClickedBot::Disk {
+                    path: d.path.clone(),
+                    rel_path: d.rel_path.clone(),
+                    name: d.name.clone(),
+                },
+                BotEntry::Bundled(b) => ClickedBot::Bundled(*b),
+            });
+        }
+    }
+}
+
+const TREE_INDENT_PX: f32 = 14.0;
+const TREE_ROW_HEIGHT: f32 = 22.0;
+
+fn paint_tree_guides(painter: &egui::Painter, rect: Rect, depth: usize) {
+    let guide_stroke = Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 14));
+    for d in 0..depth {
+        let x = rect.left() + 11.0 + (d as f32) * TREE_INDENT_PX;
+        painter.line_segment([pos2(x, rect.top()), pos2(x, rect.bottom())], guide_stroke);
+    }
+}
+
+fn bot_tree_folder_row(
+    ui: &mut Ui,
+    row_idx: usize,
+    depth: usize,
+    name: &str,
+    count: usize,
+    is_open: bool,
+) -> egui::Response {
+    let width = ui.available_width();
+    let (rect, response) = ui.allocate_exact_size(vec2(width, TREE_ROW_HEIGHT), Sense::click());
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter();
+        if response.hovered() {
+            painter.rect_filled(
+                rect,
+                CornerRadius::same(4),
+                Color32::from_rgba_unmultiplied(255, 255, 255, 11),
+            );
+        } else if row_idx % 2 == 1 {
+            painter.rect_filled(
+                rect,
+                CornerRadius::same(4),
+                Color32::from_rgba_unmultiplied(255, 255, 255, 4),
+            );
+        }
+
+        paint_tree_guides(painter, rect, depth);
+
+        let indent = (depth as f32) * TREE_INDENT_PX;
+        let cy = rect.center().y;
+        let chev_x = rect.left() + 10.0 + indent;
+        let chev_stroke = Stroke::new(1.4, theme::Palette::TEXT_MUTED);
+        if is_open {
+            painter.add(Shape::line(
+                vec![
+                    pos2(chev_x - 3.0, cy - 1.5),
+                    pos2(chev_x, cy + 2.0),
+                    pos2(chev_x + 3.0, cy - 1.5),
+                ],
+                chev_stroke,
+            ));
+        } else {
+            painter.add(Shape::line(
+                vec![
+                    pos2(chev_x - 1.5, cy - 3.0),
+                    pos2(chev_x + 2.0, cy),
+                    pos2(chev_x - 1.5, cy + 3.0),
+                ],
+                chev_stroke,
+            ));
+        }
+
+        // Minimal folder glyph
+        let fx = chev_x + 12.0;
+        let folder_color = if is_open {
+            theme::Palette::ACCENT_BRAND
+        } else {
+            Color32::from_rgb(214, 173, 96)
+        };
+        let folder_stroke = Stroke::new(1.2, folder_color);
+        let tab = Rect::from_min_max(pos2(fx - 5.0, cy - 4.5), pos2(fx - 0.5, cy - 2.5));
+        let body = Rect::from_min_max(pos2(fx - 5.0, cy - 2.5), pos2(fx + 5.0, cy + 4.0));
+        painter.rect_stroke(tab, CornerRadius::same(1), folder_stroke, StrokeKind::Inside);
+        painter.rect_stroke(body, CornerRadius::same(1), folder_stroke, StrokeKind::Inside);
+
+        let text_x = fx + 9.0;
+        let count_text = format!("{count}");
+        let count_galley = painter.layout_no_wrap(
+            count_text,
+            FontId::proportional(10.0),
+            theme::Palette::TEXT_MUTED,
+        );
+        let count_pos = pos2(
+            rect.right() - 8.0 - count_galley.size().x,
+            cy - count_galley.size().y * 0.5,
+        );
+        painter.galley(count_pos, count_galley, theme::Palette::TEXT_MUTED);
+
+        let max_label_w = (count_pos.x - text_x - 6.0).max(20.0);
+        let mut label_galley = painter.layout_no_wrap(
+            name.to_string(),
+            FontId::proportional(11.5),
+            theme::Palette::TEXT_TITLE,
+        );
+        if label_galley.size().x > max_label_w {
+            let mut job = egui::text::LayoutJob::simple_singleline(
+                name.to_string(),
+                FontId::proportional(11.5),
+                theme::Palette::TEXT_TITLE,
+            );
+            job.wrap.max_width = max_label_w;
+            job.wrap.max_rows = 1;
+            job.wrap.break_anywhere = true;
+            label_galley = painter.layout_job(job);
+        }
+        painter.galley(
+            pos2(text_x, cy - label_galley.size().y * 0.5),
+            label_galley,
+            theme::Palette::TEXT_TITLE,
+        );
+    }
+
+    response
+}
+
+fn bot_tree_file_row(
+    ui: &mut Ui,
+    row_idx: usize,
+    depth: usize,
+    name: &str,
+    selected: bool,
+) -> egui::Response {
+    let width = ui.available_width();
+    let (rect, response) = ui.allocate_exact_size(vec2(width, TREE_ROW_HEIGHT), Sense::click());
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter();
+        if selected {
+            painter.rect_filled(rect, CornerRadius::same(4), theme::Palette::ACCENT_SELECT);
+            theme::paint_row_accent_bar(ui, rect, theme::Palette::ACCENT_BRAND);
+        } else if response.hovered() {
+            painter.rect_filled(
+                rect,
+                CornerRadius::same(4),
+                Color32::from_rgba_unmultiplied(255, 255, 255, 11),
+            );
+        } else if row_idx % 2 == 1 {
+            painter.rect_filled(
+                rect,
+                CornerRadius::same(4),
+                Color32::from_rgba_unmultiplied(255, 255, 255, 4),
+            );
+        }
+
+        paint_tree_guides(painter, rect, depth);
+
+        let indent = (depth as f32) * TREE_INDENT_PX;
+        let cy = rect.center().y;
+        // Align file icon with folder icon (chev_x + 12.0 = rect.left() + 22.0 + indent)
+        let icon_x = rect.left() + 22.0 + indent;
+
+        // Small script file glyph
+        let icon_color = if selected {
+            theme::Palette::ACCENT_BRAND
+        } else {
+            theme::Palette::TEXT_MUTED
+        };
+        let doc_rect = Rect::from_min_max(pos2(icon_x - 3.5, cy - 4.5), pos2(icon_x + 3.5, cy + 4.5));
+        painter.rect_stroke(
+            doc_rect,
+            CornerRadius::same(1),
+            Stroke::new(1.1, icon_color),
+            StrokeKind::Inside,
+        );
+        painter.line_segment(
+            [pos2(icon_x - 1.6, cy - 1.2), pos2(icon_x + 1.6, cy - 1.2)],
+            Stroke::new(1.0, icon_color),
+        );
+        painter.line_segment(
+            [pos2(icon_x - 1.6, cy + 1.4), pos2(icon_x + 1.2, cy + 1.4)],
+            Stroke::new(1.0, icon_color),
+        );
+
+        let text_x = icon_x + 9.0;
+        let text_color = if selected {
+            Color32::WHITE
+        } else {
+            theme::Palette::TEXT_PRIMARY
+        };
+        let max_label_w = (rect.right() - text_x - 6.0).max(20.0);
+        let mut job = egui::text::LayoutJob::simple_singleline(
+            name.to_string(),
+            FontId::proportional(11.5),
+            text_color,
+        );
+        job.wrap.max_width = max_label_w;
+        job.wrap.max_rows = 1;
+        job.wrap.break_anywhere = true;
+        let galley = painter.layout_job(job);
+        painter.galley(
+            pos2(text_x, cy - galley.size().y * 0.5),
+            galley,
+            text_color,
+        );
+    }
+
+    response
+}
+
+fn bots_folder_config_path() -> PathBuf {
+    grimlite_bot::options::app_data_dir().join("bots_folder.txt")
+}
+
+fn load_saved_bots_folder() -> Option<PathBuf> {
+    let raw = std::fs::read_to_string(bots_folder_config_path()).ok()?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let path = PathBuf::from(trimmed);
+    path.is_dir().then_some(path)
+}
+
+fn save_bots_folder(path: Option<&Path>) {
+    let cfg_path = bots_folder_config_path();
+    match path {
+        Some(dir) => {
+            if let Some(parent) = cfg_path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let _ = std::fs::write(cfg_path, dir.to_string_lossy().as_bytes());
+        }
+        None => {
+            let _ = std::fs::remove_file(cfg_path);
+        }
+    }
+}
+
+fn detect_default_bots_folder() -> Option<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(exe_dir) = exe.parent()
+    {
+        // Windows / Linux release zip: bots/ next to executable
+        candidates.push(exe_dir.join("bots"));
+        // macOS .app bundle: Contents/Resources/bots and bots/ next to Grimlite Ri.app
+        if let Some(contents_dir) = exe_dir.parent() {
+            candidates.push(contents_dir.join("Resources").join("bots"));
+            if let Some(app_dir) = contents_dir.parent()
+                && let Some(bundle_parent) = app_dir.parent()
+            {
+                candidates.push(bundle_parent.join("bots"));
+            }
+        }
+    }
+    candidates.push(PathBuf::from("bots"));
+    candidates.push(grimlite_bot::options::app_data_dir().join("bots"));
+
+    candidates.into_iter().find(|p| p.is_dir())
+}
+
+fn custom_bots_mirror_dir() -> PathBuf {
+    grimlite_bot::options::app_data_dir().join("custom_bots")
+}
+
+fn sync_custom_bots_mirror(_src_root: &Path, files: &[DiskBotFile]) {
+    let mirror = custom_bots_mirror_dir();
+    let _ = std::fs::remove_dir_all(&mirror);
+    if std::fs::create_dir_all(&mirror).is_err() {
+        return;
+    }
+    for file in files {
+        let dest = mirror.join(&file.rel_path);
+        if let Some(parent) = dest.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::copy(&file.path, &dest);
+    }
+}
+
+fn scan_disk_bots_checked(root: &Path) -> std::io::Result<Vec<DiskBotFile>> {
+    let mut out = Vec::new();
+    collect_disk_bots(root, root, &mut out)?;
+    out.sort_by(|a, b| a.rel_path.to_lowercase().cmp(&b.rel_path.to_lowercase()));
+    Ok(out)
+}
+
+fn collect_disk_bots(root: &Path, dir: &Path, out: &mut Vec<DiskBotFile>) -> std::io::Result<()> {
+    let read_dir = std::fs::read_dir(dir)?;
+    let mut paths: Vec<PathBuf> = read_dir.filter_map(Result::ok).map(|e| e.path()).collect();
+    paths.sort();
+
+    for path in paths {
+        if path.is_dir() {
+            let _ = collect_disk_bots(root, &path, out);
+        } else if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("gbot"))
+        {
+            let Ok(rel) = path.strip_prefix(root) else {
+                continue;
+            };
+            let rel_path = rel.to_string_lossy().replace('\\', "/");
+            let name = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("bot")
+                .to_string();
+            out.push(DiskBotFile {
+                name,
+                rel_path,
+                path,
+            });
+        }
+    }
+    Ok(())
+}
+
+fn show_description_box(ui: &mut Ui, cfg: &mut BotConfig, dirty: &mut bool) {
+    let is_rtf = is_rtf_text(&cfg.description);
+    let edit_id = ui.id().with("desc_raw_edit");
+    let mut edit_raw =
+        is_rtf && ui.ctx().data(|d| d.get_temp::<bool>(edit_id)).unwrap_or(false);
+
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let (bar_rect, _) = ui.allocate_exact_size(vec2(2.5, 11.0), Sense::hover());
+        ui.painter().rect_filled(
+            bar_rect,
+            CornerRadius::same(1),
+            theme::Palette::ACCENT_BRAND,
+        );
+        ui.label(
+            RichText::new("Description")
+                .size(11.0)
+                .strong()
+                .color(theme::Palette::TEXT_TITLE),
+        );
+        if is_rtf {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let lbl = if edit_raw { "Preview RTF" } else { "Edit Raw" };
+                if ui.small_button(lbl).clicked() {
+                    edit_raw = !edit_raw;
+                    ui.ctx().data_mut(|d| d.insert_temp(edit_id, edit_raw));
+                }
+            });
+        }
+    });
+    ui.add_space(4.0);
+
+    let box_h = (ui.available_height() - 8.0).max(80.0);
+    if is_rtf && !edit_raw {
+        let cached = cached_rtf_doc(ui.ctx(), &cfg.description);
+        egui::Frame::new()
+            .fill(theme::Palette::BG_INPUT)
+            .stroke(Stroke::new(1.0, theme::Palette::BORDER_SUBTLE))
+            .corner_radius(egui::CornerRadius::same(4))
+            .inner_margin(egui::Margin::same(8))
+            .show(ui, |ui| {
+                ui.set_min_size(egui::vec2(ui.available_width(), box_h));
+                ScrollArea::vertical()
+                    .id_salt("bots_desc_rtf_scroll")
+                    .auto_shrink([false, false])
+                    .max_height(box_h - 16.0)
+                    .show(ui, |ui| {
+                        if cached.blocks.is_empty() {
+                            ui.label(
+                                RichText::new("No description.")
+                                    .small()
+                                    .weak()
+                                    .italics(),
+                            );
+                        } else {
+                            let max_w = ui.available_width().max(40.0);
+                            for block in cached.blocks.iter() {
+                                match block {
+                                    CachedRtfBlock::Text(job) => {
+                                        ui.label(job.clone());
+                                    }
+                                    CachedRtfBlock::Image { texture, goal_size } => {
+                                        let tex_sz = texture.size_vec2();
+                                        let mut sz = goal_size
+                                            .map(|[w, h]| egui::vec2(w, h))
+                                            .unwrap_or(tex_sz);
+                                        if sz.x > max_w && sz.x > 0.0 {
+                                            let s = max_w / sz.x;
+                                            sz *= s;
+                                        }
+                                        ui.image(egui::load::SizedTexture::new(texture.id(), sz));
+                                    }
+                                }
+                            }
+                        }
+                    });
+            });
+    } else {
+        *dirty |= ui
+            .add_sized(
+                [ui.available_width(), box_h],
+                TextEdit::multiline(&mut cfg.description)
+                    .hint_text("Notes or requirements for this bot..."),
+            )
+            .changed();
     }
 }
 
@@ -695,5 +1339,14 @@ mod tests {
             } if rgba.size == [1, 1] && (*w - 20.0).abs() < 0.01 && (*h - 20.0).abs() < 0.01
         ));
         assert!(matches!(&blocks[2], RtfBlock::Text(j) if j.text.trim() == "World"));
+    }
+
+    #[test]
+    fn bundled_bots_all_parse_cleanly() {
+        assert!(!BUNDLED_BOTS.is_empty(), "expected bundled .gbot files");
+        for entry in BUNDLED_BOTS {
+            BotConfig::from_gbot_json(entry.json)
+                .unwrap_or_else(|e| panic!("failed to parse {}: {e}", entry.rel_path));
+        }
     }
 }

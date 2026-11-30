@@ -82,6 +82,7 @@ fn build_grimlite_ui(bot: Arc<grimlite_bot::Bot>) -> grimlite_egui::GrimliteUi {
             .add_filter("Lua Plugin", &["lua"])
             .pick_file()
     })))
+    .with_bots_folder_dialog(Some(Box::new(|| rfd::FileDialog::new().pick_folder())))
 }
 
 /// The main controller for the Ruffle GUI.

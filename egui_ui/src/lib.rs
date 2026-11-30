@@ -742,6 +742,11 @@ impl GrimliteUi {
         self
     }
 
+    pub fn with_bots_folder_dialog(mut self, pick_folder: Option<FileDialogFn>) -> Self {
+        self.bot_manager.set_bots_folder_dialog(pick_folder);
+        self
+    }
+
     pub fn with_mobile_perf(mut self, mobile_perf: Arc<MobilePerfState>) -> Self {
         self.game_options.set_mobile_perf(mobile_perf.clone());
         self.mobile_perf = Some(mobile_perf);
