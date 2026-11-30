@@ -30,7 +30,6 @@ pub enum MobileFlyout {
     Accounts,
     QuickActions,
     Tools,
-    Packets,
     Plugins,
 }
 
@@ -40,9 +39,7 @@ enum MobileIcon {
     Bot,
     Maid,
     Quick,
-    Swords,
     Tools,
-    Packets,
     Plugins,
     Sliders,
     CollapseLeft,
@@ -52,8 +49,6 @@ enum MobileIcon {
 enum ButtonTone {
     /// Normal surface button; highlighted in cyan when its window/flyout is `open`.
     Standard { open: bool },
-    /// Direct feature toggle (`Auto Attack`); glows emerald green when `active`.
-    Toggle { active: bool },
 }
 
 impl GrimliteUi {
@@ -289,8 +284,7 @@ impl GrimliteUi {
             || self.tools.loaders.open
             || self.tools.hotkeys.open
             || self.tools.cosmetics.open
-            || self.show_logs;
-        let packets_open = self.mobile_flyout == Some(MobileFlyout::Packets)
+            || self.show_logs
             || self.tools.packets.show_logger
             || self.tools.packets.show_spammer
             || self.tools.packets.show_tamperer;
@@ -341,29 +335,11 @@ impl GrimliteUi {
             self.toggle_flyout(MobileFlyout::QuickActions);
         }
 
-        // 3. 1-Tap Auto Attack Toggle
-        if rail_icon_button(
-            ui,
-            MobileIcon::Swords,
-            ButtonTone::Toggle { active: aa_running },
-            None,
-            None,
-            if aa_running {
-                "Auto Attack: ON (Tap to stop)"
-            } else {
-                "Auto Attack: OFF (Tap to start)"
-            },
-        )
-        .clicked()
-        {
-            self.bot.auto_attack.toggle(self.bot.clone());
-        }
-
         rail_divider(ui);
 
-        // Main menu order (mirrors desktop navbar): Bot, Tools, Packets, Plugins, Options, Maid
+        // Main menu order: Bot, Tools (incl. Logs & Packets), Plugins, Options, Maid
 
-        // 4. Bot Manager
+        // 3. Bot Manager
         if rail_icon_button(
             ui,
             MobileIcon::Bot,
@@ -380,7 +356,7 @@ impl GrimliteUi {
             self.show_bot_manager = !self.show_bot_manager;
         }
 
-        // 5. Tools Menu (Fast Travel, Loaders, Hotkeys, Cosmetics, Logs)
+        // 4. Tools Menu (Fast Travel, Loaders, Hotkeys, Cosmetics, Logs, Packets)
         if rail_icon_button(
             ui,
             MobileIcon::Tools,
@@ -394,21 +370,7 @@ impl GrimliteUi {
             self.toggle_flyout(MobileFlyout::Tools);
         }
 
-        // 6. Packets Menu (Packet Logger, Spammer & Sender, Tamperer)
-        if rail_icon_button(
-            ui,
-            MobileIcon::Packets,
-            ButtonTone::Standard { open: packets_open },
-            None,
-            None,
-            "Packets",
-        )
-        .clicked()
-        {
-            self.toggle_flyout(MobileFlyout::Packets);
-        }
-
-        // 7. Plugins Menu (Plugin Manager & loaded Lua plugin windows)
+        // 5. Plugins Menu (Plugin Manager & loaded Lua plugin windows)
         if rail_icon_button(
             ui,
             MobileIcon::Plugins,
@@ -497,9 +459,8 @@ impl GrimliteUi {
         let anchor_y: f32 = match flyout {
             MobileFlyout::Accounts => 8.0,
             MobileFlyout::QuickActions => 44.0,
-            MobileFlyout::Tools => 152.0,
-            MobileFlyout::Packets => 186.0,
-            MobileFlyout::Plugins => 220.0,
+            MobileFlyout::Tools => 118.0,
+            MobileFlyout::Plugins => 152.0,
         };
         let screen = ctx.content_rect();
         let max_y = (screen.bottom() - 220.0).max(8.0);
@@ -509,7 +470,6 @@ impl GrimliteUi {
             MobileFlyout::Accounts => "grimlite_flyout_accounts",
             MobileFlyout::QuickActions => "grimlite_flyout_quick",
             MobileFlyout::Tools => "grimlite_flyout_tools",
-            MobileFlyout::Packets => "grimlite_flyout_packets",
             MobileFlyout::Plugins => "grimlite_flyout_plugins",
         };
 
@@ -902,7 +862,7 @@ impl GrimliteUi {
                 }
 
                 MobileFlyout::Tools => {
-                    ui.set_width(196.0);
+                    ui.set_width(210.0);
                     ui.label(
                         RichText::new("Tools")
                             .size(12.5)
@@ -930,6 +890,33 @@ impl GrimliteUi {
                     }
                     if flyout_menu_row(ui, "Logs", self.show_logs).clicked() {
                         self.show_logs = !self.show_logs;
+                        close_flyout = true;
+                    }
+                    ui.separator();
+                    if flyout_menu_row(ui, "Packet Logger", self.tools.packets.show_logger)
+                        .clicked()
+                    {
+                        self.tools.packets.show_logger = !self.tools.packets.show_logger;
+                        close_flyout = true;
+                    }
+                    if flyout_menu_row(
+                        ui,
+                        "Packet Spammer & Sender",
+                        self.tools.packets.show_spammer,
+                    )
+                    .clicked()
+                    {
+                        self.tools.packets.show_spammer = !self.tools.packets.show_spammer;
+                        close_flyout = true;
+                    }
+                    if flyout_menu_row(
+                        ui,
+                        "Packet Tamperer / Interceptor",
+                        self.tools.packets.show_tamperer,
+                    )
+                    .clicked()
+                    {
+                        self.tools.packets.show_tamperer = !self.tools.packets.show_tamperer;
                         close_flyout = true;
                     }
                 }
@@ -967,45 +954,6 @@ impl GrimliteUi {
                                 close_flyout = true;
                             }
                         }
-                    }
-                }
-
-                MobileFlyout::Packets => {
-                    ui.set_width(210.0);
-                    ui.label(
-                        RichText::new("Packets")
-                            .size(12.5)
-                            .strong()
-                            .color(Color32::WHITE),
-                    );
-                    ui.add_space(4.0);
-                    ui.spacing_mut().item_spacing.y = 3.0;
-
-                    if flyout_menu_row(ui, "Packet Logger", self.tools.packets.show_logger)
-                        .clicked()
-                    {
-                        self.tools.packets.show_logger = !self.tools.packets.show_logger;
-                        close_flyout = true;
-                    }
-                    if flyout_menu_row(
-                        ui,
-                        "Packet Spammer & Sender",
-                        self.tools.packets.show_spammer,
-                    )
-                    .clicked()
-                    {
-                        self.tools.packets.show_spammer = !self.tools.packets.show_spammer;
-                        close_flyout = true;
-                    }
-                    if flyout_menu_row(
-                        ui,
-                        "Packet Tamperer / Interceptor",
-                        self.tools.packets.show_tamperer,
-                    )
-                    .clicked()
-                    {
-                        self.tools.packets.show_tamperer = !self.tools.packets.show_tamperer;
-                        close_flyout = true;
                     }
                 }
             });
@@ -1104,17 +1052,12 @@ fn rail_icon_button(
     let pressed = response.is_pointer_button_down_on() || response.hovered();
 
     let (fill, stroke, ink) = match tone {
-        ButtonTone::Toggle { active: true } => (
-            Palette::SUCCESS_BG,
-            Stroke::new(1.4, Palette::SUCCESS),
-            Palette::SUCCESS,
-        ),
         ButtonTone::Standard { open: true } => (
             Palette::ACCENT_SELECT,
             Stroke::new(1.4, Palette::BORDER_FOCUS),
             Color32::WHITE,
         ),
-        ButtonTone::Toggle { active: false } | ButtonTone::Standard { open: false } => {
+        ButtonTone::Standard { open: false } => {
             if pressed {
                 (
                     Palette::BG_BUTTON_HOVER,
@@ -1347,15 +1290,6 @@ fn paint_mobile_icon(painter: &egui::Painter, icon: MobileIcon, c: Pos2, color: 
             painter.add(Shape::closed_line(pts, s));
         }
 
-        MobileIcon::Swords => {
-            // Crossed swords (`swords`)
-            painter.line_segment([pos2(c.x - 5.4, c.y + 5.4), pos2(c.x + 5.6, c.y - 5.6)], s);
-            painter.line_segment([pos2(c.x - 5.0, c.y + 1.6), pos2(c.x - 1.6, c.y + 5.0)], s);
-
-            painter.line_segment([pos2(c.x + 5.4, c.y + 5.4), pos2(c.x - 5.6, c.y - 5.6)], s);
-            painter.line_segment([pos2(c.x + 1.6, c.y + 5.0), pos2(c.x + 5.0, c.y + 1.6)], s);
-        }
-
         MobileIcon::Tools => {
             // 2x2 modular grid (`layout-grid`)
             let r = CornerRadius::same(1);
@@ -1363,30 +1297,6 @@ fn paint_mobile_icon(painter: &egui::Painter, icon: MobileIcon, c: Pos2, color: 
                 let box_rect = Rect::from_center_size(pos2(c.x + dx, c.y + dy), vec2(4.8, 4.8));
                 painter.rect_stroke(box_rect, r, s, StrokeKind::Inside);
             }
-        }
-
-        MobileIcon::Packets => {
-            // Bidirectional network packet arrows (`arrow-left-right`)
-            // Top arrow pointing right (->)
-            painter.line_segment([pos2(c.x - 5.6, c.y - 2.8), pos2(c.x + 5.2, c.y - 2.8)], s);
-            painter.add(Shape::line(
-                vec![
-                    pos2(c.x + 2.4, c.y - 5.6),
-                    pos2(c.x + 5.4, c.y - 2.8),
-                    pos2(c.x + 2.4, c.y),
-                ],
-                s,
-            ));
-            // Bottom arrow pointing left (<-)
-            painter.line_segment([pos2(c.x + 5.6, c.y + 2.8), pos2(c.x - 5.2, c.y + 2.8)], s);
-            painter.add(Shape::line(
-                vec![
-                    pos2(c.x - 2.4, c.y),
-                    pos2(c.x - 5.4, c.y + 2.8),
-                    pos2(c.x - 2.4, c.y + 5.6),
-                ],
-                s,
-            ));
         }
 
         MobileIcon::Sliders => {

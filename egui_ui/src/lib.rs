@@ -1032,22 +1032,6 @@ impl GrimliteUi {
                                 ui.label("Grimlite-Li behavior & .gbot format");
                                 ui.end_row();
 
-                                ui.label(RichText::new("Flash Engine").weak());
-                                ui.label("Ruffle (AQW / Mugetsu patches)");
-                                ui.end_row();
-
-                                ui.label(RichText::new("UI & Platform").weak());
-                                ui.label("egui + wgpu (Multiplatform)");
-                                ui.end_row();
-
-                                ui.label(RichText::new("Packet Capture").weak());
-                                ui.label("In-process Socket Interception");
-                                ui.end_row();
-
-                                ui.label(RichText::new("Modes").weak());
-                                ui.label("Desktop (GPU) & Headless (2 FPS)");
-                                ui.end_row();
-
                                 ui.label(RichText::new("GitHub").weak());
                                 ui.hyperlink_to("github.com/Froztt13/Grimlite-Ri", GITHUB_URL);
                                 ui.end_row();
