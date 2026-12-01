@@ -135,25 +135,46 @@ impl MaidConfig {
         self.ultra_boss_extra = mode.as_index();
         match mode {
             UltraBossMode::None | UltraBossMode::AutoPotion => {}
-            UltraBossMode::AscSolsticeP1 | UltraBossMode::AscSolsticeP2 => {
+            UltraBossMode::AscSolsticeP1 => {
                 self.attack_priority = true;
                 self.attack_priority_monster = "Ascended Solstice".to_string();
                 self.special_anims = true;
-                self.special_msg = "sun converges".to_string();
+                self.special_msg = "sun converges|1".to_string();
                 self.special_act = 5;
             }
-            UltraBossMode::AscMidnightP1 | UltraBossMode::AscMidnightP2 => {
+            UltraBossMode::AscSolsticeP2 => {
+                self.attack_priority = true;
+                self.attack_priority_monster = "Ascended Solstice".to_string();
+                self.special_anims = true;
+                self.special_msg = "sun converges|2".to_string();
+                self.special_act = 5;
+            }
+            UltraBossMode::AscMidnightP1 => {
                 self.attack_priority = true;
                 self.attack_priority_monster = "Ascended Midnight".to_string();
                 self.special_anims = true;
-                self.special_msg = "moon converges".to_string();
+                self.special_msg = "moon converges|1".to_string();
                 self.special_act = 5;
             }
-            UltraBossMode::AstEmpyreanP1 | UltraBossMode::AstEmpyreanP2 => {
+            UltraBossMode::AscMidnightP2 => {
+                self.attack_priority = true;
+                self.attack_priority_monster = "Ascended Midnight".to_string();
+                self.special_anims = true;
+                self.special_msg = "moon converges|2".to_string();
+                self.special_act = 5;
+            }
+            UltraBossMode::AstEmpyreanP1 => {
                 self.attack_priority = true;
                 self.attack_priority_monster = "Astral Empyrean".to_string();
                 self.special_anims = true;
-                self.special_msg = "behold our starfire".to_string();
+                self.special_msg = "behold our starfire|1".to_string();
+                self.special_act = 5;
+            }
+            UltraBossMode::AstEmpyreanP2 => {
+                self.attack_priority = true;
+                self.attack_priority_monster = "Astral Empyrean".to_string();
+                self.special_anims = true;
+                self.special_msg = "behold our starfire|2".to_string();
                 self.special_act = 5;
             }
             UltraBossMode::GramielL1 | UltraBossMode::GramielL2 => {
@@ -208,13 +229,51 @@ impl MaidConfig {
             })
             .collect()
     }
+
+    /// Serializes a list of [`SpecialAnimTrigger`] back into the `special_msg` CSV string.
+    pub fn set_special_triggers(&mut self, triggers: &[SpecialAnimTrigger]) {
+        self.special_msg = triggers
+            .iter()
+            .filter_map(|t| {
+                let text = t.text.trim();
+                if text.is_empty() {
+                    return None;
+                }
+                Some(match t.parity {
+                    TriggerParity::Any => text.to_string(),
+                    TriggerParity::Odd => format!("{text}|1"),
+                    TriggerParity::Even => format!("{text}|2"),
+                })
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+    }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TriggerParity {
+    #[default]
     Any,
     Odd,
     Even,
+}
+
+impl TriggerParity {
+    pub fn as_index(self) -> usize {
+        match self {
+            Self::Any => 0,
+            Self::Odd => 1,
+            Self::Even => 2,
+        }
+    }
+
+    pub fn from_index(idx: usize) -> Self {
+        match idx {
+            1 => Self::Odd,
+            2 => Self::Even,
+            _ => Self::Any,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

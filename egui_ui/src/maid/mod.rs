@@ -3,7 +3,7 @@ use crate::show_detached_window_sized;
 use crate::theme;
 use egui::{Color32, Context, Key, RichText, ScrollArea, TextEdit, Ui};
 use grimlite_bot::Bot;
-use grimlite_bot::maid::{MaidConfig, MaidPreset, UltraBossMode};
+use grimlite_bot::maid::{MaidConfig, MaidPreset, SpecialAnimTrigger, TriggerParity, UltraBossMode};
 use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -21,6 +21,7 @@ pub struct MaidWindow {
     status_msg: Option<(String, bool)>,
     locked_map_draft: String,
     whitelist_map_draft: String,
+    special_msg_draft: String,
     pick_json: Option<FileDialogFn>,
     save_json: Option<FileDialogFn>,
 }
@@ -39,6 +40,7 @@ impl MaidWindow {
             status_msg: None,
             locked_map_draft: String::new(),
             whitelist_map_draft: String::new(),
+            special_msg_draft: String::new(),
             pick_json,
             save_json,
         }
@@ -368,13 +370,71 @@ impl MaidWindow {
                     .changed();
             });
             ui.add_space(3.0);
-            dirty |= ui
-                .add(
-                    TextEdit::singleline(&mut cfg.special_msg)
-                        .hint_text("msg|1 (odd), msg|2 (even)")
-                        .desired_width((ui.available_width() - 2.0).max(60.0)),
-                )
-                .changed();
+            let mut triggers = cfg.parsed_special_triggers();
+            let mut list_changed = false;
+
+            ui.horizontal(|ui| {
+                let input_w = (ui.available_width() - 52.0).max(60.0);
+                let resp = ui.add(
+                    TextEdit::singleline(&mut self.special_msg_draft)
+                        .hint_text("Anim msg (e.g. gather)")
+                        .desired_width(input_w),
+                );
+                let enter_pressed =
+                    resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                if (theme::primary_button(ui, "Add", [46.0, 22.0]).clicked() || enter_pressed)
+                    && !self.special_msg_draft.trim().is_empty()
+                {
+                    let text = self.special_msg_draft.trim().replace(',', "").to_ascii_lowercase();
+                    if !text.is_empty() && !triggers.iter().any(|t| t.text == text) {
+                        triggers.push(SpecialAnimTrigger {
+                            text,
+                            parity: TriggerParity::Any,
+                        });
+                        list_changed = true;
+                    }
+                    self.special_msg_draft.clear();
+                }
+            });
+
+            ui.add_space(3.0);
+            theme::list_box(ui, None, |ui| {
+                if triggers.is_empty() {
+                    ui.label(
+                        RichText::new("No anim messages added")
+                            .small()
+                            .color(theme::Palette::TEXT_MUTED),
+                    );
+                    return;
+                }
+                let mut remove_idx: Option<usize> = None;
+                for (i, item) in triggers.iter_mut().enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(&item.text).size(theme::LIST_ITEM_FONT_SIZE));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if theme::danger_button(ui, "X", true, [20.0, 20.0]).clicked() {
+                                remove_idx = Some(i);
+                            }
+                            let prev_idx = item.parity.as_index();
+                            let mut idx = prev_idx;
+                            theme::segmented_options(ui, &mut idx, &["All", "Odd", "Even"], 114.0);
+                            if idx != prev_idx {
+                                item.parity = TriggerParity::from_index(idx);
+                                list_changed = true;
+                            }
+                        });
+                    });
+                }
+                if let Some(idx) = remove_idx {
+                    triggers.remove(idx);
+                    list_changed = true;
+                }
+            });
+
+            if list_changed {
+                cfg.set_special_triggers(&triggers);
+                dirty = true;
+            }
         });
 
         dirty
