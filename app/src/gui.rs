@@ -74,7 +74,7 @@ fn build_grimlite_ui(bot: Arc<grimlite_bot::Bot>) -> grimlite_egui::GrimliteUi {
     )
     .with_image_dialog(Some(Box::new(|| {
         rfd::FileDialog::new()
-            .add_filter("Image", &["png", "jpg", "jpeg"])
+            .add_filter("Image", &["png", "jpg", "jpeg", "webp"])
             .pick_file()
     })))
     .with_plugin_dialog(Some(Box::new(|| {
