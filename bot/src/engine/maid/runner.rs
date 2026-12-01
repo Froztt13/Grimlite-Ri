@@ -3,12 +3,14 @@
 //! and taunt cycle execution.
 
 use super::config::{
-    LockedMapEntry, MaidConfig, MaidPreset, UltraBossMode, parse_locked_map_entries,
+    LockedMapEntry, MaidConfig, MaidPreset, SpecialAnimTrigger, TriggerParity, UltraBossMode,
+    parse_locked_map_entries,
 };
 use crate::Bot;
 use crate::flash::Flash;
 use crate::host::FlashArg;
 use parking_lot::RwLock;
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
@@ -20,38 +22,6 @@ const AUTO_POTIONS: &[&str] = &[
     "Potent Honor Potion",
 ];
 
-/// Parsed `tc;<cycle>;<monster>;<second>;<order>` taunt cycle specification.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TauntCycleSpec {
-    pub cycle: u32,
-    pub monster: String,
-    pub second: u64,
-    pub order: u32,
-}
-
-impl TauntCycleSpec {
-    pub fn parse(raw: &str) -> Option<Self> {
-        let trimmed = raw.trim();
-        let rest = trimmed
-            .strip_prefix("tc;")
-            .or_else(|| trimmed.strip_prefix("TC;"))?;
-        let parts: Vec<&str> = rest.split(';').map(str::trim).collect();
-        if parts.len() < 4 {
-            return None;
-        }
-        let cycle = parts[0].parse::<u32>().ok()?.max(1);
-        let monster = parts[1].to_string();
-        let second = parts[2].parse::<u64>().ok()?;
-        let order = parts[3].parse::<u32>().ok()?.max(1);
-        Some(Self {
-            cycle,
-            monster,
-            second,
-            order,
-        })
-    }
-}
-
 /// Lightweight snapshot read by the UI every frame without holding locks.
 #[derive(Clone, Debug, Default)]
 pub struct MaidRuntimeSnapshot {
@@ -61,7 +31,6 @@ pub struct MaidRuntimeSnapshot {
     pub on_pause: bool,
     pub stop_attack_elapsed_secs: Option<u64>,
     pub goto_fail_count: u32,
-    pub taunt_count: u32,
     pub loaded_config_name: String,
 }
 
@@ -79,11 +48,15 @@ pub struct MaidEngine {
 
     stop_attack_since: RwLock<Option<Instant>>,
     lock_target: RwLock<Option<String>>,
+    last_cell: RwLock<String>,
+    last_map: RwLock<String>,
 
     alt_map_index: AtomicUsize,
     goto_fail_count: AtomicU32,
-    taunt_count: AtomicU32,
-    taunt_active: AtomicBool,
+    sun_convergence_count: AtomicU32,
+    moon_convergence_count: AtomicU32,
+    starfire_count: AtomicU32,
+    special_msg_counts: RwLock<HashMap<String, u32>>,
     counter_paused: AtomicBool,
 }
 
@@ -101,10 +74,14 @@ impl Default for MaidEngine {
             balance_crystal: AtomicBool::new(false),
             stop_attack_since: RwLock::new(None),
             lock_target: RwLock::new(None),
+            last_cell: RwLock::new(String::new()),
+            last_map: RwLock::new(String::new()),
             alt_map_index: AtomicUsize::new(0),
             goto_fail_count: AtomicU32::new(0),
-            taunt_count: AtomicU32::new(0),
-            taunt_active: AtomicBool::new(false),
+            sun_convergence_count: AtomicU32::new(0),
+            moon_convergence_count: AtomicU32::new(0),
+            starfire_count: AtomicU32::new(0),
+            special_msg_counts: RwLock::new(HashMap::new()),
             counter_paused: AtomicBool::new(false),
         }
     }
@@ -219,9 +196,70 @@ impl MaidEngine {
     pub fn reset_specials(&self) {
         self.force_skill.store(false, Ordering::Release);
         self.balance_crystal.store(false, Ordering::Release);
-        self.taunt_count.store(0, Ordering::Release);
-        self.taunt_active.store(false, Ordering::Release);
+        self.sun_convergence_count.store(0, Ordering::Release);
+        self.moon_convergence_count.store(0, Ordering::Release);
+        self.starfire_count.store(0, Ordering::Release);
+        self.special_msg_counts.write().clear();
         *self.lock_target.write() = None;
+    }
+
+    /// Resets special counters whenever the player moves to a different cell or map.
+    pub fn sync_cell_state(&self, cell: &str, map: &str) {
+        let mut last_c = self.last_cell.write();
+        let mut last_m = self.last_map.write();
+        let cell_changed = !last_c.is_empty() && !last_c.eq_ignore_ascii_case(cell);
+        let map_changed = !last_m.is_empty() && !last_m.eq_ignore_ascii_case(map);
+        if cell_changed || map_changed {
+            self.reset_specials();
+        }
+        *last_c = cell.to_string();
+        *last_m = map.to_string();
+    }
+
+    /// Evaluates P1 (Odd) / P2 (Even) alternation for Ultra Boss special anims messages.
+    pub fn should_trigger_ultra_boss(&self, mode: UltraBossMode, msg_lower: &str) -> bool {
+        let (needle, counter, want_odd) = match mode {
+            UltraBossMode::AscSolsticeP1 => ("sun converge", &self.sun_convergence_count, true),
+            UltraBossMode::AscSolsticeP2 => ("sun converge", &self.sun_convergence_count, false),
+            UltraBossMode::AscMidnightP1 => ("moon converge", &self.moon_convergence_count, true),
+            UltraBossMode::AscMidnightP2 => ("moon converge", &self.moon_convergence_count, false),
+            UltraBossMode::AstEmpyreanP1 => ("behold our starfire", &self.starfire_count, true),
+            UltraBossMode::AstEmpyreanP2 => ("behold our starfire", &self.starfire_count, false),
+            _ => return true,
+        };
+        if !msg_lower.contains(needle) {
+            return true;
+        }
+        let count = counter.fetch_add(1, Ordering::AcqRel) + 1;
+        if want_odd {
+            count % 2 == 1
+        } else {
+            count % 2 == 0
+        }
+    }
+
+    /// Evaluates a parsed Special Anims trigger (`|1` = Odd, `|2` = Even, or Ultra Boss mode).
+    pub fn should_trigger_special_anim(
+        &self,
+        mode: UltraBossMode,
+        trigger: &SpecialAnimTrigger,
+        msg_lower: &str,
+    ) -> bool {
+        match trigger.parity {
+            TriggerParity::Any => self.should_trigger_ultra_boss(mode, msg_lower),
+            TriggerParity::Odd | TriggerParity::Even => {
+                let mut counts = self.special_msg_counts.write();
+                let count = counts
+                    .entry(trigger.text.clone())
+                    .and_modify(|c| *c += 1)
+                    .or_insert(1);
+                match trigger.parity {
+                    TriggerParity::Odd => *count % 2 == 1,
+                    TriggerParity::Even => *count % 2 == 0,
+                    TriggerParity::Any => unreachable!(),
+                }
+            }
+        }
     }
 
     /// Triggers Maid's anti-counter pause (with 6s auto-resume safety timer, matching `MaidRemake.cs`).
@@ -281,43 +319,6 @@ impl MaidEngine {
             });
     }
 
-    /// Executes a `tc;<cycle>;<monster>;<second>;<order>` taunt cycle trigger.
-    pub fn trigger_taunt_cycle(self: &Arc<Self>, bot: &Arc<Bot>, spec: TauntCycleSpec) {
-        let count = self.taunt_count.fetch_add(1, Ordering::AcqRel) + 1;
-        let slot = ((count - 1) % spec.cycle) + 1;
-        if slot != spec.order {
-            return;
-        }
-        if self.taunt_active.swap(true, Ordering::AcqRel) {
-            return;
-        }
-        let engine = Arc::clone(self);
-        let bot = Arc::clone(bot);
-        let _ = std::thread::Builder::new()
-            .name("maid-taunt-cycle".into())
-            .spawn(move || {
-                let skill_idx = engine.config().special_act.to_string();
-                if spec.second > 0 {
-                    std::thread::sleep(Duration::from_secs(spec.second));
-                }
-                if engine.is_running()
-                    && let Some(flash) = bot.flash()
-                {
-                    if !spec.monster.is_empty() {
-                        attack_target_spec(&flash, &spec.monster);
-                    }
-                    crate::commands::combat::force_use_skill_with_pause(
-                        &bot, &flash, &skill_idx, true,
-                    );
-                    bot.logs.push_debug(format!(
-                        "[Maid] TauntCycle #{count} (order {}/{}) -> skill {skill_idx} on {}",
-                        spec.order, spec.cycle, spec.monster
-                    ));
-                }
-                engine.taunt_active.store(false, Ordering::Release);
-            });
-    }
-
     /// Returns the next alternative map from `LockedZoneHandlerMaps` in round-robin order.
     pub fn next_locked_map(&self) -> Option<LockedMapEntry> {
         let maps = parse_locked_map_entries(&self.config.read().locked_zone_handler_maps);
@@ -340,7 +341,6 @@ impl MaidEngine {
             on_pause: self.is_on_pause(),
             stop_attack_elapsed_secs: elapsed,
             goto_fail_count: self.goto_fail_count.load(Ordering::Acquire),
-            taunt_count: self.taunt_count.load(Ordering::Acquire),
             loaded_config_name: self.loaded_config_name.read().clone(),
         }
     }
@@ -399,6 +399,7 @@ impl MaidEngine {
                 std::thread::sleep(Duration::from_millis(500));
                 continue;
             }
+            self.sync_cell_state(&snap.cell, &snap.map);
 
             let Some(flash) = bot.flash() else {
                 std::thread::sleep(Duration::from_millis(300));
@@ -839,12 +840,6 @@ mod tests {
         assert_eq!(wl[0].cell, "r2");
         assert_eq!(wl[1].map, "yulgar");
         assert_eq!(wl[1].cell, "all");
-
-        let tc = TauntCycleSpec::parse(&cfg.special_msg).expect("should parse tc;");
-        assert_eq!(tc.cycle, 2);
-        assert_eq!(tc.monster, "Ultra Gramiel");
-        assert_eq!(tc.second, 0);
-        assert_eq!(tc.order, 1);
     }
 
     #[test]
@@ -857,5 +852,57 @@ mod tests {
         assert!(cfg.wait_skill);
         assert!(!cfg.safe_skill);
         assert!(cfg.buff_stop_attack);
+    }
+
+    #[test]
+    fn ultra_boss_p1_p2_alternates_odd_even_and_resets() {
+        let maid = MaidEngine::default();
+        let msg = "the sun converges!";
+
+        // P1 = Odd (1st, 3rd...)
+        assert!(maid.should_trigger_ultra_boss(UltraBossMode::AscSolsticeP1, msg));
+        assert!(!maid.should_trigger_ultra_boss(UltraBossMode::AscSolsticeP1, msg));
+        assert!(maid.should_trigger_ultra_boss(UltraBossMode::AscSolsticeP1, msg));
+
+        // Reset restores P1 to 1st (Odd) and P2 to 2nd (Even)
+        maid.reset_specials();
+        assert!(!maid.should_trigger_ultra_boss(UltraBossMode::AscSolsticeP2, msg));
+        assert!(maid.should_trigger_ultra_boss(UltraBossMode::AscSolsticeP2, msg));
+        assert!(!maid.should_trigger_ultra_boss(UltraBossMode::AscSolsticeP2, msg));
+
+        // Moving to another cell resets the counter automatically
+        maid.reset_specials();
+        maid.sync_cell_state("Boss", "solsticemoon");
+        assert!(maid.should_trigger_ultra_boss(UltraBossMode::AscSolsticeP1, msg));
+        assert!(!maid.should_trigger_ultra_boss(UltraBossMode::AscSolsticeP1, msg));
+        maid.sync_cell_state("Enter", "solsticemoon");
+        assert!(maid.should_trigger_ultra_boss(UltraBossMode::AscSolsticeP1, msg));
+    }
+
+    #[test]
+    fn special_anim_suffix_1_odd_and_2_even() {
+        let mut cfg = MaidConfig::default();
+        cfg.special_msg = "gathers|1, sun converges|2, shattering".to_string();
+        let triggers = cfg.parsed_special_triggers();
+        assert_eq!(triggers.len(), 3);
+        assert_eq!(triggers[0].text, "gathers");
+        assert_eq!(triggers[0].parity, TriggerParity::Odd);
+        assert_eq!(triggers[1].text, "sun converges");
+        assert_eq!(triggers[1].parity, TriggerParity::Even);
+        assert_eq!(triggers[2].text, "shattering");
+        assert_eq!(triggers[2].parity, TriggerParity::Any);
+
+        let maid = MaidEngine::default();
+        // `|1` -> Odd (1st, 3rd)
+        assert!(maid.should_trigger_special_anim(UltraBossMode::None, &triggers[0], "boss gathers."));
+        assert!(!maid.should_trigger_special_anim(UltraBossMode::None, &triggers[0], "boss gathers."));
+        assert!(maid.should_trigger_special_anim(UltraBossMode::None, &triggers[0], "boss gathers."));
+        // `|2` -> Even (2nd, 4th)
+        assert!(!maid.should_trigger_special_anim(UltraBossMode::None, &triggers[1], "sun converges"));
+        assert!(maid.should_trigger_special_anim(UltraBossMode::None, &triggers[1], "sun converges"));
+        // Reset clears all pattern counts
+        maid.reset_specials();
+        assert!(!maid.should_trigger_special_anim(UltraBossMode::None, &triggers[1], "sun converges"));
+        assert!(maid.should_trigger_special_anim(UltraBossMode::None, &triggers[0], "boss gathers."));
     }
 }

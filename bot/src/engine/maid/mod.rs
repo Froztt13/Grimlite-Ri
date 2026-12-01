@@ -7,4 +7,4 @@ pub use config::{
     LockedMapEntry, MaidConfig, MaidPreset, UltraBossMode, WhitelistMapEntry,
     parse_locked_map_entries, parse_whitelist_entries,
 };
-pub use runner::{MaidEngine, MaidRuntimeSnapshot, TauntCycleSpec};
+pub use runner::{MaidEngine, MaidRuntimeSnapshot};

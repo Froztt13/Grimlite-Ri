@@ -1,11 +1,10 @@
 //! Maid Remake `ct` JSON packet handler for:
-//! - Special Anims message triggers (`cbSpecialAnims` + `tbSpecialMsg`)
-//! - Taunt Cycle (`tc;<cycle>;<monster>;<second>;<order>`)
+//! - Special Anims message triggers (`cbSpecialAnims` + `tbSpecialMsg`, with optional `|1`/`|2` parity)
 //! - Maid Anti-Counter (`"prepares a counter attack"`, `"Counter Attack"` aura--)
 //! - Gramiel Safeguard drain target lock (`"Gramiel attempts to drain"`)
 
 use crate::Bot;
-use crate::engine::maid::{MaidConfig, TauntCycleSpec};
+use crate::engine::maid::MaidConfig;
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -25,17 +24,8 @@ pub fn handle(bot: &Arc<Bot>, cfg: &MaidConfig, raw: &str) {
 
     // 1. Inspect `anims` array
     if let Some(anims) = obj.get("anims").and_then(Value::as_array) {
-        let special_raw = cfg.special_msg.trim();
-        let tc_spec = if cfg.special_anims {
-            TauntCycleSpec::parse(special_raw)
-        } else {
-            None
-        };
-        let special_triggers: Vec<String> = if cfg.special_anims && tc_spec.is_none() {
-            cfg.parsed_special_msgs()
-                .into_iter()
-                .map(|s| s.to_ascii_lowercase())
-                .collect()
+        let special_triggers = if cfg.special_anims {
+            cfg.parsed_special_triggers()
         } else {
             Vec::new()
         };
@@ -56,15 +46,25 @@ pub fn handle(bot: &Arc<Bot>, cfg: &MaidConfig, raw: &str) {
                 bot.maid.trigger_gramiel_drain_lock(bot);
             }
 
-            // Taunt Cycle (tc;...)
-            if let Some(ref spec) = tc_spec {
-                bot.maid.trigger_taunt_cycle(bot, spec.clone());
-            } else if !special_triggers.is_empty()
-                && special_triggers.iter().any(|t| msg_lower.contains(t))
+            if let Some(trigger) = special_triggers
+                .iter()
+                .find(|t| msg_lower.contains(&t.text))
             {
-                bot.maid.trigger_force_skill();
-                bot.logs
-                    .push_debug(format!("[Maid] Special anim matched `{msg}` -> force skill"));
+                let snap = bot.player_snapshot();
+                bot.maid.sync_cell_state(&snap.cell, &snap.map);
+                if bot.maid.should_trigger_special_anim(
+                    cfg.ultra_boss_mode(),
+                    trigger,
+                    &msg_lower,
+                ) {
+                    bot.maid.trigger_force_skill();
+                    bot.logs
+                        .push_debug(format!("[Maid] Special anim matched `{msg}` -> force skill"));
+                } else {
+                    bot.logs.push_debug(format!(
+                        "[Maid] Special anim matched `{msg}` -> skipped (waiting turn)"
+                    ));
+                }
             }
         }
     }

@@ -192,6 +192,35 @@ impl MaidConfig {
     pub fn parsed_special_msgs(&self) -> Vec<String> {
         split_csv(&self.special_msg)
     }
+
+    /// Parses `special_msg` CSV entries with optional `|1` (Odd) or `|2` (Even) parity suffix.
+    pub fn parsed_special_triggers(&self) -> Vec<SpecialAnimTrigger> {
+        split_csv(&self.special_msg)
+            .into_iter()
+            .filter_map(|entry| {
+                let (text, parity) = match entry.rsplit_once('|') {
+                    Some((lhs, rhs)) if rhs.trim() == "1" => (lhs.trim(), TriggerParity::Odd),
+                    Some((lhs, rhs)) if rhs.trim() == "2" => (lhs.trim(), TriggerParity::Even),
+                    _ => (entry.as_str(), TriggerParity::Any),
+                };
+                let text = text.to_ascii_lowercase();
+                (!text.is_empty()).then_some(SpecialAnimTrigger { text, parity })
+            })
+            .collect()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TriggerParity {
+    Any,
+    Odd,
+    Even,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SpecialAnimTrigger {
+    pub text: String,
+    pub parity: TriggerParity,
 }
 
 fn split_csv(s: &str) -> Vec<String> {
