@@ -97,6 +97,8 @@ function on_tick()
         and player.skill_available("5") == 0
     then
         player.use_skill("5")
+        sleep(500)
+        player.use_skill("5")
     else
         player.use_skill(skills[skill_idx])
         skill_idx = (skill_idx % #skills) + 1

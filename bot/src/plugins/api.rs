@@ -412,11 +412,12 @@ pub(super) fn register_api(
     }
     {
         let b = bot.clone();
+        let a = alive.clone();
         player.set(
             "accept_quest",
             lua.create_function(move |_, id: i32| {
                 if let Some(f) = b.flash() {
-                    let _ = f.call_bool("acceptQuest", &[FlashArg::from(id)]);
+                    crate::commands::quest::accept_quest_direct(&b, &f, &a, id);
                 }
                 Ok(())
             })?,
@@ -424,14 +425,26 @@ pub(super) fn register_api(
     }
     {
         let b = bot.clone();
+        let a = alive.clone();
         player.set(
             "complete_quest",
-            lua.create_function(move |_, id: i32| {
-                if let Some(f) = b.flash() {
-                    let _ = f.call_bool("completeQuest", &[FlashArg::from(id)]);
-                }
-                Ok(())
-            })?,
+            lua.create_function(
+                move |_, (id, item_id, qty): (i32, Option<i32>, Option<i32>)| {
+                    if let Some(f) = b.flash() {
+                        crate::commands::quest::complete_quest_direct(
+                            &b,
+                            &f,
+                            &a,
+                            id,
+                            item_id.unwrap_or(-1),
+                            qty.unwrap_or(1),
+                            false,
+                            0,
+                        );
+                    }
+                    Ok(())
+                },
+            )?,
         )?;
     }
     g.set("player", player)?;
