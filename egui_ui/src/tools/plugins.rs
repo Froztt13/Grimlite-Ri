@@ -231,30 +231,6 @@ impl PluginsWindow {
                                                     }
                                                     rescan = true;
                                                 }
-                                                if ui
-                                                    .add_sized(
-                                                        [54.0, 22.0],
-                                                        egui::Button::new("Reload"),
-                                                    )
-                                                    .clicked()
-                                                {
-                                                    match self
-                                                        .bot
-                                                        .plugins
-                                                        .reload_plugin(self.bot.clone(), &entry.id)
-                                                    {
-                                                        Ok(_) => {
-                                                            self.status_msg = Some((
-                                                                format!("Reloaded {}", entry.id),
-                                                                false,
-                                                            ));
-                                                        }
-                                                        Err(e) => {
-                                                            self.status_msg = Some((e, true));
-                                                        }
-                                                    }
-                                                    rescan = true;
-                                                }
                                                 if entry.has_ui
                                                     && ui
                                                         .add_sized(
@@ -345,7 +321,9 @@ impl PluginsWindow {
 
             let is_mobile = ctx
                 .data(|d| {
-                    d.get_temp::<egui::Rect>(egui::Id::new(crate::mobile::MOBILE_CONSTRAIN_RECT_KEY))
+                    d.get_temp::<egui::Rect>(egui::Id::new(
+                        crate::mobile::MOBILE_CONSTRAIN_RECT_KEY,
+                    ))
                 })
                 .is_some();
 
@@ -489,9 +467,7 @@ fn render_nodes(
                     }
                 } else {
                     let prev_idx = match values.get(id) {
-                        Some(UiValue::Text(s)) => {
-                            options.iter().position(|o| o == s).unwrap_or(0)
-                        }
+                        Some(UiValue::Text(s)) => options.iter().position(|o| o == s).unwrap_or(0),
                         _ => 0,
                     };
                     let mut idx = prev_idx;
