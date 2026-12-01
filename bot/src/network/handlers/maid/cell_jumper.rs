@@ -81,6 +81,7 @@ pub fn handle(bot: &Arc<Bot>, cfg: &MaidConfig, parts: &[&str]) {
                                 FlashArg::from(target_pad.as_str()),
                             ],
                         );
+                        let _ = flash.call_bool("setSpawnPoint", &[]);
                     }
                 });
         }

@@ -484,6 +484,26 @@ pub fn cast_smart_skill(
     }
 }
 
+/// Temporarily pauses Auto Attack (if running), waits 700ms so any in-flight cast settles,
+/// invokes `forceUseSkill`, and holds 250ms before resuming Auto Attack.
+/// When `always_wait` is true (e.g. inside Maid's own combat loop), the 700ms/250ms
+/// delays are applied even if standalone `AutoAttack` is not active.
+pub fn force_use_skill_with_pause(
+    bot: &crate::Bot,
+    flash: &Flash,
+    idx: &str,
+    always_wait: bool,
+) {
+    let pause_guard = bot.auto_attack.pause_guard();
+    if pause_guard.is_some() || always_wait {
+        std::thread::sleep(std::time::Duration::from_millis(700));
+    }
+    let _ = flash.call_bool("forceUseSkill", &[FlashArg::from(idx)]);
+    if pause_guard.is_some() || always_wait {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

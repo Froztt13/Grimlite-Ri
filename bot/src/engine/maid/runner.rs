@@ -306,7 +306,9 @@ impl MaidEngine {
                     if !spec.monster.is_empty() {
                         attack_target_spec(&flash, &spec.monster);
                     }
-                    let _ = flash.call_str("ForceUseSkill", &[FlashArg::from(skill_idx.as_str())]);
+                    crate::commands::combat::force_use_skill_with_pause(
+                        &bot, &flash, &skill_idx, true,
+                    );
                     bot.logs.push_debug(format!(
                         "[Maid] TauntCycle #{count} (order {}/{}) -> skill {skill_idx} on {}",
                         spec.order, spec.cycle, spec.monster
@@ -467,6 +469,7 @@ impl MaidEngine {
                                 "moveToCell",
                                 &[FlashArg::from(t_cell.as_str()), FlashArg::from(t_pad.as_str())],
                             );
+                            let _ = flash.call_bool("setSpawnPoint", &[]);
                             std::thread::sleep(Duration::from_millis(800));
                             continue;
                         }
@@ -506,7 +509,7 @@ impl MaidEngine {
                             let _ = flash.call_str("EquipPotion", &[FlashArg::from(pot)]);
                         }
                         if is_skill_ready(&flash, "5") {
-                            let _ = flash.call_str("UseSkill", &[FlashArg::from("5")]);
+                            let _ = flash.call_bool("useSkill", &[FlashArg::from("5")]);
                         }
                         break;
                     }
@@ -524,7 +527,7 @@ impl MaidEngine {
                             break;
                         }
                         if is_skill_ready(&flash, &s) {
-                            let _ = flash.call_str("UseSkill", &[FlashArg::from(s.as_str())]);
+                            let _ = flash.call_bool("useSkill", &[FlashArg::from(s.as_str())]);
                             std::thread::sleep(Duration::from_millis(cfg.skill_delay.max(100) as u64));
                         }
                     }
@@ -533,11 +536,10 @@ impl MaidEngine {
                 continue;
             }
 
-            // 5. Force skill from Special Anims trigger
+            // 5. Force skill from Special Anims trigger (pause attack 700ms before, 250ms after)
             if self.force_skill.swap(false, Ordering::AcqRel) {
                 let act = cfg.special_act.to_string();
-                let _ = flash.call_str("ForceUseSkill", &[FlashArg::from(act.as_str())]);
-                std::thread::sleep(Duration::from_millis(cfg.skill_delay.max(100) as u64));
+                crate::commands::combat::force_use_skill_with_pause(&bot, &flash, &act, true);
                 continue;
             }
 
@@ -550,7 +552,7 @@ impl MaidEngine {
                             break;
                         }
                         if is_skill_ready(&flash, &s) {
-                            let _ = flash.call_str("UseSkill", &[FlashArg::from(s.as_str())]);
+                            let _ = flash.call_bool("useSkill", &[FlashArg::from(s.as_str())]);
                             std::thread::sleep(Duration::from_millis(cfg.skill_delay.max(100) as u64));
                         }
                     }
@@ -573,10 +575,10 @@ impl MaidEngine {
                     }
                 }
                 if !targeted && !flash.call_bool("hasTarget", &[]).unwrap_or(false) {
-                    let _ = flash.call_str("AttackMonster", &[FlashArg::from("*")]);
+                    let _ = flash.call_bool("attackMonster", &[FlashArg::from("*")]);
                 }
             } else if !flash.call_bool("hasTarget", &[]).unwrap_or(false) {
-                let _ = flash.call_str("AttackMonster", &[FlashArg::from("*")]);
+                let _ = flash.call_bool("attackMonster", &[FlashArg::from("*")]);
             }
 
             // Never spam offensive skills if no monster target is active
@@ -599,7 +601,7 @@ impl MaidEngine {
             // 9. Aura-aware SpecialCombo for presets (CSH, AI, AM, AP)
             if let Some(combo_skill) = self.pick_special_combo_skill(&flash, cfg.class_preset) {
                 if is_skill_ready(&flash, combo_skill) {
-                    let _ = flash.call_str("UseSkill", &[FlashArg::from(combo_skill)]);
+                    let _ = flash.call_bool("useSkill", &[FlashArg::from(combo_skill)]);
                     std::thread::sleep(Duration::from_millis(cfg.skill_delay.max(80) as u64));
                     continue;
                 }
@@ -621,12 +623,12 @@ impl MaidEngine {
                         std::thread::sleep(Duration::from_millis(60));
                     }
                     if self.is_running() && !self.is_stop_attack() {
-                        let _ = flash.call_str("UseSkill", &[FlashArg::from(s.as_str())]);
+                        let _ = flash.call_bool("useSkill", &[FlashArg::from(s.as_str())]);
                         skill_idx = skill_idx.wrapping_add(1);
                     }
                 } else {
                     if is_skill_ready(&flash, s) {
-                        let _ = flash.call_str("UseSkill", &[FlashArg::from(s.as_str())]);
+                        let _ = flash.call_bool("useSkill", &[FlashArg::from(s.as_str())]);
                     }
                     skill_idx = skill_idx.wrapping_add(1);
                 }
@@ -738,7 +740,7 @@ fn get_target_cell_pad(flash: &Flash, username: &str) -> Option<(String, String)
 
 fn is_skill_ready(flash: &Flash, idx: &str) -> bool {
     flash
-        .call_str("SkillAvailable", &[FlashArg::from(idx)])
+        .call_str("skillAvailable", &[FlashArg::from(idx)])
         .ok()
         .and_then(|s| s.trim().parse::<i32>().ok())
         .map(|v| v == 0)
@@ -771,7 +773,7 @@ fn is_monster_available(flash: &Flash, spec: &str) -> bool {
             .unwrap_or(false)
     } else {
         flash
-            .call_bool("IsMonsterAvailable", &[FlashArg::from(spec.trim())])
+            .call_bool("isMonsterAvailable", &[FlashArg::from(spec.trim())])
             .unwrap_or(false)
     }
 }
@@ -780,7 +782,7 @@ fn attack_target_spec(flash: &Flash, spec: &str) {
     if let Some(id) = parse_mon_map_id(spec) {
         let _ = flash.call_str("AttackMonsterByMonMapId", &[FlashArg::from(id)]);
     } else {
-        let _ = flash.call_str("AttackMonster", &[FlashArg::from(spec.trim())]);
+        let _ = flash.call_bool("attackMonster", &[FlashArg::from(spec.trim())]);
     }
 }
 
