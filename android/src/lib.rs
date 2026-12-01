@@ -1455,6 +1455,50 @@ mod runtime {
                     }
                 }
             }
+            TabBarAction::LaunchAccounts(specs) => {
+                let mut reused_active = false;
+                for spec in specs {
+                    if !reused_active
+                        && let Some(cur_tab) = tabs.get(*active_idx)
+                        && !cur_tab.bot.is_logged_in()
+                    {
+                        reused_active = true;
+                        cur_tab
+                            .bot
+                            .spawn_auto_login(spec.username, spec.password, spec.server);
+                    } else {
+                        if let Some(old_tab) = tabs.get_mut(*active_idx)
+                            && let Some(mut p) =
+                                TabPlayerGuard::try_lock(&old_tab.player, &old_tab.segments)
+                        {
+                            p.set_mouse_in_stage(false);
+                            p.handle_event(PlayerEvent::MouseLeave);
+                            p.handle_event(PlayerEvent::FocusLost);
+                        }
+                        let tab = spawn_tab(
+                            app,
+                            data_dir,
+                            mobile_perf.clone(),
+                            *next_tab_id,
+                            desc.clone(),
+                            blit.clone(),
+                            swf_url,
+                            engine_tx.clone(),
+                            cfg.width,
+                            cfg.height,
+                            scale_factor,
+                            *rail_collapsed,
+                        );
+                        *next_tab_id += 1;
+                        tab.bot
+                            .spawn_auto_login(spec.username, spec.password, spec.server);
+                        tabs.push(tab);
+                        *active_idx = tabs.len() - 1;
+                        *needs_game_render = true;
+                        tab_switched = true;
+                    }
+                }
+            }
             _ => {}
         }
 

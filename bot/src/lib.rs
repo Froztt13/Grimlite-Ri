@@ -183,6 +183,85 @@ impl Bot {
             });
     }
 
+    /// Spawns a background auto-login sequence for this tab's Flash player:
+    /// waits for `Game.swf` to load (if newly created), fills the login form, calls `login(user, pass)`,
+    /// then waits for the server list and clicks `server_name`.
+    pub fn spawn_auto_login(
+        self: &Arc<Self>,
+        username: String,
+        password: String,
+        server_name: String,
+    ) {
+        let bot = Arc::clone(self);
+        let _ = std::thread::Builder::new()
+            .name("grimlite-auto-login".into())
+            .spawn(move || {
+                let start = std::time::Instant::now();
+                while !bot.is_game_loaded() {
+                    if start.elapsed() > Duration::from_secs(45) {
+                        bot.logs
+                            .push_debug("[MultiLaunch] Timeout waiting for Game.swf to load");
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+                std::thread::sleep(Duration::from_millis(600));
+
+                let Some(flash) = bot.flash() else {
+                    return;
+                };
+
+                let _ = flash.call_str(
+                    "setGameObject",
+                    &[
+                        FlashArg::from("mcLogin.ni.text"),
+                        FlashArg::from(username.as_str()),
+                    ],
+                );
+                let _ = flash.call_str(
+                    "setGameObject",
+                    &[
+                        FlashArg::from("mcLogin.pi.text"),
+                        FlashArg::from(password.as_str()),
+                    ],
+                );
+
+                bot.logs
+                    .push_debug(format!("[MultiLaunch] Logging in as `{username}`..."));
+                let _ = flash.call_bool(
+                    "login",
+                    &[
+                        FlashArg::from(username.as_str()),
+                        FlashArg::from(password.as_str()),
+                    ],
+                );
+
+                let srv_target = server_name.trim();
+                if srv_target.is_empty() {
+                    return;
+                }
+
+                let srv_start = std::time::Instant::now();
+                let mut clicked = false;
+                while srv_start.elapsed() < Duration::from_secs(30) {
+                    if bot.is_logged_in() || flash.call_bool("isLoggedIn", &[]).unwrap_or(false) {
+                        return;
+                    }
+                    if !clicked
+                        && flash
+                            .call_bool("clickServer", &[FlashArg::from(srv_target)])
+                            .unwrap_or(false)
+                    {
+                        clicked = true;
+                        bot.logs.push_debug(format!(
+                            "[MultiLaunch] Connecting `{username}` to `{srv_target}`..."
+                        ));
+                    }
+                    std::thread::sleep(Duration::from_millis(400));
+                }
+            });
+    }
+
     /// Queries `world.myAvatar.items` and `world.myAvatar.tempitems` from Flash in the background
     /// so Headless Inventory and Quest progress bars always stay 100% synced with real game state.
     pub fn refresh_inventory_from_flash(self: &Arc<Self>) {

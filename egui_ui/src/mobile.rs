@@ -199,6 +199,13 @@ impl GrimliteUi {
                 });
         }
 
+        if tab_action == TabBarAction::None {
+            let launches = self.take_pending_launches();
+            if !launches.is_empty() {
+                tab_action = TabBarAction::LaunchAccounts(launches);
+            }
+        }
+
         tab_action
     }
 

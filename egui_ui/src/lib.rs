@@ -414,14 +414,17 @@ pub struct TabDescriptor {
     pub low_resource: bool,
 }
 
-/// User interaction returned by [`show_tab_bar`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub use crate::tools::accounts::LaunchAccountSpec;
+
+/// User interaction returned by [`show_tab_bar`] or [`GrimliteUi::show_mobile`].
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TabBarAction {
     None,
     Switch(u64),
     NewTab,
     Close(u64),
     ToggleLowResource(u64),
+    LaunchAccounts(Vec<LaunchAccountSpec>),
 }
 
 /// Renders the compact browser-style account tab bar above the main Grimlite navbar.
@@ -791,6 +794,11 @@ impl GrimliteUi {
     /// Updates Maid status after an asynchronous Android SAF `.json` save completes.
     pub fn notify_saved_maid_json(&mut self, name: &str) {
         self.tools.maid.notify_json_saved(name);
+    }
+
+    /// Returns any multi-launch account specs triggered from `Account Manager` during the last frame.
+    pub fn take_pending_launches(&mut self) -> Vec<LaunchAccountSpec> {
+        self.tools.accounts.take_pending_launches()
     }
 
     /// Whether a mobile left-rail flyout (`Accounts`, `Quick Controls`, `Tools`, or `Packets`) is currently open.

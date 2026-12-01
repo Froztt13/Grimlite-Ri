@@ -494,7 +494,10 @@ impl GuiController {
     }
 
     /// Spawns a new independent account tab and switches to it.
-    pub fn create_new_tab(&mut self, player: &mut PlayerController) {
+    pub fn create_new_tab(
+        &mut self,
+        player: &mut PlayerController,
+    ) -> Option<std::sync::Arc<grimlite_bot::Bot>> {
         let h_offset = self.height_offset() as u32;
         let movie_view = MovieView::new(
             self.movie_view_renderer.clone(),
@@ -504,9 +507,7 @@ impl GuiController {
             #[cfg(feature = "tracy_images")]
             self.tracy_frame_captures.clone(),
         );
-        let Some((tab_id, bot)) = player.create_new_tab(movie_view) else {
-            return;
-        };
+        let (tab_id, bot) = player.create_new_tab(movie_view)?;
         if let Some(present) = &self.present
             && let Some(mut p) = player.get()
         {
@@ -519,9 +520,16 @@ impl GuiController {
         }
         self.clear_egui_focus();
         self.sync_active_viewport_dimensions(player);
+        let bot_ret = bot.clone();
         self.gui.register_tab(tab_id, bot);
         self.movie_binds = None;
         self.window.request_redraw();
+        Some(bot_ret)
+    }
+
+    /// Returns the `Bot` handle of the currently active desktop tab, if any.
+    pub fn active_bot(&self) -> Option<std::sync::Arc<grimlite_bot::Bot>> {
+        self.gui.active_bot()
     }
 
     /// Switches the active visible account tab.

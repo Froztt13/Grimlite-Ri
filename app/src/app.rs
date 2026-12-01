@@ -2379,6 +2379,27 @@ impl ApplicationHandler<RuffleEvent> for App {
                         main_window.gui.toggle_tab_low_resource(tab_id);
                         true
                     }
+                    grimlite_egui::TabBarAction::LaunchAccounts(specs) => {
+                        let mut reused_active = false;
+                        for spec in specs {
+                            if !reused_active
+                                && let Some(active_bot) = main_window.gui.active_bot()
+                                && !active_bot.is_logged_in()
+                            {
+                                reused_active = true;
+                                active_bot.spawn_auto_login(
+                                    spec.username,
+                                    spec.password,
+                                    spec.server,
+                                );
+                            } else if let Some(bot) =
+                                main_window.gui.create_new_tab(&mut main_window.player)
+                            {
+                                bot.spawn_auto_login(spec.username, spec.password, spec.server);
+                            }
+                        }
+                        true
+                    }
                     grimlite_egui::TabBarAction::None => false,
                 };
                 if changed {

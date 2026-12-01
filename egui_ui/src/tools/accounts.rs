@@ -21,6 +21,14 @@ pub struct SavedAccount {
     pub password: String,
 }
 
+/// Request emitted by `AccountsWindow` to multi-launch one or more accounts into tabs and auto-login.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LaunchAccountSpec {
+    pub username: String,
+    pub password: String,
+    pub server: String,
+}
+
 #[derive(Default)]
 struct ImportedForm {
     username: String,
@@ -35,6 +43,9 @@ pub struct AccountsWindow {
     accounts: Vec<SavedAccount>,
     filter: String,
     revealed_rows: HashSet<String>,
+    selected_accounts: HashSet<String>,
+    selected_server: String,
+    pending_launches: Vec<LaunchAccountSpec>,
     pending_delete: Option<(usize, String)>,
 
     add_username: String,
@@ -55,6 +66,13 @@ impl AccountsWindow {
             accounts,
             filter: String::new(),
             revealed_rows: HashSet::new(),
+            selected_accounts: HashSet::new(),
+            selected_server: grimlite_bot::options::AQW_SERVERS
+                .first()
+                .copied()
+                .unwrap_or("Artix")
+                .to_string(),
+            pending_launches: Vec::new(),
             pending_delete: None,
             add_username: String::new(),
             add_password: String::new(),
@@ -62,6 +80,11 @@ impl AccountsWindow {
             status: String::new(),
             pending_import: Arc::new(Mutex::new(None)),
         }
+    }
+
+    /// Takes any queued multi-launch account specs requested by the user this frame.
+    pub fn take_pending_launches(&mut self) -> Vec<LaunchAccountSpec> {
+        std::mem::take(&mut self.pending_launches)
     }
 
     pub fn show(&mut self, ctx: &Context) {
@@ -96,20 +119,52 @@ impl AccountsWindow {
             ctx,
             "grimlite_account_manager",
             "Account Manager",
-            [450.0, 355.0],
-            Some([395.0, 275.0]),
+            [475.0, 390.0],
+            Some([420.0, 310.0]),
             &mut open,
             |ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(5.0, 4.0);
                 ui.spacing_mut().button_padding = egui::vec2(6.0, 2.0);
                 ui.spacing_mut().interact_size.y = 20.0;
 
-                // 1. Top bar: Search filter + total saved count
+                // 1. Top bar: Select All + Title + Search filter + total saved count
                 egui::Panel::top("grimlite_accounts_top")
                     .frame(egui::Frame::NONE)
                     .show_separator_line(false)
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
+                            let q = self.filter.trim().to_ascii_lowercase();
+                            let visible_keys: Vec<String> = self
+                                .accounts
+                                .iter()
+                                .filter(|a| {
+                                    q.is_empty()
+                                        || a.username.to_ascii_lowercase().contains(&q)
+                                })
+                                .map(|a| a.username.to_ascii_lowercase())
+                                .collect();
+                            let mut all_selected = !visible_keys.is_empty()
+                                && visible_keys
+                                    .iter()
+                                    .all(|k| self.selected_accounts.contains(k));
+                            if ui
+                                .add_enabled(
+                                    !visible_keys.is_empty(),
+                                    egui::Checkbox::new(&mut all_selected, "All"),
+                                )
+                                .on_hover_text("Select / deselect all visible accounts for multi-launch")
+                                .changed()
+                            {
+                                if all_selected {
+                                    for k in visible_keys {
+                                        self.selected_accounts.insert(k);
+                                    }
+                                } else {
+                                    for k in visible_keys {
+                                        self.selected_accounts.remove(&k);
+                                    }
+                                }
+                            }
                             ui.label(
                                 RichText::new("Saved Accounts")
                                     .size(11.0)
@@ -125,19 +180,96 @@ impl AccountsWindow {
                                 ui.add(
                                     TextEdit::singleline(&mut self.filter)
                                         .hint_text("Search username...")
-                                        .desired_width(150.0),
+                                        .desired_width(145.0),
                                 );
                             });
                         });
                         ui.add_space(4.0);
                     });
 
-                // 2. Bottom panel: Add Account card
+                // 2. Bottom panel: Multi-Launch bar + Add Account card
                 egui::Panel::bottom("grimlite_accounts_bottom")
                     .frame(egui::Frame::NONE)
                     .show_separator_line(false)
                     .show(ui, |ui| {
                         ui.add_space(5.0);
+                        theme::card(ui, "Multi-Launch", |ui| {
+                            let selected_count = self
+                                .accounts
+                                .iter()
+                                .filter(|a| {
+                                    self.selected_accounts
+                                        .contains(&a.username.to_ascii_lowercase())
+                                })
+                                .count();
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new("Server")
+                                        .small()
+                                        .color(Palette::TEXT_MUTED),
+                                );
+                                let cur_srv = self.selected_server.clone();
+                                theme::dropdown(
+                                    ui,
+                                    "accounts_multi_launch_server",
+                                    cur_srv,
+                                    136.0,
+                                    |ui| {
+                                        for &srv in grimlite_bot::options::AQW_SERVERS {
+                                            ui.selectable_value(
+                                                &mut self.selected_server,
+                                                srv.to_string(),
+                                                srv,
+                                            );
+                                        }
+                                    },
+                                );
+
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        let btn_lbl = if selected_count > 0 {
+                                            format!("Launch ({selected_count})")
+                                        } else {
+                                            "Launch".to_string()
+                                        };
+                                        if green_action_button(
+                                            ui,
+                                            &btn_lbl,
+                                            selected_count > 0,
+                                            [96.0, 22.0],
+                                        )
+                                        .on_hover_text(
+                                            "Open tabs and auto-login all selected accounts to the chosen server",
+                                        )
+                                        .clicked()
+                                        {
+                                            let server = self.selected_server.clone();
+                                            let specs: Vec<LaunchAccountSpec> = self
+                                                .accounts
+                                                .iter()
+                                                .filter(|a| {
+                                                    self.selected_accounts
+                                                        .contains(&a.username.to_ascii_lowercase())
+                                                })
+                                                .map(|a| LaunchAccountSpec {
+                                                    username: a.username.clone(),
+                                                    password: a.password.clone(),
+                                                    server: server.clone(),
+                                                })
+                                                .collect();
+                                            if !specs.is_empty() {
+                                                self.pending_launches.extend(specs);
+                                                self.selected_accounts.clear();
+                                                close_after_login = true;
+                                            }
+                                        }
+                                    },
+                                );
+                            });
+                        });
+
+                        ui.add_space(4.0);
                         theme::card(ui, "Add Account", |ui| {
                             let show_w = 46.0;
                             let avail = ui.available_width();
@@ -233,21 +365,36 @@ impl AccountsWindow {
                                             }
                                             let key = acc.username.to_ascii_lowercase();
                                             let revealed = self.revealed_rows.contains(&key);
+                                            let mut checked =
+                                                self.selected_accounts.contains(&key);
                                             theme::list_row(
                                                 ui,
                                                 visible_idx,
-                                                false,
+                                                checked,
                                                 0,
                                                 |ui| {
                                                     ui.horizontal(|ui| {
                                                         ui.spacing_mut().item_spacing.x = 4.0;
 
+                                                        if ui
+                                                            .checkbox(&mut checked, "")
+                                                            .on_hover_text("Select for Multi-Launch")
+                                                            .changed()
+                                                        {
+                                                            if checked {
+                                                                self.selected_accounts
+                                                                    .insert(key.clone());
+                                                            } else {
+                                                                self.selected_accounts.remove(&key);
+                                                            }
+                                                        }
+
                                                         // Keep username/password on left and buttons pinned neatly on right.
                                                         let actions_w = 42.0 + 46.0 + 44.0 + 22.0 + 16.0;
                                                         let left_w =
-                                                            (ui.available_width() - actions_w).max(90.0);
-                                                        let user_w = (left_w * 0.56).max(56.0);
-                                                        let pass_w = (left_w - user_w - 4.0).max(36.0);
+                                                            (ui.available_width() - actions_w).max(80.0);
+                                                        let user_w = (left_w * 0.56).max(52.0);
+                                                        let pass_w = (left_w - user_w - 4.0).max(32.0);
 
                                                         ui.allocate_ui_with_layout(
                                                             egui::vec2(user_w, 20.0),
@@ -426,8 +573,9 @@ impl AccountsWindow {
                 theme::ConfirmAction::Confirmed => {
                     if idx < self.accounts.len() && self.accounts[idx].username == username {
                         let removed = self.accounts.remove(idx);
-                        self.revealed_rows
-                            .remove(&removed.username.to_ascii_lowercase());
+                        let key = removed.username.to_ascii_lowercase();
+                        self.revealed_rows.remove(&key);
+                        self.selected_accounts.remove(&key);
                         save_accounts(&self.accounts);
                         self.status = format!("Removed '{}'", removed.username);
                     }

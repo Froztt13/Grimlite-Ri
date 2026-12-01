@@ -145,6 +145,13 @@ impl RuffleGui {
         self.context_menu = None;
     }
 
+    pub fn active_bot(&self) -> Option<Arc<grimlite_bot::Bot>> {
+        self.tab_bots
+            .iter()
+            .find(|(id, _)| *id == self.active_tab_id)
+            .map(|(_, bot)| bot.clone())
+    }
+
     pub fn set_active_tab(&mut self, tab_id: u64) {
         self.active_tab_id = tab_id;
         self.context_menu = None;
@@ -214,6 +221,12 @@ impl RuffleGui {
 
         if let Some(active_ui) = self.tab_uis.get_mut(&self.active_tab_id) {
             active_ui.show(egui_ctx, egui_ui);
+            let launches = active_ui.take_pending_launches();
+            if !launches.is_empty() {
+                let _ = self.event_loop.send_event(RuffleEvent::GrimliteTabAction(
+                    grimlite_egui::TabBarAction::LaunchAccounts(launches),
+                ));
+            }
         }
 
         if let Some(player) = player {
