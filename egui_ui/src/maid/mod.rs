@@ -167,12 +167,6 @@ impl MaidWindow {
                                 .strong()
                                 .color(Color32::from_rgb(235, 90, 90)),
                         );
-                    } else if rt.taunt_count > 0 {
-                        ui.label(
-                            RichText::new(format!("Taunt #{}", rt.taunt_count))
-                                .small()
-                                .color(theme::Palette::BORDER_FOCUS),
-                        );
                     }
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -377,15 +371,10 @@ impl MaidWindow {
             dirty |= ui
                 .add(
                     TextEdit::singleline(&mut cfg.special_msg)
-                        .hint_text("Anim msg CSV or tc;cycle;monster;sec;order")
+                        .hint_text("msg|1 (odd), msg|2 (even)")
                         .desired_width((ui.available_width() - 2.0).max(60.0)),
                 )
                 .changed();
-            ui.label(
-                RichText::new("Tip: `tc;2;Ultra Gramiel;0;1` for timed taunt cycles.")
-                    .small()
-                    .weak(),
-            );
         });
 
         dirty
