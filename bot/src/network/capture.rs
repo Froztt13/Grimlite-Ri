@@ -246,7 +246,7 @@ impl CaptureProxy {
             interceptor.intercept(&mut message, outbound);
         }
 
-        if should_log {
+        if should_log && !is_keepalive_noise(&message.content) {
             self.log_packet(InterceptedPacket::new(
                 message.content.clone(),
                 message.send.then_some(outbound),
@@ -273,6 +273,12 @@ impl CaptureProxy {
         self.logged.fetch_add(1, Ordering::Relaxed);
         self.version.fetch_add(1, Ordering::Relaxed);
     }
+}
+
+/// Returns `true` for AQW's internal keepalive/ping/ack frames (`~p`, `~a93`, ...)
+/// so they don't clutter the Sniffer log while still passing through the proxy.
+fn is_keepalive_noise(content: &str) -> bool {
+    content.starts_with('~')
 }
 
 /// Splits raw TCP chunks into NUL-terminated SmartFox packets and passes each through `CaptureProxy`.
