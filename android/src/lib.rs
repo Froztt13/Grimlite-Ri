@@ -1761,6 +1761,9 @@ mod runtime {
         let mut next_tab_id: u64 = 1;
         let mut rail_collapsed = false;
         let mut paused = false;
+        let mut paused_since: Option<Instant> = None;
+        let mut auto_headless_applied = false;
+        const BACKGROUND_AUTO_HEADLESS_AFTER: Duration = Duration::from_secs(60);
         let mut egui_ime_active = false;
         let mut game_field = GameField::default();
         let mut needs_game_render = true;
@@ -2273,6 +2276,29 @@ mod runtime {
                     jni_update_bot_service(&app, desired.0, &desired.1, &desired.2);
                     last_notif_state = desired;
                 }
+            }
+
+            if paused {
+                let since = *paused_since.get_or_insert(now);
+                if !auto_headless_applied
+                    && now.duration_since(since) >= BACKGROUND_AUTO_HEADLESS_AFTER
+                {
+                    auto_headless_applied = true;
+                    let mut changed = false;
+                    for tab in tabs.iter() {
+                        if !tab.bot.options.is_low_resource_mode() {
+                            tab.bot.options.set_low_resource_mode(true);
+                            changed = true;
+                        }
+                    }
+                    if changed {
+                        trim_tabs_memory(&mut tabs, "background 60s auto-headless");
+                        ui_dirty = true;
+                    }
+                }
+            } else {
+                paused_since = None;
+                auto_headless_applied = false;
             }
 
             if !paused {
