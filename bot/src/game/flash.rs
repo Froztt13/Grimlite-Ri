@@ -19,7 +19,7 @@ impl Flash {
 
     pub fn call_bool(&self, name: &str, args: &[FlashArg]) -> Result<bool, BotError> {
         let s = self.call_str(name, args)?;
-        Ok(s.eq_ignore_ascii_case("true"))
+        Ok(s.trim().trim_matches('"').eq_ignore_ascii_case("true"))
     }
 
     pub fn call_json<T: DeserializeOwned>(
