@@ -324,11 +324,10 @@ pub(super) fn register_api(
                 let cd = b
                     .flash()
                     .and_then(|f| {
-                        f.call_str("skillAvailable", &[FlashArg::from(idx.as_str())])
+                        f.call_int("skillAvailable", &[FlashArg::from(idx.as_str())])
                             .ok()
                     })
-                    .and_then(|s| s.trim().parse::<i32>().ok())
-                    .unwrap_or(1);
+                    .unwrap_or(1) as i32;
                 Ok(cd)
             })?,
         )?;
@@ -338,18 +337,16 @@ pub(super) fn register_api(
         player.set(
             "get_aura",
             lua.create_function(move |_, (is_self, aura_name): (bool, String)| {
-                let flag = if is_self { "true" } else { "false" };
                 let val = b
                     .flash()
                     .and_then(|f| {
-                        f.call_str(
-                            "GetAurasValue",
-                            &[FlashArg::from(flag), FlashArg::from(aura_name.as_str())],
+                        f.call_int(
+                            "getAurasValue",
+                            &[FlashArg::Bool(is_self), FlashArg::from(aura_name.as_str())],
                         )
                         .ok()
                     })
-                    .and_then(|s| s.trim().parse::<i32>().ok())
-                    .unwrap_or(0);
+                    .unwrap_or(0) as i32;
                 Ok(val)
             })?,
         )?;

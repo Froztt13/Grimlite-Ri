@@ -35,12 +35,10 @@ impl SpecialPacketHandler for QueenIonaHandler {
                 let Some(flash) = b.flash() else { return };
                 let has_aura = |name: &str| -> bool {
                     flash
-                        .call_str(
-                            "GetAurasValue",
-                            &[FlashArg::from("True"), FlashArg::from(name)],
+                        .call_int(
+                            "getAurasValue",
+                            &[FlashArg::Bool(true), FlashArg::from(name)],
                         )
-                        .ok()
-                        .and_then(|s| s.trim().parse::<i32>().ok())
                         .unwrap_or(0)
                         > 0
                 };

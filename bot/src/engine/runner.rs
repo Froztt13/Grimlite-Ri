@@ -428,7 +428,7 @@ impl BotRunner {
                         if is_afk {
                             if config.auto_relogin && config.auto_relogin_any {
                                 bot.logs.push_debug("[Bot] Player AFK — logging out for auto-relogin");
-                                let _ = flash.call_str("Logout", &[]);
+                                let _ = flash.call_bool("logout", &[]);
                                 sleep_interruptible(1500, &running);
                                 continue;
                             } else if config.restart_on_afk {
@@ -507,8 +507,7 @@ fn perform_auto_relogin(bot: &Arc<Bot>, config: &BotConfig, running: &Arc<Atomic
             return false;
         }
         let kicked = flash
-            .call_str("IsTemporarilyKicked", &[])
-            .map(|s| s.eq_ignore_ascii_case("true"))
+            .call_bool("isTemporarilyKicked", &[])
             .unwrap_or(false);
         if !kicked {
             break;
@@ -520,7 +519,7 @@ fn perform_auto_relogin(bot: &Arc<Bot>, config: &BotConfig, running: &Arc<Atomic
     }
 
     // 2. Trigger Flash Login
-    let _ = flash.call_str("Login", &[]);
+    let _ = flash.call_bool("relogin", &[]);
 
     // 3. Wait for server list to load (up to 30s)
     let mut loaded = false;
@@ -528,11 +527,7 @@ fn perform_auto_relogin(bot: &Arc<Bot>, config: &BotConfig, running: &Arc<Atomic
         if !running.load(Ordering::Acquire) {
             return false;
         }
-        if flash
-            .call_str("AreServersLoaded", &[])
-            .map(|s| s.eq_ignore_ascii_case("true"))
-            .unwrap_or(false)
-        {
+        if flash.call_bool("areServersLoaded", &[]).unwrap_or(false) {
             loaded = true;
             break;
         }
@@ -545,7 +540,7 @@ fn perform_auto_relogin(bot: &Arc<Bot>, config: &BotConfig, running: &Arc<Atomic
     }
 
     // 4. Connect to configured server
-    let _ = flash.call_str("Connect", &[crate::host::FlashArg::from(server)]);
+    let _ = flash.call_bool("connectServer", &[crate::host::FlashArg::from(server)]);
 
     // 5. Wait until logged in and map finished loading (up to 40s)
     let mut connected = false;
@@ -583,7 +578,7 @@ fn perform_auto_relogin(bot: &Arc<Bot>, config: &BotConfig, running: &Arc<Atomic
     {
         bot.logs
             .push_debug("[AutoRelogin] Still in battleon — retrying relogin");
-        let _ = flash.call_str("Logout", &[]);
+        let _ = flash.call_bool("logout", &[]);
         sleep_interruptible(1500, running);
         return false;
     }

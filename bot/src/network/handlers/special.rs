@@ -287,22 +287,19 @@ pub(super) fn run_focus_taunt(bot: &Bot, target: &str, delay_ms: u64) {
             break;
         }
         let has_focus = flash
-            .call_str(
-                "GetAurasValue",
-                &[FlashArg::from("False"), FlashArg::from("Focus")],
+            .call_int(
+                "getAurasValue",
+                &[FlashArg::Bool(false), FlashArg::from("Focus")],
             )
-            .ok()
-            .and_then(|s| s.trim().parse::<i32>().ok())
             .unwrap_or(0)
             > 0;
         if has_focus {
             break;
         }
-        if let Ok(wait_str) = flash.call_str("skillAvailable", &[FlashArg::from("5")])
-            && let Ok(wait_ms) = wait_str.trim().parse::<u64>()
+        if let Ok(wait_ms) = flash.call_int("skillAvailable", &[FlashArg::from("5")])
             && wait_ms > 0
         {
-            std::thread::sleep(Duration::from_millis(wait_ms.min(12_000)));
+            std::thread::sleep(Duration::from_millis((wait_ms as u64).min(12_000)));
         }
         let _ = flash.call_bool("forceUseSkill", &[FlashArg::from("5")]);
         std::thread::sleep(Duration::from_millis(500));

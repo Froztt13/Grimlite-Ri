@@ -224,8 +224,8 @@ pub fn equip_potion_by_name(flash: &crate::flash::Flash, item_name: &str) {
         {
             break;
         }
-        let _ = flash.call_str(
-            "EquipPotion",
+        let _ = flash.call_bool(
+            "equipPotion",
             &[
                 FlashArg::from(item_id.as_str()),
                 FlashArg::from(desc),

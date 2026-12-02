@@ -71,8 +71,7 @@ pub fn handle(bot: &Arc<Bot>, cfg: &MaidConfig, parts: &[&str]) {
                             return;
                         }
                         if in_combat {
-                            let _ = flash.call_str("CancelAutoAttack", &[]);
-                            let _ = flash.call_str("CancelTarget", &[]);
+                            let _ = flash.call_bool("cancelTarget", &[]);
                         }
                         let _ = flash.call_str(
                             "moveToCell",

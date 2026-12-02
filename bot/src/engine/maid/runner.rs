@@ -311,9 +311,9 @@ impl MaidEngine {
                 && (mon_id == 2 || mon_id == 3)
                 && let Some(flash) = bot.flash()
             {
-                let _ = flash.call_str(
-                    "AttackMonsterByMonMapId",
-                    &[FlashArg::from(mon_id.to_string().as_str())],
+                let _ = flash.call_bool(
+                    "attackMonsterByMonMapId",
+                    &[FlashArg::from(mon_id)],
                 );
             }
             self.trigger_force_skill();
@@ -506,8 +506,7 @@ impl MaidEngine {
                     }
                     // Match `MaidRemake.cs::gotoTarget`: only exit combat if currently in combat
                     if snap.state == 2 {
-                        let _ = flash.call_str("CancelAutoAttack", &[]);
-                        let _ = flash.call_str("CancelTarget", &[]);
+                        let _ = flash.call_bool("cancelTarget", &[]);
                         if !snap.cell.is_empty() {
                             let pad = if snap.pad.is_empty() {
                                 "Spawn"
@@ -534,8 +533,7 @@ impl MaidEngine {
                             && !t_cell.eq_ignore_ascii_case(&snap.cell)
                         {
                             if snap.state == 2 {
-                                let _ = flash.call_str("CancelAutoAttack", &[]);
-                                let _ = flash.call_str("CancelTarget", &[]);
+                                let _ = flash.call_bool("cancelTarget", &[]);
                             }
                             let _ = flash.call_str(
                                 "moveToCell",
@@ -766,7 +764,7 @@ impl MaidEngine {
 
 fn is_player_in_map(flash: &Flash, username: &str) -> bool {
     flash
-        .call_str("PlayersInMap", &[])
+        .call_str("playersInMap", &[])
         .ok()
         .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok())
         .map(|list| {
@@ -778,7 +776,7 @@ fn is_player_in_map(flash: &Flash, username: &str) -> bool {
 
 fn is_player_in_my_cell(flash: &Flash, username: &str) -> bool {
     flash
-        .call_bool("GetCellPlayers", &[FlashArg::from(username.trim())])
+        .call_bool("getCellPlayers", &[FlashArg::from(username.trim())])
         .unwrap_or(true)
 }
 
@@ -789,7 +787,7 @@ fn get_target_cell_pad(flash: &Flash, username: &str) -> Option<(String, String)
         pad: String,
     }
     let cp = flash
-        .call_json::<CellPad>("GetPlayerCellPad", &[FlashArg::from(username.trim())])
+        .call_json::<CellPad>("getPlayerCellPad", &[FlashArg::from(username.trim())])
         .ok()?;
     if cp.cell.trim().is_empty() {
         return None;
@@ -804,20 +802,15 @@ fn get_target_cell_pad(flash: &Flash, username: &str) -> Option<(String, String)
 
 fn is_skill_ready(flash: &Flash, idx: &str) -> bool {
     flash
-        .call_str("skillAvailable", &[FlashArg::from(idx)])
-        .ok()
-        .and_then(|s| s.trim().parse::<i32>().ok())
+        .call_int("skillAvailable", &[FlashArg::from(idx)])
         .map(|v| v == 0)
         .unwrap_or(true)
 }
 
 fn get_aura_value(flash: &Flash, is_self: bool, aura_name: &str) -> f64 {
-    let flag = if is_self { "true" } else { "false" };
     flash
-        .call_str("GetAurasValue", &[FlashArg::from(flag), FlashArg::from(aura_name)])
-        .ok()
-        .and_then(|s| s.trim().parse::<f64>().ok())
-        .unwrap_or(0.0)
+        .call_int("getAurasValue", &[FlashArg::Bool(is_self), FlashArg::from(aura_name)])
+        .unwrap_or(0) as f64
 }
 
 fn ensure_potion_equipped(flash: &Flash, name: &str) {
@@ -872,7 +865,7 @@ fn parse_mon_map_id(spec: &str) -> Option<&str> {
 fn is_monster_available(flash: &Flash, spec: &str) -> bool {
     if let Some(id) = parse_mon_map_id(spec) {
         flash
-            .call_bool("IsMonsterAvailableByMonMapID", &[FlashArg::from(id)])
+            .call_bool("isMonsterAvailableByMonMapId", &[FlashArg::from(id)])
             .unwrap_or(false)
     } else {
         flash
@@ -883,7 +876,7 @@ fn is_monster_available(flash: &Flash, spec: &str) -> bool {
 
 fn attack_target_spec(flash: &Flash, spec: &str) {
     if let Some(id) = parse_mon_map_id(spec) {
-        let _ = flash.call_str("AttackMonsterByMonMapId", &[FlashArg::from(id)]);
+        let _ = flash.call_bool("attackMonsterByMonMapId", &[FlashArg::from(id)]);
     } else {
         let _ = flash.call_bool("attackMonster", &[FlashArg::from(spec.trim())]);
     }

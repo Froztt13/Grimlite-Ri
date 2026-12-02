@@ -109,11 +109,11 @@ pub fn evaluate(ctx: &mut CommandContext<'_>, kind: &StatementKind, v1: &str, v2
             .unwrap_or(false),
         StatementKind::QuestAvailable => ctx
             .flash
-            .call_bool("IsAvailable", &[FlashArg::from(n1)])
+            .call_bool("isQuestAvailable", &[FlashArg::from(n1)])
             .unwrap_or(false),
         StatementKind::QuestNotAvailable => !ctx
             .flash
-            .call_bool("IsAvailable", &[FlashArg::from(n1)])
+            .call_bool("isQuestAvailable", &[FlashArg::from(n1)])
             .unwrap_or(false),
         StatementKind::MonsterInRoom => ctx
             .flash
@@ -310,14 +310,12 @@ fn faction_rank(ctx: &CommandContext<'_>, name: &str) -> i32 {
 
 fn target_health(ctx: &CommandContext<'_>) -> i32 {
     ctx.flash
-        .call_str("GetTargetHealth", &[])
-        .ok()
-        .and_then(|s| s.trim().trim_matches('"').parse::<i32>().ok())
-        .unwrap_or(0)
+        .call_int("getTargetHealth", &[])
+        .unwrap_or(0) as i32
 }
 
 fn monster_health(ctx: &CommandContext<'_>, monster: &str) -> i32 {
-    if let Ok(mons) = ctx.flash.call_json::<Vec<Value>>("GetMonstersInCell", &[]) {
+    if let Ok(mons) = ctx.flash.call_json::<Vec<Value>>("getMonstersInCell", &[]) {
         let target = monster.trim().to_lowercase();
         if let Some(hp) = mons.iter().find_map(|m| {
             let name = m.get("sName").and_then(Value::as_str).unwrap_or("");
@@ -336,11 +334,11 @@ fn monster_health(ctx: &CommandContext<'_>, monster: &str) -> i32 {
 fn visible_monsters_count(ctx: &CommandContext<'_>) -> i32 {
     if let Ok(mons) = ctx
         .flash
-        .call_json::<Vec<Value>>("GetVisibleMonstersInCell", &[])
+        .call_json::<Vec<Value>>("getVisibleMonstersInCell", &[])
     {
         return mons.len() as i32;
     }
-    if let Ok(mons) = ctx.flash.call_json::<Vec<Value>>("GetMonstersInCell", &[]) {
+    if let Ok(mons) = ctx.flash.call_json::<Vec<Value>>("getMonstersInCell", &[]) {
         return mons.len() as i32;
     }
     0
@@ -348,7 +346,7 @@ fn visible_monsters_count(ctx: &CommandContext<'_>) -> i32 {
 
 fn players_in_map(ctx: &CommandContext<'_>) -> Vec<String> {
     ctx.flash
-        .call_json::<Vec<String>>("PlayersInMap", &[])
+        .call_json::<Vec<String>>("playersInMap", &[])
         .unwrap_or_default()
 }
 
@@ -406,10 +404,7 @@ fn player_hp_pct(ctx: &CommandContext<'_>, name: &str) -> i32 {
 }
 
 fn aura_value(ctx: &CommandContext<'_>, is_self: bool, aura_name: &str) -> i32 {
-    let flag = if is_self { "true" } else { "false" };
     ctx.flash
-        .call_str("GetAurasValue", &[FlashArg::from(flag), FlashArg::from(aura_name)])
-        .ok()
-        .and_then(|s| s.trim().trim_matches('"').parse::<f64>().ok())
-        .unwrap_or(0.0) as i32
+        .call_int("getAurasValue", &[FlashArg::Bool(is_self), FlashArg::from(aura_name)])
+        .unwrap_or(0) as i32
 }

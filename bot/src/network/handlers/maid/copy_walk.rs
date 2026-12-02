@@ -33,8 +33,8 @@ pub fn handle(bot: &Arc<Bot>, cfg: &MaidConfig, parts: &[&str]) {
         && y != 0.0
     {
         bot.spawn_flash_action(
-            "WalkToPoint",
-            vec![FlashArg::from(x.to_string()), FlashArg::from(y.to_string())],
+            "walkTo",
+            vec![FlashArg::from(x as i32), FlashArg::from(y as i32)],
         );
     }
 }

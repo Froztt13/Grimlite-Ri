@@ -633,7 +633,7 @@ fn grab_monsters(bot: &Arc<Bot>, order: GrabOrderBy, all_in_map: bool) -> Vec<Gr
 
     if !all_in_map
         && let Some(flash) = bot.flash()
-        && let Ok(raw) = flash.call_str("GetMonstersInCell", &[])
+        && let Ok(raw) = flash.call_str("getMonstersInCell", &[])
         && let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(&raw)
     {
         for m in &arr {

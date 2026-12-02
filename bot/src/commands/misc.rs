@@ -75,7 +75,7 @@ pub fn execute(ctx: &mut CommandContext<'_>, cmd: &BotCommand) -> usize {
             ctx.bot.apply_options(opts);
         }
         BotCommand::Logout => {
-            let _ = ctx.flash.call_str("Logout", &[]);
+            let _ = ctx.flash.call_bool("logout", &[]);
             ctx.sleep(500);
         }
         BotCommand::Beep { times } => {
@@ -93,7 +93,7 @@ pub fn execute(ctx: &mut CommandContext<'_>, cmd: &BotCommand) -> usize {
             if !target.trim().is_empty() {
                 let _ = ctx
                     .flash
-                    .call_str("GoTo", &[FlashArg::from(target.trim())]);
+                    .call_bool("goTo", &[FlashArg::from(target.trim())]);
                 ctx.sleep(500);
                 ctx.wait_until(40_000, 250, || {
                     !ctx.flash.call_bool("isMapLoading", &[]).unwrap_or(false)

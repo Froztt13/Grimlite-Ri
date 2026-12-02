@@ -103,7 +103,7 @@ impl MaidWindow {
             .name("maid-players".into())
             .spawn(move || {
                 if let Some(flash) = bot.flash()
-                    && let Ok(raw) = flash.call_str("PlayersInMap", &[])
+                    && let Ok(raw) = flash.call_str("playersInMap", &[])
                     && let Ok(mut list) = serde_json::from_str::<Vec<String>>(&raw)
                 {
                     list.sort_by_key(|s| s.to_ascii_lowercase());

@@ -396,7 +396,7 @@ impl LoadersWindow {
                     .clicked()
                 {
                     self.bot.spawn_flash_action(
-                        "BuyItemQty",
+                        "buyItemQty",
                         vec![
                             FlashArg::from(*item_id),
                             FlashArg::from(*shop_item_id),
@@ -455,7 +455,7 @@ impl LoadersWindow {
                 }
                 if ui.button("Complete Quest (Maxed)").clicked() {
                     self.bot.spawn_flash_action(
-                        "Complete",
+                        "completeQuest",
                         vec![
                             FlashArg::from(*quest_id),
                             FlashArg::from(-1),

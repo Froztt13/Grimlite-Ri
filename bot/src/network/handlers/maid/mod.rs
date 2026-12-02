@@ -76,8 +76,7 @@ impl Interceptor for MaidPacketRouter {
                                 if let Some(flash) = b.flash() {
                                     let snap = b.player_snapshot();
                                     if snap.state == 2 {
-                                        let _ = flash.call_str("CancelAutoAttack", &[]);
-                                        let _ = flash.call_str("CancelTarget", &[]);
+                                        let _ = flash.call_bool("cancelTarget", &[]);
                                         if !snap.cell.is_empty() {
                                             let pad = if snap.pad.is_empty() {
                                                 "Spawn"

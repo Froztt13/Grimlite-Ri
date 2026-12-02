@@ -29,13 +29,12 @@ pub fn execute(ctx: &mut CommandContext<'_>, cmd: &BotCommand) -> usize {
                 return ctx.idx + 1;
             }
             if *wait {
-                if let Ok(ms_str) = ctx
+                if let Ok(ms) = ctx
                     .flash
-                    .call_str("skillAvailable", &[FlashArg::from(index.as_str())])
-                    && let Ok(ms) = ms_str.trim().parse::<u64>()
+                    .call_int("skillAvailable", &[FlashArg::from(index.as_str())])
                     && ms > 0
                 {
-                    ctx.sleep(ms.min(15_000));
+                    ctx.sleep((ms as u64).min(15_000));
                 }
                 find_target(ctx, &target);
             }

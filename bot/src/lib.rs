@@ -152,7 +152,7 @@ impl Bot {
                 b.auto_attack.stop(b.clone());
                 b.maid.stop(&b);
                 b.plugins.unload_all();
-                b.spawn_flash_action("Logout", vec![]);
+                b.spawn_flash_action("logout", vec![]);
                 b.anti_mod.set_alert(StaffAlert {
                     username: username.to_string(),
                     access_level,
@@ -471,11 +471,10 @@ impl Bot {
                 let _ = std::thread::Builder::new()
                     .name("grimlite-stop-disengage".into())
                     .spawn(move || {
-                        let _ = flash.call_str("CancelAutoAttack", &[]);
-                        let _ = flash.call_str("CancelTarget", &[]);
+                        let _ = flash.call_bool("cancelTarget", &[]);
                         if !cell.is_empty() {
-                            let _ = flash.call_str(
-                                "Jump",
+                            let _ = flash.call_bool(
+                                "moveToCell",
                                 &[FlashArg::from(cell.as_str()), FlashArg::from(pad.as_str())],
                             );
                         }
@@ -675,7 +674,7 @@ impl Bot {
                                     match std::fs::read(path) {
                                         Ok(bytes) => {
                                             let b64 = encode_base64(&bytes);
-                                            let _ = flash.call_str(
+                                            let _ = flash.call_bool(
                                                 "setLagKillerImage",
                                                 &[FlashArg::from(b64)],
                                             );
@@ -689,7 +688,7 @@ impl Bot {
                                 }
                                 _ => {
                                     let _ = flash
-                                        .call_str("setLagKillerImage", &[FlashArg::from("")]);
+                                        .call_bool("setLagKillerImage", &[FlashArg::from("")]);
                                 }
                             }
                         }
@@ -743,7 +742,7 @@ impl Bot {
                         let target = desired.follow_player.trim().to_ascii_lowercase();
                         if !target.is_empty() && target != "player name" {
                             let in_map = flash
-                                .call_str("PlayersInMap", &[])
+                                .call_str("playersInMap", &[])
                                 .ok()
                                 .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok())
                                 .map(|list| {
@@ -757,7 +756,7 @@ impl Bot {
                                     &[FlashArg::from("Blank"), FlashArg::from("Spawn")],
                                 );
                                 std::thread::sleep(Duration::from_millis(600));
-                                let _ = flash.call_str("GoTo", &[FlashArg::from(target.as_str())]);
+                                let _ = flash.call_bool("goTo", &[FlashArg::from(target.as_str())]);
                             }
                         }
                     }

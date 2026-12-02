@@ -22,6 +22,15 @@ impl Flash {
         Ok(s.trim().trim_matches('"').eq_ignore_ascii_case("true"))
     }
 
+    pub fn call_int(&self, name: &str, args: &[FlashArg]) -> Result<i64, BotError> {
+        let s = self.call_str(name, args)?;
+        let trimmed = s.trim();
+        trimmed
+            .parse::<i64>()
+            .or_else(|_| trimmed.parse::<f64>().map(|f| f as i64))
+            .map_err(|e| BotError::FlashCall(name.to_string(), e.to_string()))
+    }
+
     pub fn call_json<T: DeserializeOwned>(
         &self,
         name: &str,
