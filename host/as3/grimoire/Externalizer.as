@@ -17,12 +17,14 @@ package grimoire {
 			bind("hostInfo", host.hostInfo);
 			bind("loadClient", host.loadClient);
 			bind("isLoggedIn", isLoggedIn);
+			bind("IsAfk", isAfk);
 			bind("username", host.username);
 			bind("getPlayerState", host.getPlayerState);
 			bind("login", host.login);
 			bind("clickServer", host.clickServer);
 			bind("logout", logout);
 			bind("relogin", relogin);
+			bind("resetServers", resetServers);
 			bind("isTemporarilyKicked", isTemporarilyKicked);
 			bind("areServersLoaded", areServersLoaded);
 			bind("connectServer", connectServer);
@@ -127,14 +129,21 @@ package grimoire {
 			return Player.IsLoggedIn() == Root.TrueString;
 		}
 
+		private static function isAfk():Boolean {
+			return Player.IsAfk() == Root.TrueString;
+		}
+
 		private static function logout():Boolean {
 			Player.Logout();
 			return true;
 		}
 
 		private static function relogin():Boolean {
-			AutoRelogin.Login();
-			return true;
+			return AutoRelogin.Login();
+		}
+
+		private static function resetServers():Boolean {
+			return AutoRelogin.ResetServers();
 		}
 
 		private static function isTemporarilyKicked():Boolean {

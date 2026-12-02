@@ -37,6 +37,26 @@ impl<'a> CommandContext<'a> {
         self.running.load(Ordering::Acquire)
     }
 
+    /// Returns `true` while the bot is running, logged in, alive, and not pending an AFK action.
+    /// Long-running combat loops use this so death, logout, or AFK immediately returns control
+    /// to the runner loop instead of stalling inside a command.
+    pub fn is_alive_and_logged_in(&self) -> bool {
+        if !self.is_running() || !self.bot.is_logged_in() {
+            return false;
+        }
+        let snap = self.bot.player_snapshot();
+        if snap.max_hp > 0 && (!snap.alive || snap.hp <= 0) {
+            return false;
+        }
+        if ((self.config.auto_relogin && self.config.auto_relogin_any)
+            || self.config.restart_on_afk)
+            && self.bot.state.is_afk()
+        {
+            return false;
+        }
+        true
+    }
+
     pub fn sleep(&self, ms: u64) {
         sleep_interruptible(ms, self.running);
     }

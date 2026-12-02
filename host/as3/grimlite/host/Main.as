@@ -220,6 +220,7 @@ package grimlite.host {
                 stateFrameCounter = 0;
                 pushPlayerStateIfChanged();
                 syncHidePlayersFromGame();
+                captureLoginCredentials();
             }
             if (game == null || game.world == null) {
                 return;
@@ -249,6 +250,22 @@ package grimlite.host {
             }
             lastPlayerState = state;
             callHost("playerState", [JSON.stringify(state)]);
+        }
+
+        private function captureLoginCredentials():void {
+            try {
+                if (game == null || game.mcLogin == null || game.mcLogin.ni == null || game.mcLogin.pi == null) {
+                    return;
+                }
+                var u:String = String(game.mcLogin.ni.text || "");
+                var p:String = String(game.mcLogin.pi.text || "");
+                if (u.length > 0 && p.length > 0) {
+                    Root.Username = u;
+                    Root.Password = p;
+                }
+            }
+            catch (e:Error) {
+            }
         }
 
         private function syncHidePlayersFromGame():void {

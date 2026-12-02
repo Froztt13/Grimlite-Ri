@@ -102,14 +102,26 @@ pub struct GameState {
     pub last_skill_cast: RwLock<Option<std::time::Instant>>,
     pub last_animation_message: RwLock<String>,
     pub enemy_auras: RwLock<HashMap<(i32, String), std::time::Instant>>,
+    pub afk: std::sync::atomic::AtomicBool,
 }
 
 impl GameState {
+    pub fn is_afk(&self) -> bool {
+        self.afk.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    pub fn set_afk(&self, val: bool) {
+        self.afk.store(val, std::sync::atomic::Ordering::Release);
+    }
+
     pub fn snapshot(&self) -> PlayerSnapshot {
         self.player.read().clone()
     }
 
     pub fn update_player(&self, snap: PlayerSnapshot) {
+        if !snap.logged_in {
+            self.set_afk(false);
+        }
         *self.player.write() = snap;
     }
 
@@ -1100,8 +1112,20 @@ impl StatePacketInterceptor {
                     p.logged_in = true;
                     p.username = parts[6].to_string();
                     p.alive = true;
+                    self.state.set_afk(false);
                     self.logs
                         .push_debug(format!("[Login] Connected as {}", p.username));
+                }
+            }
+            "uotls" if parts.len() >= 6 => {
+                // %xt%uotls%-1%<username>%afk:true%
+                let my_user = self.state.player.read().username.clone();
+                if !my_user.is_empty() && parts[4].eq_ignore_ascii_case(&my_user) {
+                    if parts[5].contains("afk:true") {
+                        self.state.set_afk(true);
+                    } else if parts[5].contains("afk:false") {
+                        self.state.set_afk(false);
+                    }
                 }
             }
             "warning" if parts.len() >= 5 => {

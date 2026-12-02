@@ -129,7 +129,7 @@ pub fn execute(ctx: &mut CommandContext<'_>, cmd: &BotCommand) -> usize {
             let m = ctx.resolve(monster);
             let items = ctx.resolve(item_name);
             let qtys = ctx.resolve(quantity);
-            while ctx.is_running() && !has_all_items(ctx, &items, &qtys, *is_temp) {
+            while ctx.is_alive_and_logged_in() && !has_all_items(ctx, &items, &qtys, *is_temp) {
                 if *hunt && hunt_monster_cell_if_needed(ctx, &m, "Spawn") {
                     continue;
                 }
@@ -176,7 +176,7 @@ pub fn execute(ctx: &mut CommandContext<'_>, cmd: &BotCommand) -> usize {
 
             let mon = ctx.resolve(monster);
             let mut cell_idx = 0usize;
-            while ctx.is_running() && !has_all_items(ctx, &items, &qtys, *is_temp) {
+            while ctx.is_alive_and_logged_in() && !has_all_items(ctx, &items, &qtys, *is_temp) {
                 if cells.len() > 1 {
                     // Explicit multi-cell rotation (`.gbot` comma-separated cells)
                     if !ctx
@@ -221,7 +221,7 @@ pub fn execute(ctx: &mut CommandContext<'_>, cmd: &BotCommand) -> usize {
             let items = ctx.resolve(item_name);
             let qtys = ctx.resolve(quantity);
             let mon = ctx.resolve(monster);
-            while ctx.is_running() {
+            while ctx.is_alive_and_logged_in() {
                 let done = if *quest_id > 0 {
                     ctx.flash
                         .call_bool("canCompleteQuest", &[FlashArg::from(*quest_id)])
@@ -390,7 +390,7 @@ pub fn kill_once(ctx: &mut CommandContext<'_>, monster: &str) {
     let skill_delay = ctx.config.skill_delay.max(150);
     let lower_mon = monster.trim().to_ascii_lowercase();
 
-    while ctx.is_running() && start.elapsed() < Duration::from_secs(40) {
+    while ctx.is_alive_and_logged_in() && start.elapsed() < Duration::from_secs(40) {
         // Respect Anti Counter Attack (mirrors Grimlite-Li CmdKill.AntiCounterHandler)
         if (ctx.config.anti_counter || ctx.bot.options.get().anti_counter)
             && ctx.bot.anti_counter.is_paused()

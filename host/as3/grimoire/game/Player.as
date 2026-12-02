@@ -15,6 +15,21 @@ package grimoire.game
 				? Root.TrueString : Root.FalseString;
 		}
 
+		public static function IsAfk():String
+		{
+			try
+			{
+				return (Root.Game != null &&
+					Root.Game.world != null &&
+					Root.Game.world.myAvatar != null &&
+					Root.Game.world.myAvatar.dataLeaf != null &&
+					Root.Game.world.myAvatar.dataLeaf.afk == true)
+					? Root.TrueString : Root.FalseString;
+			}
+			catch (e:Error) {}
+			return Root.FalseString;
+		}
+
 		public static function HasTarget():String
 		{
 			return Root.Game != null && Root.Game.world != null && Root.Game.world.myAvatar != null &&

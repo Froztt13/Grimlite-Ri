@@ -369,6 +369,19 @@ impl BotRunner {
                     if config.commands.is_empty() {
                         break;
                     }
+                    // Keep runtime behavior flags synced with live UI edits while running.
+                    {
+                        let live = bot.runner.config();
+                        config.auto_relogin = live.auto_relogin;
+                        config.auto_relogin_any = live.auto_relogin_any;
+                        config.server = live.server;
+                        config.relog_delay = live.relog_delay;
+                        config.restart_upon_death = live.restart_upon_death;
+                        config.restart_on_afk = live.restart_on_afk;
+                        config.bot_delay = live.bot_delay;
+                        config.skill_delay = live.skill_delay;
+                        config.anti_counter = live.anti_counter;
+                    }
                     while paused.load(Ordering::Acquire) && running.load(Ordering::Acquire) {
                         std::thread::sleep(Duration::from_millis(100));
                     }
@@ -377,7 +390,7 @@ impl BotRunner {
                     }
 
                     if !bot.is_logged_in() {
-                        if !config.auto_relogin || !bot.runner.config().auto_relogin {
+                        if !config.auto_relogin {
                             bot.logs
                                 .push_debug("[Bot] Stopped (logged out, auto-relogin disabled)");
                             running.store(false, Ordering::Release);
@@ -391,20 +404,38 @@ impl BotRunner {
                         continue;
                     }
 
+                    // Death handling (mirrors Grimlite-Li Bot.cs lines 223-232)
                     let snap = bot.player_snapshot();
-                    if config.restart_upon_death
-                        && snap.max_hp > 0
-                        && (!snap.alive || snap.hp <= 0)
-                    {
-                        bot.logs.push_debug("[Bot] Player died — waiting to respawn & restarting");
-                        while running.load(Ordering::Acquire) {
+                    if snap.max_hp > 0 && (!snap.alive || snap.hp <= 0) {
+                        bot.logs.push_debug("[Bot] Player died — waiting to respawn...");
+                        let prev_opts = bot.options.get();
+                        if prev_opts.provoke_monsters {
+                            let mut tmp = prev_opts.clone();
+                            tmp.provoke_monsters = false;
+                            bot.apply_options(tmp);
+                        }
+                        if let Some(flash) = bot.flash() {
+                            let _ = flash.call_bool("setSpawnPoint", &[]);
+                        }
+                        for _ in 0..20 {
+                            if !running.load(Ordering::Acquire) || !bot.is_logged_in() {
+                                break;
+                            }
                             sleep_interruptible(500, &running);
                             let s = bot.player_snapshot();
                             if s.alive && s.hp > 0 {
                                 break;
                             }
                         }
-                        index.store(0, Ordering::Release);
+                        sleep_interruptible(1000, &running);
+                        bot.apply_options(prev_opts);
+                        if config.restart_upon_death {
+                            bot.logs.push_debug("[Bot] Respawned — restarting bot");
+                            index.store(0, Ordering::Release);
+                        } else {
+                            let cur = index.load(Ordering::Acquire);
+                            index.store(cur.saturating_sub(1), Ordering::Release);
+                        }
                         continue;
                     }
 
@@ -421,11 +452,10 @@ impl BotRunner {
 
                     // Relogin or restart on AFK (mirrors Grimlite-Li chkAFK / chkRestartAFK)
                     if (config.auto_relogin && config.auto_relogin_any) || config.restart_on_afk {
-                        let is_afk = flash
-                            .call_str("IsAfk", &[])
-                            .map(|s| s.eq_ignore_ascii_case("true"))
-                            .unwrap_or(false);
+                        let is_afk = bot.state.is_afk()
+                            || flash.call_bool("IsAfk", &[]).unwrap_or(false);
                         if is_afk {
+                            bot.state.set_afk(false);
                             if config.auto_relogin && config.auto_relogin_any {
                                 bot.logs.push_debug("[Bot] Player AFK — logging out for auto-relogin");
                                 let _ = flash.call_bool("logout", &[]);
@@ -433,7 +463,18 @@ impl BotRunner {
                                 continue;
                             } else if config.restart_on_afk {
                                 bot.logs.push_debug("[Bot] Player AFK — restarting bot");
+                                let snap = bot.player_snapshot();
+                                if !snap.cell.is_empty() && !snap.pad.is_empty() {
+                                    let _ = flash.call_bool(
+                                        "moveToCell",
+                                        &[
+                                            crate::host::FlashArg::from(snap.cell.as_str()),
+                                            crate::host::FlashArg::from(snap.pad.as_str()),
+                                        ],
+                                    );
+                                }
                                 index.store(0, Ordering::Release);
+                                sleep_interruptible(600, &running);
                                 continue;
                             }
                         }
@@ -518,10 +559,19 @@ fn perform_auto_relogin(bot: &Arc<Bot>, config: &BotConfig, running: &Arc<Atomic
         return false;
     }
 
-    // 2. Trigger Flash Login
-    let _ = flash.call_bool("relogin", &[]);
+    // 2. Clear cached server list before triggering fresh HTTP authentication
+    let _ = flash.call_bool("resetServers", &[]);
 
-    // 3. Wait for server list to load (up to 30s)
+    // 3. Trigger Flash Login (full HTTP re-authentication from scratch)
+    if !flash.call_bool("relogin", &[]).unwrap_or(false) {
+        bot.logs.push_debug(
+            "[AutoRelogin] Re-authentication failed (missing credentials or login screen)",
+        );
+        bot.apply_options(prev_opts);
+        return false;
+    }
+
+    // 4. Wait for server list to load from fresh auth response (up to 30s)
     let mut loaded = false;
     for _ in 0..60 {
         if !running.load(Ordering::Acquire) {
@@ -536,13 +586,14 @@ fn perform_auto_relogin(bot: &Arc<Bot>, config: &BotConfig, running: &Arc<Atomic
     if !loaded || !running.load(Ordering::Acquire) {
         bot.logs
             .push_debug("[AutoRelogin] Timed out waiting for server list");
+        bot.apply_options(prev_opts);
         return false;
     }
 
-    // 4. Connect to configured server
+    // 5. Connect to configured server
     let _ = flash.call_bool("connectServer", &[crate::host::FlashArg::from(server)]);
 
-    // 5. Wait until logged in and map finished loading (up to 40s)
+    // 6. Wait until logged in and map finished loading (up to 40s)
     let mut connected = false;
     for _ in 0..80 {
         if !running.load(Ordering::Acquire) {
@@ -566,22 +617,8 @@ fn perform_auto_relogin(bot: &Arc<Bot>, config: &BotConfig, running: &Arc<Atomic
     let delay = config.relog_delay.clamp(1000, 20_000);
     sleep_interruptible(delay, running);
 
-    // 7. Restore visual options
+    // 8. Restore visual options
     bot.apply_options(prev_opts);
-
-    // 8. Optional retry if still stuck in battleon (mirrors EnsureLoginSuccess)
-    if config.relog_retry_upon_failure
-        && bot
-            .player_snapshot()
-            .map
-            .eq_ignore_ascii_case("battleon")
-    {
-        bot.logs
-            .push_debug("[AutoRelogin] Still in battleon — retrying relogin");
-        let _ = flash.call_bool("logout", &[]);
-        sleep_interruptible(1500, running);
-        return false;
-    }
 
     bot.logs
         .push_debug(format!("[AutoRelogin] Connected to `{server}`"));

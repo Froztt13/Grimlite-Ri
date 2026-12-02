@@ -56,18 +56,6 @@ impl BotManagerWindow {
                 {
                     dirty = true;
                 }
-                if ui
-                    .add_enabled(
-                        cfg.auto_relogin,
-                        egui::Checkbox::new(
-                            &mut cfg.relog_retry_upon_failure,
-                            "Relog again if in battleon",
-                        ),
-                    )
-                    .changed()
-                {
-                    dirty = true;
-                }
                 ui.horizontal(|ui| {
                     ui.label("Delay");
                     dirty |= theme::num_input(ui, &mut cfg.relog_delay, 1000..=20_000, 62.0)

@@ -19,25 +19,68 @@ package grimoire.game
 			return Root.FalseString;
 		}
 
-		public static function Login():void
-		{
-			FixLogin(Root.Username, Root.Password);
-		}
-
-		public static function FixLogin(username:String, password:String):void
+		public static function ResetServers():Boolean
 		{
 			try
 			{
-				if (Root.Game.charCount() > 0)
+				if (Root.Game != null && Root.Game.serialCmd != null)
 				{
-					Root.Game.removeAllChildren();
+					Root.Game.serialCmd.servers = [];
+					return true;
+				}
+			}
+			catch (e:Error) {}
+			return false;
+		}
+
+		public static function Login():Boolean
+		{
+			var u:String = Root.Username;
+			var p:String = Root.Password;
+			if ((u == null || u.length == 0 || p == null || p.length == 0) &&
+				Root.Game != null && Root.Game.mcLogin != null)
+			{
+				try
+				{
+					if (Root.Game.mcLogin.ni != null && Root.Game.mcLogin.pi != null)
+					{
+						var ni:String = String(Root.Game.mcLogin.ni.text || "");
+						var pi:String = String(Root.Game.mcLogin.pi.text || "");
+						if (ni.length > 0 && pi.length > 0)
+						{
+							u = ni;
+							p = pi;
+						}
+					}
+				}
+				catch (e:Error) {}
+			}
+			return FixLogin(u, p);
+		}
+
+		public static function FixLogin(username:String, password:String):Boolean
+		{
+			if (username == null || username.length == 0 || password == null || password.length == 0)
+			{
+				return false;
+			}
+			try
+			{
+				if (Root.Game != null && Root.Game.mcLogin == null)
+				{
 					Root.Game.gotoAndPlay("Login");
 				}
+			}
+			catch (e:Error) {}
+			try
+			{
 				Root.Username = username;
 				Root.Password = password;
 				Root.Game.login(username, password);
+				return true;
 			}
 			catch (e:Error) {}
+			return false;
 		}
 
 		public static function AreServersLoaded():String
@@ -57,17 +100,30 @@ package grimoire.game
 		{
 			try
 			{
+				var wanted:String = name != null ? name.toLowerCase() : "";
+				var matched:Object = null;
 				for each (var server:Object in Root.Game.serialCmd.servers)
 				{
 					if (server.sName == name)
 					{
-						server.iMax = 5000;
-						Root.Game.objServerInfo = server;
-						Root.Game.chatF.iChat = server.iChat;
+						matched = server;
 						break;
 					}
+					if (matched == null && String(server.sName).toLowerCase() == wanted)
+					{
+						matched = server;
+					}
 				}
-				Root.Game.connectTo(Root.Game.objServerInfo.sIP, Root.Game.objServerInfo.iPort);
+				if (matched != null)
+				{
+					matched.iMax = 5000;
+					Root.Game.objServerInfo = matched;
+					Root.Game.chatF.iChat = matched.iChat;
+				}
+				if (Root.Game.objServerInfo != null)
+				{
+					Root.Game.connectTo(Root.Game.objServerInfo.sIP, Root.Game.objServerInfo.iPort);
+				}
 			}
 			catch (e:Error) {}
 		}
