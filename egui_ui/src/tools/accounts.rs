@@ -67,11 +67,7 @@ impl AccountsWindow {
             filter: String::new(),
             revealed_rows: HashSet::new(),
             selected_accounts: HashSet::new(),
-            selected_server: grimlite_bot::options::AQW_SERVERS
-                .first()
-                .copied()
-                .unwrap_or("Artix")
-                .to_string(),
+            selected_server: "Yorumi".to_string(),
             pending_launches: Vec::new(),
             pending_delete: None,
             add_username: String::new(),
@@ -138,8 +134,7 @@ impl AccountsWindow {
                                 .accounts
                                 .iter()
                                 .filter(|a| {
-                                    q.is_empty()
-                                        || a.username.to_ascii_lowercase().contains(&q)
+                                    q.is_empty() || a.username.to_ascii_lowercase().contains(&q)
                                 })
                                 .map(|a| a.username.to_ascii_lowercase())
                                 .collect();
@@ -152,7 +147,9 @@ impl AccountsWindow {
                                     !visible_keys.is_empty(),
                                     egui::Checkbox::new(&mut all_selected, "All"),
                                 )
-                                .on_hover_text("Select / deselect all visible accounts for multi-launch")
+                                .on_hover_text(
+                                    "Select / deselect all visible accounts for multi-launch",
+                                )
                                 .changed()
                             {
                                 if all_selected {
@@ -171,18 +168,21 @@ impl AccountsWindow {
                                     .strong()
                                     .color(Palette::TEXT_TITLE),
                             );
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui.label(
-                                    RichText::new(format!("{} saved", self.accounts.len()))
-                                        .small()
-                                        .weak(),
-                                );
-                                ui.add(
-                                    TextEdit::singleline(&mut self.filter)
-                                        .hint_text("Search username...")
-                                        .desired_width(145.0),
-                                );
-                            });
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.label(
+                                        RichText::new(format!("{} saved", self.accounts.len()))
+                                            .small()
+                                            .weak(),
+                                    );
+                                    ui.add(
+                                        TextEdit::singleline(&mut self.filter)
+                                            .hint_text("Search username...")
+                                            .desired_width(145.0),
+                                    );
+                                },
+                            );
                         });
                         ui.add_space(4.0);
                     });
@@ -595,7 +595,13 @@ impl AccountsWindow {
         if username.is_empty() || password.is_empty() {
             return;
         }
-        upsert_account(&mut self.accounts, SavedAccount { username: username.clone(), password });
+        upsert_account(
+            &mut self.accounts,
+            SavedAccount {
+                username: username.clone(),
+                password,
+            },
+        );
         save_accounts(&self.accounts);
         self.add_username.clear();
         self.add_password.clear();
@@ -659,12 +665,7 @@ impl AccountsWindow {
     }
 }
 
-fn green_action_button(
-    ui: &mut Ui,
-    label: &str,
-    enabled: bool,
-    size: [f32; 2],
-) -> egui::Response {
+fn green_action_button(ui: &mut Ui, label: &str, enabled: bool, size: [f32; 2]) -> egui::Response {
     ui.scope(|ui| {
         if enabled {
             let w = &mut ui.style_mut().visuals.widgets;
@@ -999,7 +1000,10 @@ mod tests {
         assert!(enc1.starts_with(ENCRYPTED_PREFIX));
         assert!(!enc1.contains("remake"));
         assert!(!enc1.contains("super_secret_password"));
-        assert_ne!(enc1, enc2, "each encryption should use a fresh random nonce");
+        assert_ne!(
+            enc1, enc2,
+            "each encryption should use a fresh random nonce"
+        );
 
         let decrypted = decrypt_payload(&key, &enc1).expect("valid ciphertext should decrypt");
         let parsed = parse_accounts_json(std::str::from_utf8(&decrypted).unwrap());
