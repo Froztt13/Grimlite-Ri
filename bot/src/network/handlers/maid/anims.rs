@@ -50,21 +50,14 @@ pub fn handle(bot: &Arc<Bot>, cfg: &MaidConfig, raw: &str) {
                 .iter()
                 .find(|t| msg_lower.contains(&t.text))
             {
-                let snap = bot.player_snapshot();
-                bot.maid.sync_cell_state(&snap.cell, &snap.map);
-                if bot.maid.should_trigger_special_anim(
-                    cfg.ultra_boss_mode(),
-                    trigger,
-                    &msg_lower,
-                ) {
-                    bot.maid.trigger_force_skill();
-                    bot.logs
-                        .push_debug(format!("[Maid] Special anim matched `{msg}` -> force skill"));
-                } else {
-                    bot.logs.push_debug(format!(
-                        "[Maid] Special anim matched `{msg}` -> skipped (waiting turn)"
-                    ));
-                }
+                let mon_id: i32 = anim
+                    .get("tInf")
+                    .and_then(Value::as_str)
+                    .and_then(|s| s.split(':').nth(1))
+                    .and_then(|n| n.parse().ok())
+                    .unwrap_or(0);
+                bot.maid
+                    .on_special_anim_matched(bot, cfg, trigger, msg, &msg_lower, mon_id);
             }
         }
     }

@@ -576,15 +576,6 @@ impl UltraBossMode {
             Self::GramielL1 | Self::GramielL2 | Self::GramielR1 | Self::GramielR2
         )
     }
-
-    /// Returns `(my_crystal_id, other_crystal_id)` for Gramiel crystal HP balancing.
-    pub fn gramiel_crystal_pair(self) -> Option<(&'static str, &'static str)> {
-        match self {
-            Self::GramielL1 | Self::GramielL2 => Some(("2", "3")),
-            Self::GramielR1 | Self::GramielR2 => Some(("3", "2")),
-            _ => None,
-        }
-    }
 }
 
 /// Parsed entry from `LockedZoneHandlerMaps` (`map-room;cell;pad`).

@@ -56,6 +56,7 @@ pub struct MaidEngine {
     sun_convergence_count: AtomicU32,
     moon_convergence_count: AtomicU32,
     starfire_count: AtomicU32,
+    crystal_count: AtomicU32,
     special_msg_counts: RwLock<HashMap<String, u32>>,
     counter_paused: AtomicBool,
 }
@@ -81,6 +82,7 @@ impl Default for MaidEngine {
             sun_convergence_count: AtomicU32::new(0),
             moon_convergence_count: AtomicU32::new(0),
             starfire_count: AtomicU32::new(0),
+            crystal_count: AtomicU32::new(0),
             special_msg_counts: RwLock::new(HashMap::new()),
             counter_paused: AtomicBool::new(false),
         }
@@ -199,6 +201,7 @@ impl MaidEngine {
         self.sun_convergence_count.store(0, Ordering::Release);
         self.moon_convergence_count.store(0, Ordering::Release);
         self.starfire_count.store(0, Ordering::Release);
+        self.crystal_count.store(0, Ordering::Release);
         self.special_msg_counts.write().clear();
         *self.lock_target.write() = None;
     }
@@ -216,19 +219,34 @@ impl MaidEngine {
         *last_m = map.to_string();
     }
 
-    /// Evaluates P1 (Odd) / P2 (Even) alternation for Ultra Boss special anims messages.
-    pub fn should_trigger_ultra_boss(&self, mode: UltraBossMode, msg_lower: &str) -> bool {
-        let (needle, counter, want_odd) = match mode {
-            UltraBossMode::AscSolsticeP1 => ("sun converge", &self.sun_convergence_count, true),
-            UltraBossMode::AscSolsticeP2 => ("sun converge", &self.sun_convergence_count, false),
-            UltraBossMode::AscMidnightP1 => ("moon converge", &self.moon_convergence_count, true),
-            UltraBossMode::AscMidnightP2 => ("moon converge", &self.moon_convergence_count, false),
-            UltraBossMode::AstEmpyreanP1 => ("behold our starfire", &self.starfire_count, true),
-            UltraBossMode::AstEmpyreanP2 => ("behold our starfire", &self.starfire_count, false),
+    /// Evaluates P1 (Odd) / P2 (Even) alternation for Ultra Boss special anims messages
+    /// (including Gramiel L1/L2 `mon_id == 2` and R1/R2 `mon_id == 3` crystal filtering).
+    pub fn should_trigger_ultra_boss(
+        &self,
+        mode: UltraBossMode,
+        msg_lower: &str,
+        mon_id: i32,
+    ) -> bool {
+        let (needle, counter, want_odd, required_mon_id) = match mode {
+            UltraBossMode::AscSolsticeP1 => ("sun converge", &self.sun_convergence_count, true, None),
+            UltraBossMode::AscSolsticeP2 => ("sun converge", &self.sun_convergence_count, false, None),
+            UltraBossMode::AscMidnightP1 => ("moon converge", &self.moon_convergence_count, true, None),
+            UltraBossMode::AscMidnightP2 => ("moon converge", &self.moon_convergence_count, false, None),
+            UltraBossMode::AstEmpyreanP1 => ("behold our starfire", &self.starfire_count, true, None),
+            UltraBossMode::AstEmpyreanP2 => ("behold our starfire", &self.starfire_count, false, None),
+            UltraBossMode::GramielL1 => ("shattering", &self.crystal_count, true, Some(2)),
+            UltraBossMode::GramielL2 => ("shattering", &self.crystal_count, false, Some(2)),
+            UltraBossMode::GramielR1 => ("shattering", &self.crystal_count, true, Some(3)),
+            UltraBossMode::GramielR2 => ("shattering", &self.crystal_count, false, Some(3)),
             _ => return true,
         };
         if !msg_lower.contains(needle) {
             return true;
+        }
+        if let Some(expected_id) = required_mon_id
+            && mon_id != expected_id
+        {
+            return false;
         }
         let count = counter.fetch_add(1, Ordering::AcqRel) + 1;
         if want_odd {
@@ -244,9 +262,20 @@ impl MaidEngine {
         mode: UltraBossMode,
         trigger: &SpecialAnimTrigger,
         msg_lower: &str,
+        mon_id: i32,
     ) -> bool {
+        if msg_lower.contains("shattering") {
+            let wrong_crystal = match mode {
+                UltraBossMode::GramielL1 | UltraBossMode::GramielL2 => mon_id != 2,
+                UltraBossMode::GramielR1 | UltraBossMode::GramielR2 => mon_id != 3,
+                _ => false,
+            };
+            if wrong_crystal {
+                return false;
+            }
+        }
         match trigger.parity {
-            TriggerParity::Any => self.should_trigger_ultra_boss(mode, msg_lower),
+            TriggerParity::Any => self.should_trigger_ultra_boss(mode, msg_lower, mon_id),
             TriggerParity::Odd | TriggerParity::Even => {
                 let mut counts = self.special_msg_counts.write();
                 let count = counts
@@ -259,6 +288,41 @@ impl MaidEngine {
                     TriggerParity::Any => unreachable!(),
                 }
             }
+        }
+    }
+
+    /// Handles a matched Special Anims message: syncs cell state, checks parity/Ultra Boss
+    /// rules, targets the Gramiel crystal if applicable, and triggers `force_skill`.
+    pub fn on_special_anim_matched(
+        &self,
+        bot: &Bot,
+        cfg: &MaidConfig,
+        trigger: &SpecialAnimTrigger,
+        msg: &str,
+        msg_lower: &str,
+        mon_id: i32,
+    ) {
+        let snap = bot.player_snapshot();
+        self.sync_cell_state(&snap.cell, &snap.map);
+        let ultra = cfg.ultra_boss_mode();
+        if self.should_trigger_special_anim(ultra, trigger, msg_lower, mon_id) {
+            if ultra.is_gramiel()
+                && msg_lower.contains("shattering")
+                && (mon_id == 2 || mon_id == 3)
+                && let Some(flash) = bot.flash()
+            {
+                let _ = flash.call_str(
+                    "AttackMonsterByMonMapId",
+                    &[FlashArg::from(mon_id.to_string().as_str())],
+                );
+            }
+            self.trigger_force_skill();
+            bot.logs
+                .push_debug(format!("[Maid] Special anim matched `{msg}` -> force skill"));
+        } else {
+            bot.logs.push_debug(format!(
+                "[Maid] Special anim matched `{msg}` -> skipped (waiting turn)"
+            ));
         }
     }
 
@@ -389,6 +453,7 @@ impl MaidEngine {
         let mut last_follow_check = Instant::now() - Duration::from_secs(10);
         let mut last_enrage_check = Instant::now() - Duration::from_secs(10);
         let mut last_potion_check = Instant::now() - Duration::from_secs(10);
+        let mut initial_enrage_checked = false;
 
         while self.running.load(Ordering::Acquire) && self.run_id.load(Ordering::Acquire) == my_run_id
         {
@@ -410,6 +475,12 @@ impl MaidEngine {
             if flash.call_bool("isMapLoading", &[]).unwrap_or(false) {
                 std::thread::sleep(Duration::from_millis(300));
                 continue;
+            }
+
+            let ultra = cfg.ultra_boss_mode();
+            if !initial_enrage_checked && ultra != UltraBossMode::AutoPotion {
+                initial_enrage_checked = true;
+                ensure_potion_equipped(&flash, "Scroll of Enrage");
             }
 
             // 1. Follow target player (map + cell chase, matching `MaidRemake.cs`)
@@ -479,18 +550,9 @@ impl MaidEngine {
             }
 
             // 2. Equip Scroll of Enrage for Ultra Boss taunt modes (every 5s)
-            let ultra = cfg.ultra_boss_mode();
             if ultra.uses_enrage() && last_enrage_check.elapsed() >= Duration::from_secs(5) {
                 last_enrage_check = Instant::now();
-                if flash
-                    .call_bool("hasItem", &[FlashArg::from("Scroll of Enrage"), FlashArg::from(1)])
-                    .unwrap_or(false)
-                    && !flash
-                        .call_bool("isEquipped", &[FlashArg::from("Scroll of Enrage")])
-                        .unwrap_or(false)
-                {
-                    let _ = flash.call_str("EquipPotion", &[FlashArg::from("Scroll of Enrage")]);
-                }
+                ensure_potion_equipped(&flash, "Scroll of Enrage");
             }
 
             // 3. Auto Potion mode (every 3s)
@@ -503,12 +565,7 @@ impl MaidEngine {
                         .call_bool("hasItem", &[FlashArg::from(pot), FlashArg::from(1)])
                         .unwrap_or(false)
                     {
-                        if !flash
-                            .call_bool("isEquipped", &[FlashArg::from(pot)])
-                            .unwrap_or(false)
-                        {
-                            let _ = flash.call_str("EquipPotion", &[FlashArg::from(pot)]);
-                        }
+                        ensure_potion_equipped(&flash, pot);
                         if is_skill_ready(&flash, "5") {
                             let _ = flash.call_bool("useSkill", &[FlashArg::from("5")]);
                         }
@@ -560,30 +617,58 @@ impl MaidEngine {
                 }
             }
 
-            // 7. Target selection: LockTarget > Gramiel Crystal Balance > Attack Priority > "*"
+            // 7. Target selection: LockTarget > Attack Priority > "*" (mirrors `MaidRemake.cs`)
+            let has_target = flash.call_bool("hasTarget", &[]).unwrap_or(false);
             let locked = self.lock_target.read().clone();
             if let Some(ref lock_mon) = locked {
-                attack_target_spec(&flash, lock_mon);
-            } else if ultra.is_gramiel() {
-                self.select_gramiel_target(&flash, ultra);
+                let (cur_name, cur_id) = if has_target {
+                    read_current_target(&flash)
+                } else {
+                    (None, None)
+                };
+                if !has_target || !target_matches_spec(cur_name.as_deref(), cur_id.as_deref(), lock_mon) {
+                    attack_target_spec(&flash, lock_mon);
+                }
             } else if cfg.attack_priority {
+                let (cur_name, cur_id) = if has_target {
+                    read_current_target(&flash)
+                } else {
+                    (None, None)
+                };
                 let mut targeted = false;
                 for mon in cfg.parsed_attack_priority() {
+                    if has_target && target_matches_spec(cur_name.as_deref(), cur_id.as_deref(), &mon)
+                    {
+                        targeted = true;
+                        break;
+                    }
                     if is_monster_available(&flash, &mon) {
                         attack_target_spec(&flash, &mon);
                         targeted = true;
                         break;
                     }
                 }
-                if !targeted && !flash.call_bool("hasTarget", &[]).unwrap_or(false) {
+                if !targeted && !has_target {
                     let _ = flash.call_bool("attackMonster", &[FlashArg::from("*")]);
                 }
-            } else if !flash.call_bool("hasTarget", &[]).unwrap_or(false) {
+            } else if !has_target {
                 let _ = flash.call_bool("attackMonster", &[FlashArg::from("*")]);
             }
 
             // Never spam offensive skills if no monster target is active
             if !flash.call_bool("hasTarget", &[]).unwrap_or(false) {
+                std::thread::sleep(Duration::from_millis(cfg.skill_delay.max(80) as u64));
+                continue;
+            }
+
+            // Ultra Gramiel auto-taunt once Grace Crystals are down
+            if snap.map.eq_ignore_ascii_case("ultragramiel")
+                && !is_monster_available(&flash, "Grace Crystal")
+                && get_aura_value(&flash, false, "Focus") < 1.0
+                && get_aura_value(&flash, true, "Vendetta") < 1.0
+                && is_skill_ready(&flash, "5")
+            {
+                let _ = flash.call_bool("useSkill", &[FlashArg::from("5")]);
                 std::thread::sleep(Duration::from_millis(cfg.skill_delay.max(80) as u64));
                 continue;
             }
@@ -639,34 +724,12 @@ impl MaidEngine {
         }
     }
 
-    /// Gramiel crystal HP balancing: attacks assigned crystal (`id.2` or `id.3`), switches to the
-    /// other crystal if ours drops too far ahead, or attacks `id.1` (Gramiel) when both are dead.
-    fn select_gramiel_target(&self, flash: &Flash, ultra: UltraBossMode) {
-        let Some((mine, other)) = ultra.gramiel_crystal_pair() else {
-            return;
-        };
-        let mine_alive = flash
-            .call_bool("IsMonsterAvailableByMonMapID", &[FlashArg::from(mine)])
-            .unwrap_or(false);
-        let other_alive = flash
-            .call_bool("IsMonsterAvailableByMonMapID", &[FlashArg::from(other)])
-            .unwrap_or(false);
-
-        if mine_alive {
-            let _ = flash.call_str("AttackMonsterByMonMapId", &[FlashArg::from(mine)]);
-        } else if other_alive {
-            let _ = flash.call_str("AttackMonsterByMonMapId", &[FlashArg::from(other)]);
-        } else {
-            let _ = flash.call_str("AttackMonsterByMonMapId", &[FlashArg::from("1")]);
-        }
-    }
-
     /// Aura-aware SpecialCombo mirroring `MaidRemake.cs` (`CSH`, `CSHv2`, `AI`, `AM`, `AP`).
     fn pick_special_combo_skill(&self, flash: &Flash, preset: MaidPreset) -> Option<&'static str> {
         match preset {
             MaidPreset::AP => {
                 // Keep Righteous Seal (skill 3) active when aura drops
-                let aura = get_aura_value(flash, "Righteous Seal");
+                let aura = get_aura_value(flash, true, "Righteous Seal");
                 if aura <= 0.0 && is_skill_ready(flash, "3") {
                     return Some("3");
                 }
@@ -674,7 +737,7 @@ impl MaidEngine {
             }
             MaidPreset::AM => {
                 // Maintain Corporeal Ascension / Arcane Sigil
-                let corporeal = get_aura_value(flash, "Corporeal Ascension");
+                let corporeal = get_aura_value(flash, true, "Corporeal Ascension");
                 if corporeal <= 0.0 && is_skill_ready(flash, "4") {
                     return Some("4");
                 }
@@ -682,7 +745,7 @@ impl MaidEngine {
             }
             MaidPreset::AI => {
                 // Arcana Invoker: fire skill 4 when The World is active
-                let world = get_aura_value(flash, "The World");
+                let world = get_aura_value(flash, true, "The World");
                 if world > 0.0 && is_skill_ready(flash, "4") {
                     return Some("4");
                 }
@@ -690,7 +753,7 @@ impl MaidEngine {
             }
             MaidPreset::CSH | MaidPreset::CSHv2 => {
                 // Chrono ShadowHunter: reload (skill 1) when bullets are empty
-                let rounds = get_aura_value(flash, "Rounds");
+                let rounds = get_aura_value(flash, true, "Rounds");
                 if rounds <= 0.0 && is_skill_ready(flash, "1") {
                     return Some("1");
                 }
@@ -748,23 +811,62 @@ fn is_skill_ready(flash: &Flash, idx: &str) -> bool {
         .unwrap_or(true)
 }
 
-fn get_aura_value(flash: &Flash, aura_name: &str) -> f64 {
+fn get_aura_value(flash: &Flash, is_self: bool, aura_name: &str) -> f64 {
+    let flag = if is_self { "true" } else { "false" };
     flash
-        .call_str("GetAurasValue", &[FlashArg::from("true"), FlashArg::from(aura_name)])
+        .call_str("GetAurasValue", &[FlashArg::from(flag), FlashArg::from(aura_name)])
         .ok()
         .and_then(|s| s.trim().parse::<f64>().ok())
         .unwrap_or(0.0)
 }
 
+fn ensure_potion_equipped(flash: &Flash, name: &str) {
+    crate::commands::item::equip_potion_by_name(flash, name);
+}
+
+fn read_current_target(flash: &Flash) -> (Option<String>, Option<String>) {
+    let Ok(obj) = flash.get::<serde_json::Value>("world.myAvatar.target.objData") else {
+        return (None, None);
+    };
+    let name = obj
+        .get("strMonName")
+        .and_then(|v| v.as_str())
+        .map(str::to_ascii_lowercase);
+    let extract_id = |v: &serde_json::Value| -> Option<String> {
+        v.as_str()
+            .map(ToString::to_string)
+            .or_else(|| v.as_i64().map(|n| n.to_string()))
+    };
+    let mon_id = obj.get("MonMapID").and_then(extract_id).or_else(|| {
+        flash
+            .get::<serde_json::Value>("world.myAvatar.target.dataLeaf.MonMapID")
+            .ok()
+            .and_then(|v| extract_id(&v))
+    });
+    (name, mon_id)
+}
+
+fn target_matches_spec(cur_name: Option<&str>, cur_id: Option<&str>, spec: &str) -> bool {
+    if let Some(id) = parse_mon_map_id(spec) {
+        return cur_id == Some(id);
+    }
+    let needle = spec.trim().to_ascii_lowercase();
+    !needle.is_empty() && cur_name.is_some_and(|n| n.contains(&needle))
+}
+
 fn parse_mon_map_id(spec: &str) -> Option<&str> {
     let trimmed = spec.trim();
-    trimmed
-        .strip_prefix("id:")
-        .or_else(|| trimmed.strip_prefix("ID:"))
-        .or_else(|| trimmed.strip_prefix("id."))
-        .or_else(|| trimmed.strip_prefix("ID."))
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
+    let lower_prefix = trimmed.get(..3)?;
+    if matches!(
+        lower_prefix.to_ascii_lowercase().as_str(),
+        "id:" | "id." | "id'" | "id-"
+    ) {
+        let rest = trimmed[3..].trim();
+        if !rest.is_empty() {
+            return Some(rest);
+        }
+    }
+    None
 }
 
 fn is_monster_available(flash: &Flash, spec: &str) -> bool {
@@ -860,23 +962,34 @@ mod tests {
         let msg = "the sun converges!";
 
         // P1 = Odd (1st, 3rd...)
-        assert!(maid.should_trigger_ultra_boss(UltraBossMode::AscSolsticeP1, msg));
-        assert!(!maid.should_trigger_ultra_boss(UltraBossMode::AscSolsticeP1, msg));
-        assert!(maid.should_trigger_ultra_boss(UltraBossMode::AscSolsticeP1, msg));
+        assert!(maid.should_trigger_ultra_boss(UltraBossMode::AscSolsticeP1, msg, 0));
+        assert!(!maid.should_trigger_ultra_boss(UltraBossMode::AscSolsticeP1, msg, 0));
+        assert!(maid.should_trigger_ultra_boss(UltraBossMode::AscSolsticeP1, msg, 0));
 
         // Reset restores P1 to 1st (Odd) and P2 to 2nd (Even)
         maid.reset_specials();
-        assert!(!maid.should_trigger_ultra_boss(UltraBossMode::AscSolsticeP2, msg));
-        assert!(maid.should_trigger_ultra_boss(UltraBossMode::AscSolsticeP2, msg));
-        assert!(!maid.should_trigger_ultra_boss(UltraBossMode::AscSolsticeP2, msg));
+        assert!(!maid.should_trigger_ultra_boss(UltraBossMode::AscSolsticeP2, msg, 0));
+        assert!(maid.should_trigger_ultra_boss(UltraBossMode::AscSolsticeP2, msg, 0));
+        assert!(!maid.should_trigger_ultra_boss(UltraBossMode::AscSolsticeP2, msg, 0));
 
         // Moving to another cell resets the counter automatically
         maid.reset_specials();
         maid.sync_cell_state("Boss", "solsticemoon");
-        assert!(maid.should_trigger_ultra_boss(UltraBossMode::AscSolsticeP1, msg));
-        assert!(!maid.should_trigger_ultra_boss(UltraBossMode::AscSolsticeP1, msg));
+        assert!(maid.should_trigger_ultra_boss(UltraBossMode::AscSolsticeP1, msg, 0));
+        assert!(!maid.should_trigger_ultra_boss(UltraBossMode::AscSolsticeP1, msg, 0));
         maid.sync_cell_state("Enter", "solsticemoon");
-        assert!(maid.should_trigger_ultra_boss(UltraBossMode::AscSolsticeP1, msg));
+        assert!(maid.should_trigger_ultra_boss(UltraBossMode::AscSolsticeP1, msg, 0));
+
+        // Gramiel L1/L2 only count Left Crystal (mon_id == 2); R1/R2 only count Right Crystal (mon_id == 3)
+        maid.reset_specials();
+        let shatter = "defense shattering";
+        assert!(!maid.should_trigger_ultra_boss(UltraBossMode::GramielL1, shatter, 3));
+        assert!(maid.should_trigger_ultra_boss(UltraBossMode::GramielL1, shatter, 2));
+        assert!(!maid.should_trigger_ultra_boss(UltraBossMode::GramielL1, shatter, 2));
+        maid.reset_specials();
+        assert!(!maid.should_trigger_ultra_boss(UltraBossMode::GramielR2, shatter, 2));
+        assert!(!maid.should_trigger_ultra_boss(UltraBossMode::GramielR2, shatter, 3));
+        assert!(maid.should_trigger_ultra_boss(UltraBossMode::GramielR2, shatter, 3));
     }
 
     #[test]
@@ -894,15 +1007,15 @@ mod tests {
 
         let maid = MaidEngine::default();
         // `|1` -> Odd (1st, 3rd)
-        assert!(maid.should_trigger_special_anim(UltraBossMode::None, &triggers[0], "boss gathers."));
-        assert!(!maid.should_trigger_special_anim(UltraBossMode::None, &triggers[0], "boss gathers."));
-        assert!(maid.should_trigger_special_anim(UltraBossMode::None, &triggers[0], "boss gathers."));
+        assert!(maid.should_trigger_special_anim(UltraBossMode::None, &triggers[0], "boss gathers.", 0));
+        assert!(!maid.should_trigger_special_anim(UltraBossMode::None, &triggers[0], "boss gathers.", 0));
+        assert!(maid.should_trigger_special_anim(UltraBossMode::None, &triggers[0], "boss gathers.", 0));
         // `|2` -> Even (2nd, 4th)
-        assert!(!maid.should_trigger_special_anim(UltraBossMode::None, &triggers[1], "sun converges"));
-        assert!(maid.should_trigger_special_anim(UltraBossMode::None, &triggers[1], "sun converges"));
+        assert!(!maid.should_trigger_special_anim(UltraBossMode::None, &triggers[1], "sun converges", 0));
+        assert!(maid.should_trigger_special_anim(UltraBossMode::None, &triggers[1], "sun converges", 0));
         // Reset clears all pattern counts
         maid.reset_specials();
-        assert!(!maid.should_trigger_special_anim(UltraBossMode::None, &triggers[1], "sun converges"));
-        assert!(maid.should_trigger_special_anim(UltraBossMode::None, &triggers[0], "boss gathers."));
+        assert!(!maid.should_trigger_special_anim(UltraBossMode::None, &triggers[1], "sun converges", 0));
+        assert!(maid.should_trigger_special_anim(UltraBossMode::None, &triggers[0], "boss gathers.", 0));
     }
 }
