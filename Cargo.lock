@@ -2183,7 +2183,7 @@ dependencies = [
 
 [[package]]
 name = "grimlite-headless"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-task",
  "dirs",
@@ -2203,7 +2203,7 @@ dependencies = [
 
 [[package]]
 name = "grimlite-ri"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "ashpd",
@@ -2269,7 +2269,7 @@ dependencies = [
 
 [[package]]
 name = "grimlite_android"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "android-activity",
  "android_logger",
@@ -2299,7 +2299,7 @@ dependencies = [
 
 [[package]]
 name = "grimlite_bot"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2316,7 +2316,7 @@ dependencies = [
 
 [[package]]
 name = "grimlite_egui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arboard",
  "egui",
@@ -2328,7 +2328,7 @@ dependencies = [
 
 [[package]]
 name = "grimlite_frontend"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-channel",
  "bytemuck",
@@ -2344,7 +2344,7 @@ dependencies = [
 
 [[package]]
 name = "grimlite_host"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "asc",
