@@ -404,7 +404,7 @@ pub(super) fn register_api(
             "equip_potion",
             lua.create_function(move |_, name: String| {
                 if let Some(f) = b.flash() {
-                    equip_potion_by_name(&f, &name);
+                    crate::commands::item::equip_potion_by_name(&f, &name);
                 }
                 Ok(())
             })?,
@@ -592,67 +592,4 @@ fn register_option_setter(
             Ok(())
         })?,
     )
-}
-
-/// Finds `item_name` in `world.myAvatar.items` and calls `Player.EquipPotion(id, desc, file, name)`
-/// until equipped (bounded to 6 attempts so missing items never hang).
-fn equip_potion_by_name(flash: &crate::flash::Flash, item_name: &str) {
-    let Ok(items) = flash.call_json::<Vec<serde_json::Value>>(
-        "getGameObject",
-        &[FlashArg::from("world.myAvatar.items")],
-    ) else {
-        return;
-    };
-
-    let Some(item) = items.iter().find(|it| {
-        it.get("sName")
-            .and_then(|v| v.as_str())
-            .is_some_and(|n| n.eq_ignore_ascii_case(item_name))
-    }) else {
-        return;
-    };
-
-    let item_id = item
-        .get("ItemID")
-        .map(|v| {
-            v.as_i64()
-                .map(|n| n.to_string())
-                .or_else(|| v.as_str().map(str::to_string))
-                .unwrap_or_default()
-        })
-        .unwrap_or_default();
-    if item_id.is_empty() {
-        return;
-    }
-    let desc = item
-        .get("sDesc")
-        .and_then(|v| v.as_str())
-        .unwrap_or_default();
-    let file = item
-        .get("sFile")
-        .and_then(|v| v.as_str())
-        .unwrap_or_default();
-    let name = item
-        .get("sName")
-        .and_then(|v| v.as_str())
-        .unwrap_or(item_name);
-
-    for _ in 0..6 {
-        if flash
-            .call_bool("isEquipped", &[FlashArg::from(name)])
-            .unwrap_or(false)
-        {
-            break;
-        }
-        let _ = flash.call_str(
-            "EquipPotion",
-            &[
-                FlashArg::from(item_id.as_str()),
-                FlashArg::from(desc),
-                FlashArg::from(file),
-                FlashArg::from(name),
-            ],
-        );
-        thread::sleep(Duration::from_millis(250));
-    }
 }
