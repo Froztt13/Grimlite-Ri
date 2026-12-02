@@ -386,6 +386,39 @@ impl GameOptionsWindow {
                                 );
                             });
                         });
+
+                        ui.add_space(5.0);
+
+                        theme::card(ui, "Spawn Point", |ui| {
+                            let cell = self.bot.player_snapshot().cell;
+                            let display_cell = if cell.is_empty() {
+                                "Not in map".to_string()
+                            } else {
+                                format!("Current cell: {cell}")
+                            };
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(display_cell)
+                                        .small()
+                                        .color(theme::Palette::TEXT_MUTED),
+                                );
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if theme::primary_button(
+                                            ui,
+                                            "Set Spawn Point",
+                                            [116.0, 22.0],
+                                        )
+                                        .on_hover_text("Sets the respawn point to the current cell")
+                                        .clicked()
+                                        {
+                                            self.bot.spawn_flash_action("setSpawnPoint", vec![]);
+                                        }
+                                    },
+                                );
+                            });
+                        });
                     });
             },
         );
