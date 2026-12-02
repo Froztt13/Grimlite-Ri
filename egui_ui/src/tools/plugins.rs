@@ -33,6 +33,22 @@ impl PluginsWindow {
         self.pick_plugin = pick_plugin;
     }
 
+    pub fn install_plugin_from_path(&mut self, path: &std::path::Path) {
+        match self
+            .bot
+            .plugins
+            .install_and_load_plugin(self.bot.clone(), path)
+        {
+            Ok(id) => {
+                self.entries = self.bot.plugins.list_entries();
+                self.status_msg = Some((format!("Installed & loaded {id}"), false));
+            }
+            Err(e) => {
+                self.status_msg = Some((e, true));
+            }
+        }
+    }
+
     pub fn has_open_window(&self) -> bool {
         self.open || self.bot.plugins.any_window_open()
     }
@@ -115,19 +131,7 @@ impl PluginsWindow {
                         && let Some(ref picker) = self.pick_plugin
                         && let Some(path) = picker()
                     {
-                        match self
-                            .bot
-                            .plugins
-                            .install_and_load_plugin(self.bot.clone(), &path)
-                        {
-                            Ok(id) => {
-                                self.entries = self.bot.plugins.list_entries();
-                                self.status_msg = Some((format!("Installed & loaded {id}"), false));
-                            }
-                            Err(e) => {
-                                self.status_msg = Some((e, true));
-                            }
-                        }
+                        self.install_plugin_from_path(&path);
                     }
 
                     if ui.button("Refresh").clicked() {

@@ -786,6 +786,16 @@ impl GrimliteUi {
         self.tools.maid.load_json_from_path(path);
     }
 
+    /// Installs and loads an asynchronously picked `.lua` plugin (used by Android SAF picker).
+    pub fn apply_picked_plugin(&mut self, path: &std::path::Path) {
+        self.tools.plugins.install_plugin_from_path(path);
+    }
+
+    /// Mirrors and selects an asynchronously picked bots folder (used by Android SAF tree picker).
+    pub fn apply_picked_bots_folder(&mut self, path: &std::path::Path) {
+        self.bot_manager.apply_picked_bots_folder(path);
+    }
+
     /// Updates Bot Manager status after an asynchronous Android SAF `.gbot` save completes.
     pub fn notify_saved_gbot(&mut self, name: &str) {
         self.bot_manager.notify_gbot_saved(name);

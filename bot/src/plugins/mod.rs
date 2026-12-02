@@ -163,7 +163,16 @@ struct LoadedPlugin {
     window_open: bool,
 }
 
-const DEFAULT_SILENCER_LUA: &str = include_str!("../../../plugins/examples/silencer.lua");
+const DEFAULT_PLUGINS: &[(&str, &str)] = &[
+    (
+        "silencer.lua",
+        include_str!("../../../plugins/examples/silencer.lua"),
+    ),
+    (
+        "message_taunter.lua",
+        include_str!("../../../plugins/examples/message_taunter.lua"),
+    ),
+];
 
 /// Manages all discovered & loaded Lua plugins for a single `Bot` tab.
 #[derive(Default)]
@@ -179,19 +188,41 @@ impl PluginManager {
         dir
     }
 
-    /// Seeds built-in default plugins (`silencer.lua`) once on first launch.
-    /// Uses a `.seeded_defaults` sentinel so user-unloaded plugins are not re-added.
+    /// Seeds built-in default plugins (`silencer.lua`, `message_taunter.lua`) once.
+    /// Tracks seeded filenames in `.seeded_defaults` so user-removed plugins are not re-added.
     pub fn seed_default_plugins() {
         let dir = Self::plugins_dir();
         let sentinel = dir.join(".seeded_defaults");
-        if sentinel.exists() {
-            return;
+        let existing = std::fs::read_to_string(&sentinel).unwrap_or_default();
+        let mut seeded: Vec<String> = existing
+            .lines()
+            .map(|l| l.trim())
+            .filter(|l| !l.is_empty())
+            .map(|l| {
+                if l == "1" {
+                    "silencer.lua".to_string()
+                } else {
+                    l.to_string()
+                }
+            })
+            .collect();
+
+        let mut changed = false;
+        for &(name, contents) in DEFAULT_PLUGINS {
+            if seeded.iter().any(|s| s == name) {
+                continue;
+            }
+            let path = dir.join(name);
+            if !path.exists() {
+                let _ = std::fs::write(&path, contents);
+            }
+            seeded.push(name.to_string());
+            changed = true;
         }
-        let silencer_path = dir.join("silencer.lua");
-        if !silencer_path.exists() {
-            let _ = std::fs::write(&silencer_path, DEFAULT_SILENCER_LUA);
+
+        if changed {
+            let _ = std::fs::write(&sentinel, format!("{}\n", seeded.join("\n")));
         }
-        let _ = std::fs::write(&sentinel, "1");
     }
 
     /// Seeds defaults on first run and auto-loads every `.lua` plugin in `plugins/`
@@ -366,7 +397,11 @@ impl PluginManager {
 
     /// Copies an external `.lua` plugin into `<app_data_dir>/plugins/` and immediately loads it.
     /// Validates Lua syntax before copying so broken scripts are not installed into `plugins/`.
-    pub fn install_and_load_plugin(&self, bot: Arc<Bot>, src_path: &Path) -> Result<String, String> {
+    pub fn install_and_load_plugin(
+        &self,
+        bot: Arc<Bot>,
+        src_path: &Path,
+    ) -> Result<String, String> {
         let ext_ok = src_path
             .extension()
             .and_then(|e| e.to_str())
@@ -496,7 +531,13 @@ impl PluginManager {
         }
     }
 
-    pub fn send_change(&self, id: &str, field_id: String, value: UiValue, callback: Option<String>) {
+    pub fn send_change(
+        &self,
+        id: &str,
+        field_id: String,
+        value: UiValue,
+        callback: Option<String>,
+    ) {
         if let Some(plug) = self.loaded.read().get(id) {
             // Update shared UI value immediately so typing/toggling feels 0ms responsive in egui.
             plug.shared
@@ -763,12 +804,8 @@ fn parse_ui_nodes(tbl: &Table, values: &mut HashMap<String, UiValue>) -> Vec<UiN
             }
             "toggle" => {
                 let id: String = item.get("id").unwrap_or_default();
-                let label_off: String = item
-                    .get("label_off")
-                    .unwrap_or_else(|_| "Off".to_string());
-                let label_on: String = item
-                    .get("label_on")
-                    .unwrap_or_else(|_| "On".to_string());
+                let label_off: String = item.get("label_off").unwrap_or_else(|_| "Off".to_string());
+                let label_on: String = item.get("label_on").unwrap_or_else(|_| "On".to_string());
                 let on_change: Option<String> = item.get("on_change").ok();
                 let full_width: bool = item.get("full_width").unwrap_or(true);
                 if !id.is_empty() && !values.contains_key(&id) {
@@ -909,7 +946,11 @@ fn quick_probe_meta(path: &Path, fallback_id: &str) -> PluginMeta {
 }
 
 fn extract_lua_str_field(line: &str, key: &str) -> Option<String> {
-    let rest = line.strip_prefix(key)?.trim_start().strip_prefix('=')?.trim_start();
+    let rest = line
+        .strip_prefix(key)?
+        .trim_start()
+        .strip_prefix('=')?
+        .trim_start();
     let quote = rest.chars().next()?;
     if quote != '"' && quote != '\'' {
         return None;
@@ -918,4 +959,3 @@ fn extract_lua_str_field(line: &str, key: &str) -> Option<String> {
     let end = inner.find(quote)?;
     Some(inner[..end].to_string())
 }
-

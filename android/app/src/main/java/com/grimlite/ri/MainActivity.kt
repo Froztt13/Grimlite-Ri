@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.util.Log
@@ -72,6 +73,26 @@ class MainActivity : GameActivity() {
                     null
                 }
                 nativeOnDocumentPicked(tabId, kind, copiedPath)
+            }
+        }
+
+    private val openDocumentTreeLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val tabId = pendingTabId
+            val kind = pendingKind
+            val uri = if (result.resultCode == Activity.RESULT_OK) result.data?.data else null
+            if (uri == null) {
+                nativeOnDocumentPicked(tabId, kind, null)
+                return@registerForActivityResult
+            }
+            thread(name = "GrimlitePickTree") {
+                val copiedDir = try {
+                    copyPickedTree(uri).absolutePath
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed to copy picked folder: $e")
+                    null
+                }
+                nativeOnDocumentPicked(tabId, kind, copiedDir)
             }
         }
 
@@ -290,6 +311,24 @@ class MainActivity : GameActivity() {
     }
 
     /**
+     * Called from Rust (`Grimlite Engine` thread) to open Android's system folder picker
+     * (`Intent.ACTION_OPEN_DOCUMENT_TREE`).
+     */
+    fun openDocumentTree(tabId: Long, kind: Int) {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+        pendingTabId = tabId
+        pendingKind = kind
+        runOnUiThread {
+            try {
+                openDocumentTreeLauncher.launch(intent)
+            } catch (e: ActivityNotFoundException) {
+                Log.w(TAG, "No folder picker available: $e")
+                nativeOnDocumentPicked(tabId, kind, null)
+            }
+        }
+    }
+
+    /**
      * Called from Rust (`Grimlite Engine` thread) to save UTF-8 JSON / `.gbot` via Android's
      * system file saver (`Intent.ACTION_CREATE_DOCUMENT`).
      */
@@ -326,6 +365,13 @@ class MainActivity : GameActivity() {
         GrimliteService.update(applicationContext, active, title, text)
     }
 
+    private fun sanitizeFileName(raw: String?): String? {
+        return raw
+            ?.replace(Regex("[/\\\\:*?\"<>|\\u0000]"), "_")
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() && it != "." && it != ".." }
+    }
+
     private fun resolveDisplayName(uri: Uri): String? {
         val queried = contentResolver
             .query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
@@ -333,10 +379,7 @@ class MainActivity : GameActivity() {
                 if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getString(0) else null
             }
             ?: uri.lastPathSegment?.substringAfterLast('/')
-        return queried
-            ?.replace(Regex("[/\\\\:*?\"<>|\\u0000]"), "_")
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() && it != "." && it != ".." }
+        return sanitizeFileName(queried)
     }
 
     private fun copyPickedDocument(uri: Uri): File {
@@ -346,6 +389,45 @@ class MainActivity : GameActivity() {
             ?: throw java.io.IOException("Unable to open input stream for $uri")
         input.use { src -> file.outputStream().use { dst -> src.copyTo(dst) } }
         return file
+    }
+
+    private fun copyPickedTree(treeUri: Uri): File {
+        val rootDir = File(cacheDir, "picked_tree/${System.nanoTime()}").apply { mkdirs() }
+        val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
+        copyTreeChildren(treeUri, rootDocId, rootDir)
+        return rootDir
+    }
+
+    private fun copyTreeChildren(treeUri: Uri, parentDocId: String, destDir: File) {
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+        )
+        contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+            val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+            val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+            while (cursor.moveToNext()) {
+                if (idIdx < 0 || nameIdx < 0 || mimeIdx < 0) continue
+                val docId = cursor.getString(idIdx) ?: continue
+                val safeName = sanitizeFileName(cursor.getString(nameIdx)) ?: continue
+                val mime = cursor.getString(mimeIdx)
+                if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                    val subDir = File(destDir, safeName).apply { mkdirs() }
+                    copyTreeChildren(treeUri, docId, subDir)
+                } else {
+                    val lower = safeName.lowercase()
+                    if (!lower.endsWith(".gbot") && !lower.endsWith(".json")) continue
+                    val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                    val outFile = File(destDir, safeName)
+                    contentResolver.openInputStream(docUri)?.use { src ->
+                        outFile.outputStream().use { dst -> src.copyTo(dst) }
+                    }
+                }
+            }
+        }
     }
 
     companion object {

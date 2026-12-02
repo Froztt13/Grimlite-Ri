@@ -221,11 +221,7 @@ impl BotManagerWindow {
                     .clicked()
                 && let Some(folder) = pick_folder()
             {
-                save_bots_folder(Some(&folder));
-                let files = scan_disk_bots_checked(&folder).unwrap_or_default();
-                sync_custom_bots_mirror(&folder, &files);
-                self.bots_folder = Some(folder);
-                self.disk_bot_files = files;
+                self.set_bots_folder(folder);
             }
         });
 
@@ -610,6 +606,28 @@ fn load_saved_bots_folder() -> Option<PathBuf> {
     }
     let path = PathBuf::from(trimmed);
     path.is_dir().then_some(path)
+}
+
+pub(super) fn set_bots_folder_on_window(win: &mut super::BotManagerWindow, folder: PathBuf) {
+    save_bots_folder(Some(&folder));
+    let files = scan_disk_bots_checked(&folder).unwrap_or_default();
+    sync_custom_bots_mirror(&folder, &files);
+    win.bots_folder = Some(folder);
+    win.disk_bot_files = files;
+}
+
+pub(super) fn apply_picked_bots_folder_on_window(
+    win: &mut super::BotManagerWindow,
+    src_folder: &Path,
+) {
+    let files = scan_disk_bots_checked(src_folder).unwrap_or_default();
+    sync_custom_bots_mirror(src_folder, &files);
+    let mirror = custom_bots_mirror_dir();
+    save_bots_folder(Some(&mirror));
+    let mirrored_files = scan_disk_bots_checked(&mirror).unwrap_or_default();
+    win.bots_folder = Some(mirror);
+    win.disk_bot_files = mirrored_files;
+    win.status = format!("Bots folder synced ({} files)", win.disk_bot_files.len());
 }
 
 fn save_bots_folder(path: Option<&Path>) {

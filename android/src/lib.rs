@@ -66,6 +66,8 @@ mod runtime {
     const DOC_SAVE_GBOT: i32 = 3;
     const DOC_PICK_MAID_JSON: i32 = 4;
     const DOC_SAVE_MAID_JSON: i32 = 5;
+    const DOC_PICK_PLUGIN: i32 = 6;
+    const DOC_PICK_BOTS_FOLDER: i32 = 7;
 
     static GLOBAL_ENGINE_TX: OnceLock<Mutex<Option<mpsc::Sender<EngineMsg>>>> = OnceLock::new();
 
@@ -917,10 +919,50 @@ mod runtime {
             None
         });
 
+        let app_plugin_pick = app.clone();
+        let pick_plugin: grimlite_egui::bot_managers::FileDialogFn = Box::new(move || {
+            jni_open_document(
+                &app_plugin_pick,
+                tab_id,
+                DOC_PICK_PLUGIN,
+                "text/x-lua\ntext/plain\napplication/octet-stream\n*/*",
+            );
+            None
+        });
+
+        let app_bots_folder = app.clone();
+        let pick_bots_folder: grimlite_egui::bot_managers::FileDialogFn = Box::new(move || {
+            jni_open_document_tree(&app_bots_folder, tab_id, DOC_PICK_BOTS_FOLDER);
+            None
+        });
+
         GrimliteUi::new(bot, Some(pick_gbot), Some(save_gbot))
             .with_maid_dialogs(Some(pick_maid), Some(save_maid))
             .with_image_dialog(Some(pick_img))
+            .with_plugin_dialog(Some(pick_plugin))
+            .with_bots_folder_dialog(Some(pick_bots_folder))
             .with_mobile_perf(mobile_perf)
+    }
+
+    fn jni_open_document_tree(app: &AndroidApp, tab_id: u64, kind: i32) {
+        let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
+        let activity_raw = app.activity_as_ptr() as jni::sys::jobject;
+        let res = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
+            let activity = unsafe { env.as_cast_raw::<jni::objects::JObject>(&activity_raw) }?;
+            env.call_method(
+                &*activity,
+                jni::jni_str!("openDocumentTree"),
+                jni::jni_sig!("(JI)V"),
+                &[
+                    jni::objects::JValue::Long(tab_id as i64),
+                    jni::objects::JValue::Int(kind),
+                ],
+            )?;
+            Ok(())
+        });
+        if let Err(e) = res {
+            log::warn!("JNI openDocumentTree call failed: {e}");
+        }
     }
 
     fn jni_open_document(app: &AndroidApp, tab_id: u64, kind: i32, mime_types: &str) {
@@ -2118,13 +2160,19 @@ mod runtime {
                                 DOC_PICK_LAG_IMAGE => tab.ui.apply_picked_lag_killer_image(&picked),
                                 DOC_PICK_GBOT => tab.ui.apply_picked_gbot(&picked),
                                 DOC_PICK_MAID_JSON => tab.ui.apply_picked_maid_json(&picked),
+                                DOC_PICK_PLUGIN => tab.ui.apply_picked_plugin(&picked),
+                                DOC_PICK_BOTS_FOLDER => tab.ui.apply_picked_bots_folder(&picked),
                                 _ => {}
                             }
                             *ui_dirty = true;
                         }
-                        let _ = std::fs::remove_file(&picked);
-                        if let Some(parent) = picked.parent() {
-                            let _ = std::fs::remove_dir(parent);
+                        if picked.is_dir() {
+                            let _ = std::fs::remove_dir_all(&picked);
+                        } else {
+                            let _ = std::fs::remove_file(&picked);
+                            if let Some(parent) = picked.parent() {
+                                let _ = std::fs::remove_dir(parent);
+                            }
                         }
                     }
                 }

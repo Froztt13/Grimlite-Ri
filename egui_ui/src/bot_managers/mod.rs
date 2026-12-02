@@ -362,6 +362,14 @@ impl BotManagerWindow {
         self.pick_bots_folder = pick_folder;
     }
 
+    pub fn set_bots_folder(&mut self, folder: PathBuf) {
+        bots::set_bots_folder_on_window(self, folder);
+    }
+
+    pub fn apply_picked_bots_folder(&mut self, src_folder: &std::path::Path) {
+        bots::apply_picked_bots_folder_on_window(self, src_folder);
+    }
+
     pub fn load_gbot_from_path(&mut self, path: &std::path::Path) {
         match self.bot.load_gbot_file(path) {
             Ok(()) => {
