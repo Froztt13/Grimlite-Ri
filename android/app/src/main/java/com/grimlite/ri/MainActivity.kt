@@ -137,6 +137,13 @@ class MainActivity : GameActivity() {
         }
         WindowCompat.setDecorFitsSystemWindows(window, false)
         hideSystemBars()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.decorView.setOnApplyWindowInsetsListener { view, insets ->
+                val leftCutout = insets.displayCutout?.safeInsetLeft ?: 0
+                nativeSetSafeLeftInset(leftCutout)
+                view.onApplyWindowInsets(insets)
+            }
+        }
 
         // Move task to background on Back press instead of killing logged-in sessions / bots.
         onBackPressedDispatcher.addCallback(
@@ -468,5 +475,8 @@ class MainActivity : GameActivity() {
 
         @JvmStatic
         external fun nativeOnGameFieldClosed()
+
+        @JvmStatic
+        external fun nativeSetSafeLeftInset(leftPx: Int)
     }
 }

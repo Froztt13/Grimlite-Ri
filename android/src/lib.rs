@@ -56,7 +56,7 @@ mod runtime {
     use std::fs::File;
     use std::path::{Path, PathBuf};
     use std::rc::Rc;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
     use std::sync::{Arc, Mutex, OnceLock, mpsc};
     use std::time::{Duration, Instant};
     use url::Url;
@@ -70,6 +70,11 @@ mod runtime {
     const DOC_PICK_BOTS_FOLDER: i32 = 7;
 
     static GLOBAL_ENGINE_TX: OnceLock<Mutex<Option<mpsc::Sender<EngineMsg>>>> = OnceLock::new();
+    pub(super) static SAFE_LEFT_PX: AtomicI32 = AtomicI32::new(0);
+
+    fn safe_left_dp(ppp: f32) -> f32 {
+        (SAFE_LEFT_PX.load(Ordering::Relaxed).max(0) as f32) / ppp.max(1.0)
+    }
 
     pub(super) fn send_global_engine_msg(msg: EngineMsg) {
         if let Some(slot) = GLOBAL_ENGINE_TX.get()
@@ -311,6 +316,7 @@ mod runtime {
         },
         GameFieldEnter,
         GameFieldClosed,
+        SafeLeftInset(i32),
     }
 
     struct AndroidTab {
@@ -490,7 +496,7 @@ mod runtime {
         let left_px = if rail_collapsed {
             0.0
         } else {
-            (MOBILE_RAIL_WIDTH * ppp).round()
+            (MOBILE_RAIL_WIDTH * ppp).round() + SAFE_LEFT_PX.load(Ordering::Relaxed).max(0) as f32
         };
         let raw_w = win_w.saturating_sub(left_px as u32).max(1);
         let raw_h = win_h.max(1);
@@ -835,7 +841,8 @@ mod runtime {
             p.fetch_root_movie(swf_url.to_string(), vec![], Box::new(|_| {}));
         }
 
-        let ui = build_android_grimlite_ui(app, tab_id, bot.clone(), mobile_perf);
+        let mut ui = build_android_grimlite_ui(app, tab_id, bot.clone(), mobile_perf);
+        ui.set_mobile_left_inset(safe_left_dp(ppp));
         AndroidTab {
             id: tab_id,
             bot,
@@ -1964,7 +1971,8 @@ mod runtime {
                     let rail_w = if rail_collapsed {
                         0.0
                     } else {
-                        MOBILE_RAIL_WIDTH
+                        tabs.get(*active_idx)
+                            .map_or(MOBILE_RAIL_WIDTH, |t| t.ui.effective_mobile_rail_width())
                     };
                     let flyout_open = tabs
                         .get(*active_idx)
@@ -2140,6 +2148,29 @@ mod runtime {
                         game_field.closed(&mut p);
                         *needs_game_render = true;
                     }
+                }
+                EngineMsg::SafeLeftInset(left_px) => {
+                    let clamped = left_px.max(0);
+                    SAFE_LEFT_PX.store(clamped, Ordering::Relaxed);
+                    let left_dp = safe_left_dp(scale_factor);
+                    for tab in tabs.iter_mut() {
+                        tab.ui.set_mobile_left_inset(left_dp);
+                    }
+                    if let Some(cfg) = surface_config.as_ref() {
+                        let max_h = mobile_perf.render_preset().max_render_height();
+                        for tab in tabs.iter_mut() {
+                            resize_tab_viewport(
+                                tab,
+                                cfg.width,
+                                cfg.height,
+                                scale_factor,
+                                rail_collapsed,
+                                max_h,
+                            );
+                        }
+                        *needs_game_render = true;
+                    }
+                    *ui_dirty = true;
                 }
                 EngineMsg::Task(tab_id, task) => {
                     if let Some(tab) = tabs.iter().find(|t| t.id == tab_id) {
@@ -2969,4 +3000,15 @@ pub extern "C" fn Java_com_grimlite_ri_MainActivity_nativeOnGameFieldClosed(
     _class: jni::objects::JClass<'_>,
 ) {
     runtime::send_global_engine_msg(runtime::EngineMsg::GameFieldClosed);
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_com_grimlite_ri_MainActivity_nativeSetSafeLeftInset(
+    _env: jni::EnvUnowned<'_>,
+    _class: jni::objects::JClass<'_>,
+    left_px: jni::sys::jint,
+) {
+    runtime::SAFE_LEFT_PX.store(left_px.max(0), std::sync::atomic::Ordering::Relaxed);
+    runtime::send_global_engine_msg(runtime::EngineMsg::SafeLeftInset(left_px));
 }

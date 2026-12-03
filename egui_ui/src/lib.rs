@@ -778,6 +778,7 @@ pub struct GrimliteUi {
     show_bot_manager: bool,
     pub(crate) mobile_flyout: Option<mobile::MobileFlyout>,
     pub(crate) mobile_combo_open: bool,
+    pub(crate) mobile_left_inset: f32,
 
     theme_applied: bool,
     app_icon: Option<egui::TextureHandle>,
@@ -813,6 +814,7 @@ impl GrimliteUi {
             show_bot_manager: false,
             mobile_flyout: None,
             mobile_combo_open: false,
+            mobile_left_inset: 0.0,
             theme_applied: false,
             app_icon: None,
             resources: system::ResourceMonitor::default(),
@@ -919,6 +921,16 @@ impl GrimliteUi {
     /// Whether a mobile left-rail flyout (`Accounts`, `Quick Controls`, `Tools`, or `Packets`) is currently open.
     pub fn has_active_flyout(&self) -> bool {
         self.mobile_flyout.is_some()
+    }
+
+    /// Updates the left display-cutout safe inset (in logical points) for mobile chrome.
+    pub fn set_mobile_left_inset(&mut self, left_dp: f32) {
+        self.mobile_left_inset = left_dp.max(0.0);
+    }
+
+    /// Effective mobile left rail width including any hardware display-cutout safe inset.
+    pub fn effective_mobile_rail_width(&self) -> f32 {
+        mobile::MOBILE_RAIL_WIDTH + self.mobile_left_inset
     }
 
     /// Whether any Grimlite overlay window or flyout is currently open on the canvas.

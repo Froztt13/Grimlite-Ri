@@ -15,14 +15,15 @@ use egui::{
 };
 use grimlite_bot::host::FlashArg;
 
-/// Width of the mobile left icon toolbar in logical points.
-pub const MOBILE_RAIL_WIDTH: f32 = 54.0;
+/// Width of the mobile left icon toolbar in logical points (excluding any hardware cutout inset).
+pub const MOBILE_RAIL_WIDTH: f32 = 74.0;
 
 /// Key in `egui::Context::data` storing the available canvas rect to the right of the mobile rail.
 pub(crate) const MOBILE_CONSTRAIN_RECT_KEY: &str = "grimlite_mobile_constrain_rect";
 
-const ICON_BTN_SIZE: egui::Vec2 = vec2(38.0, 31.0);
-const COLLAPSE_BTN_SIZE: egui::Vec2 = vec2(38.0, 22.0);
+const ICON_BTN_SIZE: egui::Vec2 = vec2(58.0, 40.0);
+const BRAND_BTN_SIZE: egui::Vec2 = vec2(58.0, 36.0);
+const COLLAPSE_BTN_SIZE: egui::Vec2 = vec2(58.0, 24.0);
 
 /// Popover flyout anchored immediately to the right of the mobile icon rail.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,13 +111,13 @@ impl GrimliteUi {
 
         let screen = ctx.content_rect();
         let left_offset = if *rail_collapsed {
-            0.0
+            self.mobile_left_inset
         } else {
-            MOBILE_RAIL_WIDTH
+            self.effective_mobile_rail_width()
         };
         let constrain_rect = Rect::from_min_max(
-            pos2((screen.left() + left_offset + 4.0).min(screen.right()), screen.top() + 4.0),
-            pos2(screen.right() - 4.0, (screen.bottom() - 4.0).max(screen.top() + 60.0)),
+            pos2((screen.left() + left_offset + 6.0).min(screen.right()), screen.top() + 6.0),
+            pos2(screen.right() - 6.0, (screen.bottom() - 6.0).max(screen.top() + 60.0)),
         );
         ctx.data_mut(|d| {
             d.insert_temp(Id::new(MOBILE_CONSTRAIN_RECT_KEY), constrain_rect);
@@ -130,7 +131,7 @@ impl GrimliteUi {
                 || self.bot.auto_attack.is_running()
                 || self.bot.maid.is_running()
                 || tabs.iter().any(|t| t.bot_running);
-            show_collapsed_handle(ctx, any_active, rail_collapsed);
+            show_collapsed_handle(ctx, any_active, self.mobile_left_inset, rail_collapsed);
         } else {
             self.render_left_icon_rail(ctx, egui_ui, tabs, logged_in, rail_collapsed);
             if let Some(flyout) = self.mobile_flyout {
@@ -224,51 +225,72 @@ impl GrimliteUi {
         rail_collapsed: &mut bool,
     ) {
         let icon_tex_id = self.ensure_app_icon(ctx).id();
+        let safe_left = self.mobile_left_inset.max(0.0);
+        let total_rail_w = MOBILE_RAIL_WIDTH + safe_left;
 
         Panel::left("grimlite_mobile_rail")
-            .exact_size(MOBILE_RAIL_WIDTH)
+            .exact_size(total_rail_w)
             .resizable(false)
             .frame(
                 Frame::new()
-                    .fill(Palette::BG_INPUT)
+                    .fill(Color32::from_rgb(13, 16, 24))
                     .inner_margin(Margin {
                         left: 8,
-                        right: 6,
+                        right: 8,
                         top: 8,
                         bottom: 8,
-                    })
-                    .stroke(Stroke::new(1.0, Palette::BORDER_SUBTLE)),
+                    }),
             )
             .show(egui_ui, |ui| {
-                let avail_h = ui.available_height();
-                if avail_h >= 400.0 {
-                    ui.vertical_centered(|ui| {
-                        self.draw_rail_top_items(ui, tabs, logged_in);
-                    });
-                    ui.with_layout(Layout::bottom_up(Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.y = 4.0;
-                        self.draw_rail_bottom_items(ui, icon_tex_id, rail_collapsed, true);
-                    });
-                } else {
-                    ScrollArea::vertical()
-                        .id_salt("grimlite_mobile_rail_scroll")
-                        .scroll_bar_visibility(
-                            egui::scroll_area::ScrollBarVisibility::AlwaysHidden,
-                        )
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            ui.vertical_centered(|ui| {
-                                self.draw_rail_top_items(ui, tabs, logged_in);
-                                ui.add_space(4.0);
-                                self.draw_rail_bottom_items(
-                                    ui,
-                                    icon_tex_id,
-                                    rail_collapsed,
-                                    false,
-                                );
-                            });
+                // Crisp subtle right border separating sidebar dock from game stage
+                let panel_rect = ui.max_rect().expand2(vec2(8.0, 8.0));
+                ui.painter().line_segment(
+                    [
+                        pos2(panel_rect.right(), panel_rect.top()),
+                        pos2(panel_rect.right(), panel_rect.bottom()),
+                    ],
+                    Stroke::new(1.0, Color32::from_rgb(36, 43, 60)),
+                );
+
+                let max_rect = ui.max_rect();
+                let inner_rect = Rect::from_min_max(
+                    pos2(
+                        (max_rect.left() + safe_left).min(max_rect.right()),
+                        max_rect.top(),
+                    ),
+                    max_rect.max,
+                );
+                ui.scope_builder(egui::UiBuilder::new().max_rect(inner_rect), |ui| {
+                    let avail_h = ui.available_height();
+                    if avail_h >= 405.0 {
+                        ui.vertical_centered(|ui| {
+                            self.draw_rail_top_items(ui, tabs, logged_in);
                         });
-                }
+                        ui.with_layout(Layout::bottom_up(Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.y = 5.0;
+                            self.draw_rail_bottom_items(ui, icon_tex_id, rail_collapsed, true);
+                        });
+                    } else {
+                        ScrollArea::vertical()
+                            .id_salt("grimlite_mobile_rail_scroll")
+                            .scroll_bar_visibility(
+                                egui::scroll_area::ScrollBarVisibility::AlwaysHidden,
+                            )
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                ui.vertical_centered(|ui| {
+                                    self.draw_rail_top_items(ui, tabs, logged_in);
+                                    ui.add_space(6.0);
+                                    self.draw_rail_bottom_items(
+                                        ui,
+                                        icon_tex_id,
+                                        rail_collapsed,
+                                        false,
+                                    );
+                                });
+                            });
+                    }
+                });
             });
     }
 
@@ -312,6 +334,7 @@ impl GrimliteUi {
         if rail_icon_button(
             ui,
             MobileIcon::Accounts,
+            "Tabs",
             ButtonTone::Standard {
                 open: self.mobile_flyout == Some(MobileFlyout::Accounts)
                     || self.tools.accounts.open,
@@ -330,6 +353,7 @@ impl GrimliteUi {
         if rail_icon_button(
             ui,
             MobileIcon::Quick,
+            "Quick",
             ButtonTone::Standard {
                 open: self.mobile_flyout == Some(MobileFlyout::QuickActions),
             },
@@ -350,6 +374,7 @@ impl GrimliteUi {
         if rail_icon_button(
             ui,
             MobileIcon::Bot,
+            "Bot",
             ButtonTone::Standard {
                 open: self.show_bot_manager,
             },
@@ -363,10 +388,11 @@ impl GrimliteUi {
             self.show_bot_manager = !self.show_bot_manager;
         }
 
-        // 4. Tools Menu (Fast Travel, Loaders, Hotkeys, Cosmetics, Logs, Packets)
+        // 4. Tools Menu (Fast Travel, Loaders, Hotkeys, Floating Keys, Cosmetics, Logs, Packets)
         if rail_icon_button(
             ui,
             MobileIcon::Tools,
+            "Tools",
             ButtonTone::Standard { open: tools_open },
             None,
             None,
@@ -381,6 +407,7 @@ impl GrimliteUi {
         if rail_icon_button(
             ui,
             MobileIcon::Plugins,
+            "Plugins",
             ButtonTone::Standard { open: plugins_open },
             None,
             None,
@@ -391,10 +418,11 @@ impl GrimliteUi {
             self.toggle_flyout(MobileFlyout::Plugins);
         }
 
-        // 8. Game Options (FPS, Walk Speed, Lag Killer, Hide Players, Disable FX)
+        // 6. Game Options (FPS, Walk Speed, Lag Killer, Hide Players, Disable FX)
         if rail_icon_button(
             ui,
             MobileIcon::Sliders,
+            "Options",
             ButtonTone::Standard {
                 open: self.game_options.open,
             },
@@ -408,10 +436,11 @@ impl GrimliteUi {
             self.game_options.open = !self.game_options.open;
         }
 
-        // 9. Maid Remake
+        // 7. Maid Remake
         if rail_icon_button(
             ui,
             MobileIcon::Maid,
+            "Maid",
             ButtonTone::Standard {
                 open: self.tools.maid.open,
             },
@@ -465,13 +494,13 @@ impl GrimliteUi {
         let mut tab_action = TabBarAction::None;
         let anchor_y: f32 = match flyout {
             MobileFlyout::Accounts => 8.0,
-            MobileFlyout::QuickActions => 44.0,
-            MobileFlyout::Tools => 118.0,
-            MobileFlyout::Plugins => 152.0,
+            MobileFlyout::QuickActions => 52.0,
+            MobileFlyout::Tools => 148.0,
+            MobileFlyout::Plugins => 192.0,
         };
         let screen = ctx.content_rect();
-        let max_y = (screen.bottom() - 220.0).max(8.0);
-        let pos = pos2(MOBILE_RAIL_WIDTH + 6.0, anchor_y.min(max_y));
+        let max_y = (screen.bottom() - 230.0).max(8.0);
+        let pos = pos2(self.effective_mobile_rail_width() + 8.0, anchor_y.min(max_y));
 
         let win_id = match flyout {
             MobileFlyout::Accounts => "grimlite_flyout_accounts",
@@ -483,13 +512,13 @@ impl GrimliteUi {
         let frame = Frame::new()
             .fill(Palette::BG_BASE)
             .stroke(Stroke::new(1.0, Palette::BORDER_CONTROL))
-            .corner_radius(CornerRadius::same(8))
-            .inner_margin(Margin::symmetric(10, 8))
+            .corner_radius(CornerRadius::same(12))
+            .inner_margin(Margin::symmetric(12, 10))
             .shadow(Shadow {
-                offset: [0, 4],
-                blur: 14,
+                offset: [0, 6],
+                blur: 20,
                 spread: 0,
-                color: Color32::from_black_alpha(150),
+                color: Color32::from_black_alpha(175),
             });
 
         let mut close_flyout = false;
@@ -1013,14 +1042,15 @@ impl GrimliteUi {
         // unless an inner dropdown (`ComboBox` popup) was open on the previous or current frame.
         let combo_guard = self.mobile_combo_open || combo_open_now;
         self.mobile_combo_open = combo_open_now;
+        let rail_right = self.effective_mobile_rail_width();
         if let Some(inner_resp) = inner {
             let flyout_rect = inner_resp.response.rect;
             let tapped_outside = !combo_guard
                 && ctx.input(|i| {
                     i.pointer.any_pressed()
-                        && i.pointer.interact_pos().is_some_and(|p| {
-                            p.x > MOBILE_RAIL_WIDTH && !flyout_rect.contains(p)
-                        })
+                        && i.pointer
+                            .interact_pos()
+                            .is_some_and(|p| p.x > rail_right && !flyout_rect.contains(p))
                 });
             if tapped_outside {
                 close_flyout = true;
@@ -1037,19 +1067,19 @@ impl GrimliteUi {
 }
 
 fn flyout_menu_row(ui: &mut Ui, label: &str, active: bool) -> Response {
-    let desired = vec2(ui.available_width(), 28.0);
+    let desired = vec2(ui.available_width(), 34.0);
     let (rect, response) = ui.allocate_exact_size(desired, Sense::click());
     let hovered = response.hovered() || response.is_pointer_button_down_on();
 
     let fill = if active {
-        Palette::ACCENT_SELECT
+        Color32::from_rgb(62, 22, 30)
     } else if hovered {
         Palette::BG_BUTTON_HOVER
     } else {
         Palette::BG_SURFACE
     };
     let stroke = if active {
-        Stroke::new(1.0, Palette::BORDER_FOCUS)
+        Stroke::new(1.25, Palette::BORDER_FOCUS)
     } else if hovered {
         Stroke::new(1.0, Palette::BORDER_HOVER)
     } else {
@@ -1057,21 +1087,23 @@ fn flyout_menu_row(ui: &mut Ui, label: &str, active: bool) -> Response {
     };
 
     let painter = ui.painter();
-    painter.rect(rect, CornerRadius::same(5), fill, stroke, StrokeKind::Inside);
+    painter.rect(rect, CornerRadius::same(8), fill, stroke, StrokeKind::Inside);
 
     if active {
+        let pill = Rect::from_center_size(pos2(rect.left() + 4.0, rect.center().y), vec2(3.0, 18.0));
+        painter.rect_filled(pill, CornerRadius::same(2), Palette::BORDER_FOCUS);
         painter.circle_filled(
-            pos2(rect.right() - 11.0, rect.center().y),
-            3.5,
+            pos2(rect.right() - 12.0, rect.center().y),
+            3.8,
             Palette::BORDER_FOCUS,
         );
     }
 
     painter.text(
-        pos2(rect.left() + 10.0, rect.center().y),
+        pos2(rect.left() + 13.0, rect.center().y),
         Align2::LEFT_CENTER,
         label,
-        FontId::proportional(12.0),
+        FontId::proportional(13.0),
         if active || hovered {
             Color32::WHITE
         } else {
@@ -1083,17 +1115,18 @@ fn flyout_menu_row(ui: &mut Ui, label: &str, active: bool) -> Response {
 }
 
 fn rail_divider(ui: &mut Ui) {
-    let (rect, _) = ui.allocate_exact_size(vec2(28.0, 5.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(44.0, 7.0), Sense::hover());
     let y = rect.center().y;
     ui.painter().line_segment(
         [pos2(rect.left(), y), pos2(rect.right(), y)],
-        Stroke::new(1.0, Palette::BORDER_SUBTLE),
+        Stroke::new(1.0, Color32::from_rgb(38, 46, 65)),
     );
 }
 
 fn rail_icon_button(
     ui: &mut Ui,
     icon: MobileIcon,
+    caption: &str,
     tone: ButtonTone,
     led: Option<Color32>,
     badge_count: Option<usize>,
@@ -1101,18 +1134,23 @@ fn rail_icon_button(
 ) -> Response {
     let (rect, response) = ui.allocate_exact_size(ICON_BTN_SIZE, Sense::click());
     let pressed = response.is_pointer_button_down_on() || response.hovered();
+    let is_open = matches!(tone, ButtonTone::Standard { open: true });
 
-    let (fill, stroke, ink) = match tone {
+    let (fill, stroke, ink, accent, text_color) = match tone {
         ButtonTone::Standard { open: true } => (
-            Palette::ACCENT_SELECT,
-            Stroke::new(1.4, Palette::BORDER_FOCUS),
+            Color32::from_rgb(62, 22, 30),
+            Stroke::new(1.4, Palette::ACCENT_BRAND),
+            Color32::WHITE,
+            Color32::from_rgb(255, 110, 122),
             Color32::WHITE,
         ),
         ButtonTone::Standard { open: false } => {
             if pressed {
                 (
                     Palette::BG_BUTTON_HOVER,
-                    Stroke::new(1.0, Palette::BORDER_HOVER),
+                    Stroke::new(1.1, Palette::BORDER_HOVER),
+                    Color32::WHITE,
+                    Palette::ACCENT_BRAND,
                     Color32::WHITE,
                 )
             } else {
@@ -1120,14 +1158,47 @@ fn rail_icon_button(
                     Palette::BG_SURFACE,
                     Stroke::new(1.0, Palette::BORDER_SUBTLE),
                     Palette::TEXT_PRIMARY,
+                    Palette::ACCENT_BRAND.gamma_multiply(0.92),
+                    Palette::TEXT_MUTED,
                 )
             }
         }
     };
 
     let painter = ui.painter();
-    painter.rect(rect, CornerRadius::same(7), fill, stroke, StrokeKind::Inside);
-    paint_mobile_icon(painter, icon, rect.center(), ink);
+    painter.rect(rect, CornerRadius::same(10), fill, stroke, StrokeKind::Inside);
+
+    // Subtle top metallic bevel sheen for tactile gamer-HUD depth
+    painter.line_segment(
+        [
+            pos2(rect.left() + 8.0, rect.top() + 1.5),
+            pos2(rect.right() - 8.0, rect.top() + 1.5),
+        ],
+        Stroke::new(1.0, Color32::from_white_alpha(if is_open { 28 } else { 14 })),
+    );
+
+    if is_open {
+        let pill = Rect::from_center_size(pos2(rect.left() + 3.5, rect.center().y), vec2(3.0, 20.0));
+        painter.rect_filled(pill, CornerRadius::same(2), Palette::ACCENT_BRAND);
+    }
+
+    paint_mobile_icon(
+        painter,
+        icon,
+        pos2(rect.center().x, rect.top() + 14.5),
+        1.14,
+        ink,
+        accent,
+        fill,
+    );
+
+    painter.text(
+        pos2(rect.center().x, rect.bottom() - 8.5),
+        Align2::CENTER_CENTER,
+        caption,
+        FontId::proportional(9.5),
+        text_color,
+    );
 
     if let Some(count) = badge_count {
         let text = if count > 9 {
@@ -1137,8 +1208,8 @@ fn rail_icon_button(
         };
         let galley =
             painter.layout_no_wrap(text, FontId::proportional(9.5), Color32::WHITE);
-        let bsize = vec2((galley.size().x + 6.0).max(14.0), 13.0);
-        let brect = Rect::from_center_size(pos2(rect.right() - 5.0, rect.top() + 5.0), bsize);
+        let bsize = vec2((galley.size().x + 6.0).max(15.0), 14.0);
+        let brect = Rect::from_center_size(pos2(rect.right() - 6.0, rect.top() + 6.0), bsize);
         painter.rect_filled(brect, CornerRadius::same(7), Palette::ACCENT_PRIMARY);
         painter.rect_stroke(
             brect,
@@ -1148,34 +1219,34 @@ fn rail_icon_button(
         );
         painter.galley(brect.center() - galley.size() / 2.0, galley, Color32::WHITE);
     } else if let Some(dot_color) = led {
-        let at = pos2(rect.right() - 5.5, rect.top() + 5.5);
-        painter.circle_filled(at, 4.8, fill);
-        painter.circle_filled(at, 3.3, dot_color);
+        let at = pos2(rect.right() - 6.5, rect.top() + 6.5);
+        painter.circle_filled(at, 5.0, fill);
+        painter.circle_filled(at, 3.5, dot_color);
     }
 
     if badge_count.is_some()
         && let Some(dot_color) = led
     {
-        let at = pos2(rect.left() + 5.5, rect.top() + 5.5);
+        let at = pos2(rect.left() + 6.5, rect.top() + 6.5);
         painter.circle_filled(at, 4.5, fill);
-        painter.circle_filled(at, 3.0, dot_color);
+        painter.circle_filled(at, 3.2, dot_color);
     }
 
     response.on_hover_text(tooltip)
 }
 
 fn rail_brand_button(ui: &mut Ui, tex_id: egui::TextureId, open: bool) -> Response {
-    let (rect, response) = ui.allocate_exact_size(ICON_BTN_SIZE, Sense::click());
+    let (rect, response) = ui.allocate_exact_size(BRAND_BTN_SIZE, Sense::click());
     let pressed = response.is_pointer_button_down_on() || response.hovered();
     let (fill, stroke) = if open {
         (
-            Palette::ACCENT_SELECT,
-            Stroke::new(1.4, Palette::BORDER_FOCUS),
+            Color32::from_rgb(62, 22, 30),
+            Stroke::new(1.4, Palette::ACCENT_BRAND),
         )
     } else if pressed {
         (
             Palette::BG_BUTTON_HOVER,
-            Stroke::new(1.0, Palette::BORDER_HOVER),
+            Stroke::new(1.1, Palette::BORDER_HOVER),
         )
     } else {
         (
@@ -1184,8 +1255,12 @@ fn rail_brand_button(ui: &mut Ui, tex_id: egui::TextureId, open: bool) -> Respon
         )
     };
     let painter = ui.painter();
-    painter.rect(rect, CornerRadius::same(7), fill, stroke, StrokeKind::Inside);
-    let img_rect = Rect::from_center_size(rect.center(), vec2(20.0, 20.0));
+    painter.rect(rect, CornerRadius::same(10), fill, stroke, StrokeKind::Inside);
+    if open {
+        let pill = Rect::from_center_size(pos2(rect.left() + 3.5, rect.center().y), vec2(3.0, 18.0));
+        painter.rect_filled(pill, CornerRadius::same(2), Palette::ACCENT_BRAND);
+    }
+    let img_rect = Rect::from_center_size(rect.center(), vec2(22.0, 22.0));
     painter.image(
         tex_id,
         img_rect,
@@ -1201,7 +1276,7 @@ fn rail_collapse_button(ui: &mut Ui) -> Response {
     let fill = if pressed {
         Palette::BG_BUTTON_HOVER
     } else {
-        Color32::TRANSPARENT
+        Palette::BG_BASE
     };
     let stroke = if pressed {
         Stroke::new(1.0, Palette::BORDER_HOVER)
@@ -1214,15 +1289,28 @@ fn rail_collapse_button(ui: &mut Ui) -> Response {
         Palette::TEXT_MUTED
     };
     let painter = ui.painter();
-    painter.rect(rect, CornerRadius::same(5), fill, stroke, StrokeKind::Inside);
-    paint_mobile_icon(painter, MobileIcon::CollapseLeft, rect.center(), ink);
+    painter.rect(rect, CornerRadius::same(8), fill, stroke, StrokeKind::Inside);
+    paint_mobile_icon(
+        painter,
+        MobileIcon::CollapseLeft,
+        rect.center(),
+        1.1,
+        ink,
+        Palette::ACCENT_BRAND,
+        fill,
+    );
     response.on_hover_text("Hide sidebar")
 }
 
-fn show_collapsed_handle(ctx: &Context, any_active: bool, rail_collapsed: &mut bool) {
+fn show_collapsed_handle(
+    ctx: &Context,
+    any_active: bool,
+    safe_left: f32,
+    rail_collapsed: &mut bool,
+) {
     let screen = ctx.content_rect();
-    let size = vec2(22.0, 56.0);
-    let pos = pos2(screen.left(), screen.center().y - size.y / 2.0);
+    let size = vec2(28.0, 72.0);
+    let pos = pos2(screen.left() + safe_left.max(0.0), screen.center().y - size.y / 2.0);
     egui::Area::new(Id::new("grimlite_mobile_rail_handle"))
         .order(Order::Foreground)
         .fixed_pos(pos)
@@ -1232,34 +1320,34 @@ fn show_collapsed_handle(ctx: &Context, any_active: bool, rail_collapsed: &mut b
             let fill = if pressed {
                 Palette::ACCENT_PRIMARY
             } else {
-                Palette::BG_BASE.gamma_multiply(0.88)
+                Color32::from_rgb(16, 20, 30).gamma_multiply(0.92)
             };
             let corners = CornerRadius {
                 nw: 0,
                 sw: 0,
-                ne: 9,
-                se: 9,
+                ne: 12,
+                se: 12,
             };
             let painter = ui.painter();
             painter.rect(
                 rect,
                 corners,
                 fill,
-                Stroke::new(1.0, Palette::BORDER_CONTROL),
+                Stroke::new(1.1, Color32::from_rgb(50, 60, 82)),
                 StrokeKind::Inside,
             );
             let c = rect.center();
-            let s = Stroke::new(1.8, Color32::WHITE);
+            let s = Stroke::new(2.0, Color32::WHITE);
             painter.add(Shape::line(
                 vec![
-                    pos2(c.x - 2.2, c.y - 5.0),
-                    pos2(c.x + 2.6, c.y),
-                    pos2(c.x - 2.2, c.y + 5.0),
+                    pos2(c.x - 2.6, c.y - 6.0),
+                    pos2(c.x + 3.2, c.y),
+                    pos2(c.x - 2.6, c.y + 6.0),
                 ],
                 s,
             ));
             if any_active {
-                painter.circle_filled(pos2(c.x, rect.top() + 8.0), 3.2, Palette::SUCCESS);
+                painter.circle_filled(pos2(c.x, rect.top() + 10.0), 3.6, Palette::SUCCESS);
             }
             if response.on_hover_text("Show Grimlite toolbar").clicked() {
                 *rail_collapsed = false;
@@ -1267,120 +1355,246 @@ fn show_collapsed_handle(ctx: &Context, any_active: bool, rail_collapsed: &mut b
         });
 }
 
-/// Crisp custom anti-aliased vector icons drawn on a `16x16` logical grid centered at `c`.
-fn paint_mobile_icon(painter: &egui::Painter, icon: MobileIcon, c: Pos2, color: Color32) {
-    let s = Stroke::new(1.65, color);
+/// Stylish dual-tone gamer HUD vector icons drawn on a scalable `16x16` logical grid centered at `c`.
+fn paint_mobile_icon(
+    painter: &egui::Painter,
+    icon: MobileIcon,
+    c: Pos2,
+    scale: f32,
+    color: Color32,
+    accent: Color32,
+    bg_fill: Color32,
+) {
+    let s = Stroke::new(1.65 * scale.sqrt(), color);
+    let thin = Stroke::new(1.25 * scale.sqrt(), color);
+    let acc_s = Stroke::new(1.7 * scale.sqrt(), accent);
+    let p = |dx: f32, dy: f32| pos2(c.x + dx * scale, c.y + dy * scale);
     match icon {
         MobileIcon::Accounts => {
-            // Primary user head + shoulders
-            painter.circle_stroke(pos2(c.x - 1.6, c.y - 2.8), 2.5, s);
+            // Layered guild/squad cyber-visor badges
+            // Back card silhouette (right-shifted)
             painter.add(Shape::line(
                 vec![
-                    pos2(c.x - 6.0, c.y + 5.2),
-                    pos2(c.x - 5.4, c.y + 2.2),
-                    pos2(c.x - 3.6, c.y + 1.2),
-                    pos2(c.x + 0.4, c.y + 1.2),
-                    pos2(c.x + 2.2, c.y + 2.2),
-                    pos2(c.x + 2.8, c.y + 5.2),
+                    p(1.0, -5.6),
+                    p(5.8, -5.6),
+                    p(6.8, -4.4),
+                    p(6.8, 3.6),
+                    p(4.4, 3.6),
                 ],
-                s,
+                thin,
             ));
-            // Secondary stacked user silhouette on the right
-            painter.circle_stroke(pos2(c.x + 3.6, c.y - 2.4), 1.9, s);
+            // Primary front gamer visor card with chamfered corners
+            let card = vec![
+                p(-6.4, -4.4),
+                p(-4.8, -6.0),
+                p(2.8, -6.0),
+                p(4.0, -4.4),
+                p(4.0, 5.2),
+                p(-5.0, 5.2),
+                p(-6.4, 3.8),
+            ];
+            painter.add(Shape::closed_line(card, s));
+            // Cyber helmet dome + angular glowing crimson visor slit
+            painter.line_segment([p(-3.6, -1.6), p(-1.2, -0.4)], acc_s);
+            painter.line_segment([p(-1.2, -0.4), p(1.2, -1.6)], acc_s);
+            // Chest armor shoulder chevron
             painter.add(Shape::line(
-                vec![
-                    pos2(c.x + 3.4, c.y + 1.4),
-                    pos2(c.x + 5.4, c.y + 2.2),
-                    pos2(c.x + 6.2, c.y + 5.0),
-                ],
+                vec![p(-4.2, 3.2), p(-1.2, 1.4), p(1.8, 3.2)],
                 s,
             ));
         }
 
         MobileIcon::Bot => {
-            // Antenna stem + tip
-            painter.line_segment([pos2(c.x, c.y - 6.4), pos2(c.x, c.y - 4.0)], s);
-            painter.circle_filled(pos2(c.x, c.y - 6.7), 1.15, color);
-            // Robot head frame
-            let head = Rect::from_min_max(pos2(c.x - 5.6, c.y - 4.0), pos2(c.x + 5.6, c.y + 5.0));
-            painter.rect_stroke(head, CornerRadius::same(2), s, StrokeKind::Inside);
-            // Side ears
-            painter.line_segment([pos2(c.x - 6.9, c.y - 0.8), pos2(c.x - 6.9, c.y + 1.8)], s);
-            painter.line_segment([pos2(c.x + 6.9, c.y - 0.8), pos2(c.x + 6.9, c.y + 1.8)], s);
-            // Eyes + mouth
-            painter.circle_filled(pos2(c.x - 2.3, c.y - 0.3), 1.15, color);
-            painter.circle_filled(pos2(c.x + 2.3, c.y - 0.3), 1.15, color);
-            painter.line_segment([pos2(c.x - 2.2, c.y + 2.6), pos2(c.x + 2.2, c.y + 2.6)], s);
+            // Angular cyberpunk mecha helmet with glowing crimson HUD visor
+            // Twin swept antenna fins
+            painter.line_segment([p(-4.2, -4.4), p(-5.6, -7.0)], thin);
+            painter.line_segment([p(4.2, -4.4), p(5.6, -7.0)], thin);
+            // Chamfered octagonal mecha face
+            let mask = vec![
+                p(-4.0, -5.2),
+                p(4.0, -5.2),
+                p(6.2, -2.6),
+                p(6.2, 2.0),
+                p(3.4, 5.4),
+                p(-3.4, 5.4),
+                p(-6.2, 2.0),
+                p(-6.2, -2.6),
+            ];
+            painter.add(Shape::closed_line(mask, s));
+            // Brow crest V
+            painter.add(Shape::line(
+                vec![p(-3.2, -3.2), p(0.0, -1.8), p(3.2, -3.2)],
+                thin,
+            ));
+            // Glowing crimson visor strip
+            painter.rect_filled(
+                Rect::from_min_max(p(-4.2, -0.8), p(4.2, 1.3)),
+                CornerRadius::same(1),
+                accent,
+            );
+            // Chin vent grille
+            painter.line_segment([p(-1.8, 3.4), p(1.8, 3.4)], thin);
         }
 
         MobileIcon::Maid => {
-            // Guardian shield outline + inner 4-point crest
-            let pts = vec![
-                pos2(c.x, c.y - 6.6),
-                pos2(c.x + 5.6, c.y - 4.2),
-                pos2(c.x + 5.0, c.y + 1.0),
-                pos2(c.x, c.y + 6.6),
-                pos2(c.x - 5.0, c.y + 1.0),
-                pos2(c.x - 5.6, c.y - 4.2),
+            // Winged Paladin Guild Shield with glowing crimson 4-point star emblem
+            let shield = vec![
+                p(0.0, -6.8),
+                p(6.4, -4.6),
+                p(5.2, 1.4),
+                p(0.0, 6.8),
+                p(-5.2, 1.4),
+                p(-6.4, -4.6),
             ];
-            painter.add(Shape::closed_line(pts, s));
-            painter.line_segment([pos2(c.x, c.y - 2.6), pos2(c.x, c.y + 2.6)], s);
-            painter.line_segment([pos2(c.x - 2.6, c.y), pos2(c.x + 2.6, c.y)], s);
+            painter.add(Shape::closed_line(shield, s));
+            // Upper wing shoulder accents
+            painter.line_segment([p(-4.2, -2.2), p(-2.2, -3.2)], thin);
+            painter.line_segment([p(4.2, -2.2), p(2.2, -3.2)], thin);
+            // Inner crimson diamond/star core
+            let crest = vec![p(0.0, -3.4), p(2.4, -0.2), p(0.0, 3.4), p(-2.4, -0.2)];
+            painter.add(Shape::convex_polygon(crest, accent, Stroke::NONE));
         }
 
         MobileIcon::Quick => {
-            // Crisp lightning bolt (`zap`)
+            // Razor esports power bolt with bright metallic edge + crimson core
             let pts = vec![
-                pos2(c.x + 0.9, c.y - 6.6),
-                pos2(c.x - 5.0, c.y + 0.6),
-                pos2(c.x - 0.3, c.y + 0.6),
-                pos2(c.x - 0.9, c.y + 6.6),
-                pos2(c.x + 5.0, c.y - 0.6),
-                pos2(c.x + 0.3, c.y - 0.6),
+                p(1.4, -6.8),
+                p(-5.4, 0.8),
+                p(-0.4, 0.8),
+                p(-1.4, 6.8),
+                p(5.4, -0.8),
+                p(0.4, -0.8),
             ];
             painter.add(Shape::closed_line(pts, s));
+            painter.line_segment([p(0.6, -3.2), p(-1.6, 0.0)], acc_s);
+            painter.line_segment([p(1.6, 0.0), p(-0.6, 3.2)], acc_s);
         }
 
         MobileIcon::Tools => {
-            // 2x2 modular grid (`layout-grid`)
-            let r = CornerRadius::same(1);
-            for (dx, dy) in [(-3.3, -3.3), (3.3, -3.3), (-3.3, 3.3), (3.3, 3.3)] {
-                let box_rect = Rect::from_center_size(pos2(c.x + dx, c.y + dy), vec2(4.8, 4.8));
-                painter.rect_stroke(box_rect, r, s, StrokeKind::Inside);
-            }
+            // Sleek symmetrical 45° gamer wrench with crimson core groove
+            let r = |u: f32, v: f32| p((u - v) * 0.7071, (u + v) * 0.7071);
+            let wrench = vec![
+                r(-2.4, -7.0),
+                r(-1.5, -4.0),
+                r(0.0, -3.2),
+                r(1.5, -4.0),
+                r(2.4, -7.0),
+                r(3.7, -5.0),
+                r(1.3, -2.3),
+                r(1.4, 4.8),
+                r(2.0, 6.2),
+                r(0.9, 7.4),
+                r(-0.9, 7.4),
+                r(-2.0, 6.2),
+                r(-1.4, 4.8),
+                r(-1.3, -2.3),
+                r(-3.7, -5.0),
+            ];
+            painter.add(Shape::closed_line(wrench, s));
+            painter.line_segment([r(0.0, -1.0), r(0.0, 3.4)], acc_s);
+            painter.circle_filled(r(0.0, 5.5), 1.05 * scale, accent);
         }
 
         MobileIcon::Sliders => {
-            // 3 horizontal tuning tracks with staggered circular knobs (`sliders-horizontal`)
-            for (dy, kx) in [(-4.4, 2.2), (0.0, -2.3), (4.4, 1.4)] {
-                let y = c.y + dy;
-                painter.line_segment([pos2(c.x - 6.0, y), pos2(c.x + 6.0, y)], s);
-                painter.circle_filled(pos2(c.x + kx, y), 2.1, Palette::BG_SURFACE);
-                painter.circle_stroke(pos2(c.x + kx, y), 1.8, s);
+            // Tactical esports equalizer tracks with diamond HUD faders
+            for (idx, (dy, kx)) in [(-4.6, 2.4), (0.0, -2.2), (4.6, 1.6)].iter().enumerate() {
+                painter.line_segment([p(-6.2, *dy), p(6.2, *dy)], thin);
+                let diamond = vec![
+                    p(*kx, *dy - 2.3),
+                    p(*kx + 2.3, *dy),
+                    p(*kx, *dy + 2.3),
+                    p(*kx - 2.3, *dy),
+                ];
+                let thumb_fill = if idx == 1 { accent } else { bg_fill };
+                let thumb_stroke = if idx == 1 { acc_s } else { s };
+                painter.add(Shape::convex_polygon(diamond, thumb_fill, thumb_stroke));
             }
         }
 
         MobileIcon::Plugins => {
-            // Plug / addon module icon (`plug-2` style)
-            let body = Rect::from_min_max(pos2(c.x - 4.2, c.y - 1.5), pos2(c.x + 4.2, c.y + 4.5));
-            painter.rect_stroke(body, CornerRadius::same(2), s, StrokeKind::Inside);
-            painter.line_segment([pos2(c.x - 2.2, c.y - 5.5), pos2(c.x - 2.2, c.y - 1.5)], s);
-            painter.line_segment([pos2(c.x + 2.2, c.y - 5.5), pos2(c.x + 2.2, c.y - 1.5)], s);
-            painter.line_segment([pos2(c.x, c.y + 4.5), pos2(c.x, c.y + 6.5)], s);
+            // Cybernetic mod microchip with perimeter pins + glowing core crystal
+            let body = vec![
+                p(-3.2, -4.4),
+                p(3.2, -4.4),
+                p(4.4, -3.2),
+                p(4.4, 3.2),
+                p(3.2, 4.4),
+                p(-3.2, 4.4),
+                p(-4.4, 3.2),
+                p(-4.4, -3.2),
+            ];
+            painter.add(Shape::closed_line(body, s));
+            // Top / bottom / side pins
+            for d in [-2.0, 2.0] {
+                painter.line_segment([p(d, -6.6), p(d, -4.6)], thin);
+                painter.line_segment([p(d, 4.6), p(d, 6.6)], thin);
+                painter.line_segment([p(-6.6, d), p(-4.6, d)], thin);
+                painter.line_segment([p(4.6, d), p(6.6, d)], thin);
+            }
+            // Inner glowing crimson core diamond
+            let core = vec![p(0.0, -2.3), p(2.3, 0.0), p(0.0, 2.3), p(-2.3, 0.0)];
+            painter.add(Shape::convex_polygon(core, accent, Stroke::NONE));
         }
 
         MobileIcon::CollapseLeft => {
-            // Double left chevron (`«`)
-            for dx in [-2.2, 2.4] {
+            // Sleek dock edge bar + twin angular gamer chevrons (`|<`)
+            painter.line_segment([p(-5.2, -3.8), p(-5.2, 3.8)], acc_s);
+            for dx in [-1.2, 3.0] {
                 painter.add(Shape::line(
-                    vec![
-                        pos2(c.x + dx + 1.6, c.y - 3.6),
-                        pos2(c.x + dx - 1.8, c.y),
-                        pos2(c.x + dx + 1.6, c.y + 3.6),
-                    ],
+                    vec![p(dx + 1.8, -3.6), p(dx - 1.8, 0.0), p(dx + 1.8, 3.6)],
                     s,
                 ));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mobile_side_rail_renders_full_height_without_clipping() {
+        let ctx = Context::default();
+        let mut ui_state = GrimliteUi::new(grimlite_bot::Bot::new(), None, None);
+        let tabs = vec![TabDescriptor {
+            id: 1,
+            label: "Acc #1".to_string(),
+            logged_in: false,
+            bot_running: false,
+            low_resource: false,
+        }];
+        let mut collapsed = false;
+
+        let make_input = |events| egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(970.0, 443.0))),
+            events,
+            ..Default::default()
+        };
+
+        for _ in 0..2 {
+            let mut out = ctx.run_ui(make_input(vec![]), |ui| {
+                let _ = ui_state.show_mobile(&ctx, ui, &tabs, 1, &mut collapsed);
+            });
+            out.textures_delta.clear();
+        }
+
+        // Click the 4th button ("Tools", well below top 100px) to prove it is laid out unclipped.
+        let tools_pos = pos2(37.0, 175.0);
+        for pressed in [true, false] {
+            let mut events = vec![egui::Event::PointerMoved(tools_pos)];
+            events.push(egui::Event::PointerButton {
+                pos: tools_pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+            let mut out = ctx.run_ui(make_input(events), |ui| {
+                let _ = ui_state.show_mobile(&ctx, ui, &tabs, 1, &mut collapsed);
+            });
+            out.textures_delta.clear();
+        }
+
+        assert_eq!(ui_state.mobile_flyout, Some(MobileFlyout::Tools));
     }
 }
