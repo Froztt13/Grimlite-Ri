@@ -15,7 +15,7 @@ impl BotManagerWindow {
                 ui.label(RichText::new("Item Name").small().weak());
                 ui.add(
                     TextEdit::singleline(&mut self.item_name)
-                        .hint_text("Item name (also used by Buy)")
+                        .hint_text("Item name")
                         .desired_width(f32::INFINITY),
                 );
                 ui.add_space(5.0);
@@ -34,7 +34,7 @@ impl BotManagerWindow {
                         );
                         dirty = true;
                     }
-                    if theme::primary_button(ui, "Equip", [half, 22.0]).clicked()
+                    if theme::primary_button(ui, "Equip / Use", [half, 22.0]).clicked()
                         && !trimmed.is_empty()
                     {
                         self.push_command(
@@ -117,6 +117,13 @@ impl BotManagerWindow {
             });
 
             group_box(&mut cols[1], "Shop", |ui| {
+                ui.label(RichText::new("Item Name").small().weak());
+                ui.add(
+                    TextEdit::singleline(&mut self.shop_item_name)
+                        .hint_text("Item name to buy")
+                        .desired_width(f32::INFINITY),
+                );
+                ui.add_space(5.0);
                 ui.horizontal(|ui| {
                     ui.label("Shop ID");
                     ui.add(
@@ -134,6 +141,7 @@ impl BotManagerWindow {
                 });
                 ui.add_space(5.0);
                 let half = ((ui.available_width() - 5.0) * 0.5).max(60.0);
+                let shop_item = self.shop_item_name.trim().to_string();
                 ui.horizontal(|ui| {
                     if theme::primary_button(ui, "Load Shop", [half, 22.0]).clicked()
                         && let Ok(id) = self.shop_id.trim().parse::<i32>()
@@ -143,14 +151,14 @@ impl BotManagerWindow {
                     }
                     if theme::primary_button(ui, "Buy Item", [half, 22.0]).clicked()
                         && let Ok(id) = self.shop_id.trim().parse::<i32>()
-                        && !self.item_name.trim().is_empty()
+                        && !shop_item.is_empty()
                     {
                         let qty = self.buy_qty.trim().parse::<i32>().unwrap_or(1);
                         self.push_command(
                             cfg,
                             BotCommand::Buy {
                                 shop_id: id,
-                                item_name: self.item_name.trim().to_string(),
+                                item_name: shop_item,
                                 qty,
                             },
                         );
