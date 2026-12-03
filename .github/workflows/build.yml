@@ -66,13 +66,18 @@ jobs:
       - name: Build grimlite-headless (release)
         run: cargo build --release -p grimlite-headless
 
+      - name: Package Grimlite Ri Headless.app
+        run: |
+          chmod +x scripts/build-macos-headless-app.sh
+          ./scripts/build-macos-headless-app.sh --release --no-build
+
       - name: Archive macOS artifacts
         run: |
           VERSION="${{ inputs.release_tag }}"
           if [ -z "$VERSION" ]; then
             VERSION="v$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)"
           fi
-          mkdir -p dist/macos_stage
+          mkdir -p dist/macos_stage dist/macos_headless_stage
           cp -R "target/release/bundle/Grimlite Ri.app" "dist/macos_stage/"
           if [ -d "bots" ]; then
             cp -R "bots" "dist/macos_stage/bots"
@@ -81,7 +86,10 @@ jobs:
           ditto -c -k --sequesterRsrc \
             "dist/macos_stage" \
             "dist/grimlite-ri-${VERSION}-macos-arm64.zip"
-          zip -j "dist/grimlite-headless-${VERSION}-macos-arm64.zip" "target/release/grimlite-headless"
+          cp -R "target/release/bundle/Grimlite Ri Headless.app" "dist/macos_headless_stage/"
+          ditto -c -k --sequesterRsrc \
+            "dist/macos_headless_stage" \
+            "dist/grimlite-headless-${VERSION}-macos-arm64.zip"
 
       - name: Upload macOS artifacts
         uses: actions/upload-artifact@v4
