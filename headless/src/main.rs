@@ -37,13 +37,24 @@ const SERVERS: &[&str] = &[
 const PACKET_LOG_CAPACITY: usize = 500;
 const APP_ICON_RGBA: &[u8] = include_bytes!("../../app/assets/grimlite-icon-64.rgba");
 
+fn append_crash_log(entry: &str) {
+    let log_path = grimlite_bot::options::app_data_dir().join("headless-crash.log");
+    if let Some(parent) = log_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log_path)
+    {
+        use std::io::Write;
+        let _ = f.write_all(entry.as_bytes());
+    }
+}
+
 fn install_crash_logger() {
     let prev = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        let log_path = grimlite_bot::options::app_data_dir().join("headless-crash.log");
-        if let Some(parent) = log_path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
         let thread = std::thread::current()
             .name()
             .unwrap_or("unnamed")
@@ -63,16 +74,79 @@ fn install_crash_logger() {
         let entry = format!(
             "=== Grimlite Ri Headless Panic ===\nThread: {thread}\nLocation: {loc}\nMessage: {msg}\nBacktrace:\n{bt}\n\n"
         );
-        if let Ok(mut f) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&log_path)
-        {
-            use std::io::Write;
-            let _ = f.write_all(entry.as_bytes());
-        }
+        append_crash_log(&entry);
         prev(info);
     }));
+}
+
+#[cfg(target_os = "windows")]
+fn dx12_device_available() -> bool {
+    use eframe::egui_wgpu::wgpu;
+
+    let Ok(rt) = tokio::runtime::Builder::new_current_thread().build() else {
+        return false;
+    };
+    rt.block_on(async {
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::DX12,
+            ..Default::default()
+        });
+        let adapters = instance.enumerate_adapters(wgpu::Backends::DX12).await;
+        for adapter in adapters {
+            if adapter.get_info().device_type == wgpu::DeviceType::Cpu {
+                continue;
+            }
+            let desc = wgpu::DeviceDescriptor {
+                label: Some("grimlite headless dx12 probe"),
+                required_limits: wgpu::Limits {
+                    max_texture_dimension_2d: 8192,
+                    ..wgpu::Limits::default()
+                },
+                ..Default::default()
+            };
+            if adapter.request_device(&desc).await.is_ok() {
+                return true;
+            }
+        }
+        false
+    })
+}
+
+fn configure_native_options(native_options: &mut eframe::NativeOptions) {
+    #[cfg(target_os = "windows")]
+    {
+        use eframe::egui_wgpu::{WgpuSetup, wgpu};
+
+        if let Ok(pref) = std::env::var("GRIMLITE_RENDERER") {
+            if pref.eq_ignore_ascii_case("glow") {
+                native_options.renderer = eframe::Renderer::Glow;
+                return;
+            }
+            if pref.eq_ignore_ascii_case("wgpu") {
+                native_options.renderer = eframe::Renderer::Wgpu;
+                return;
+            }
+        }
+
+        // Respect explicit WGPU_BACKEND overrides, otherwise avoid Vulkan on Windows
+        // (Intel/Adreno Vulkan drivers frequently crash or hang at startup) and fall back
+        // to OpenGL (Glow) when no usable hardware DX12 device is available.
+        if std::env::var_os("WGPU_BACKEND").is_none() {
+            if dx12_device_available() {
+                native_options.renderer = eframe::Renderer::Wgpu;
+                if let WgpuSetup::CreateNew(ref mut create_new) =
+                    native_options.wgpu_options.wgpu_setup
+                {
+                    create_new.instance_descriptor.backends = wgpu::Backends::DX12;
+                    create_new.power_preference = wgpu::PowerPreference::LowPower;
+                }
+            } else {
+                native_options.renderer = eframe::Renderer::Glow;
+            }
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = native_options;
 }
 
 fn main() -> eframe::Result {
@@ -82,22 +156,29 @@ fn main() -> eframe::Result {
         width: 64,
         height: 64,
     };
-    let native_options = eframe::NativeOptions {
+    let mut native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Grimlite Ri — Headless")
             .with_inner_size([1080.0, 680.0])
             .with_icon(Arc::new(icon)),
         ..Default::default()
     };
+    configure_native_options(&mut native_options);
 
-    eframe::run_native(
+    let res = eframe::run_native(
         "Grimlite Ri Headless",
         native_options,
         Box::new(|cc| {
             grimlite_egui::theme::apply(&cc.egui_ctx);
             Ok(Box::new(HeadlessApp::new()))
         }),
-    )
+    );
+    if let Err(ref err) = res {
+        append_crash_log(&format!(
+            "=== Grimlite Ri Headless Startup Error ===\n{err}\n\n"
+        ));
+    }
+    res
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

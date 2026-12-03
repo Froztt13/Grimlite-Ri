@@ -17,7 +17,7 @@ ruffle_render = { path = "../ruffle/render" }
 ruffle_frontend_utils = { path = "../ruffle/frontend-utils", default-features = false, features = ["navigator", "fs", "native-tls"] }
 async-task = "4.7.1"
 dirs = "6.0"
-eframe = { version = "0.36.1", default-features = false, features = ["default_fonts", "wgpu"] }
+eframe = { version = "0.36.1", default-features = false, features = ["default_fonts", "glow", "wgpu"] }
 egui = { workspace = true }
 rfd = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "time"] }
