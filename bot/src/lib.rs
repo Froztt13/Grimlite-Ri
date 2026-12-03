@@ -453,6 +453,36 @@ impl Bot {
         self.runner.start(Arc::clone(self));
     }
 
+    pub fn set_bot_paused(&self, paused: bool) {
+        if !self.runner.is_running() {
+            return;
+        }
+        if self.runner.is_paused() == paused {
+            return;
+        }
+        self.runner.set_paused(paused);
+        if paused {
+            self.logs.push_debug("[Bot] Paused");
+            if self.is_logged_in()
+                && let Some(flash) = self.flash()
+            {
+                let _ = std::thread::Builder::new()
+                    .name("grimlite-pause-cancel".into())
+                    .spawn(move || {
+                        let _ = flash.call_bool("cancelTarget", &[]);
+                    });
+            }
+        } else {
+            self.logs.push_debug("[Bot] Resumed");
+        }
+    }
+
+    pub fn toggle_bot_pause(&self) -> bool {
+        let next = !self.runner.is_paused();
+        self.set_bot_paused(next);
+        self.runner.is_paused()
+    }
+
     pub fn stop_bot(&self) {
         let was_running = self.runner.is_running();
         self.runner.stop();

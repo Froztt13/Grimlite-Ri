@@ -54,11 +54,17 @@ impl<'a> CommandContext<'a> {
         {
             return false;
         }
-        true
+        while self.is_running() && self.bot.runner.is_paused() {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        self.is_running()
     }
 
     pub fn sleep(&self, ms: u64) {
         sleep_interruptible(ms, self.running);
+        while self.is_running() && self.bot.runner.is_paused() {
+            std::thread::sleep(Duration::from_millis(100));
+        }
     }
 
     pub fn handle_drops(&self) {
