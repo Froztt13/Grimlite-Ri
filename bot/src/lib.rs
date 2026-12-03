@@ -6,6 +6,7 @@ pub mod game;
 pub mod log;
 pub mod network;
 pub mod plugins;
+pub mod updater;
 
 // Convenience re-exports for clean crate-root imports
 pub use engine::{auto_attack, gbot, maid, options, runner, smart_combat};

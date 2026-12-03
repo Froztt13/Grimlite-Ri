@@ -9,6 +9,7 @@ pub mod system;
 pub mod text_menu;
 pub mod theme;
 pub mod tools;
+pub mod updater;
 
 use crate::bot_managers::{BotManagerWindow, FileDialogFn};
 use crate::game_options::GameOptionsWindow;
@@ -782,6 +783,7 @@ pub struct GrimliteUi {
     app_icon: Option<egui::TextureHandle>,
     resources: system::ResourceMonitor,
     mobile_perf: Option<Arc<MobilePerfState>>,
+    updater: grimlite_bot::updater::AppUpdater,
 
     // Header Cell/Pad quick-jump state (Grimlite-Li style)
     jump_cell: String,
@@ -800,6 +802,8 @@ impl GrimliteUi {
         let bot_manager = BotManagerWindow::new(bot.clone(), pick_gbot, save_gbot);
         let game_options = GameOptionsWindow::new(bot.clone());
         let tools = ToolsWindows::new(bot.clone());
+        let updater = grimlite_bot::updater::AppUpdater::new(grimlite_bot::updater::AppFlavor::Desktop);
+        updater.check_now(false);
         Self {
             bot,
             bot_manager,
@@ -813,6 +817,7 @@ impl GrimliteUi {
             app_icon: None,
             resources: system::ResourceMonitor::default(),
             mobile_perf: None,
+            updater,
             jump_cell: "Enter".to_string(),
             jump_pad: "Spawn".to_string(),
             last_map_name: String::new(),
@@ -918,6 +923,7 @@ impl GrimliteUi {
             || self.game_options.open
             || self.mobile_flyout.is_some()
             || self.tools.has_open_window()
+            || self.updater.has_modal_open()
     }
 
     pub(crate) fn ensure_app_icon(&mut self, ctx: &Context) -> egui::TextureHandle {
@@ -1005,6 +1011,7 @@ impl GrimliteUi {
         }
         self.game_options.show(ctx);
         self.show_staff_alert_window(ctx);
+        updater::show_update_dialog(ctx, &self.updater);
         text_menu::show(ctx);
     }
 
@@ -1165,6 +1172,8 @@ impl GrimliteUi {
                                 ui.end_row();
                             });
 
+                        ui.add_space(8.0);
+                        updater::show_about_update_section(ui, &self.updater);
                         ui.add_space(8.0);
 
                         theme::card(ui, "Resource Monitor", |ui| {

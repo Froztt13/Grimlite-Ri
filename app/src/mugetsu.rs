@@ -10,10 +10,10 @@ use winit::window::Window;
 
 /// Mugetsu's own version. Keep it equal to `ProductVersion` in desktop/Cargo.toml
 /// ([package.metadata.winresource]) and to the GitHub release tag (`v1.1.1`).
-pub const VERSION: &str = "2.0.0";
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-const RELEASES_API: &str = "https://api.github.com/repos/mugetsu-aqw/mugetsu/releases/latest";
-const RELEASES_PAGE: &str = "https://github.com/mugetsu-aqw/mugetsu/releases/latest";
+const RELEASES_API: &str = "https://api.github.com/repos/Froztt13/Grimlite-Ri/releases/latest";
+const RELEASES_PAGE: &str = "https://github.com/Froztt13/Grimlite-Ri/releases/latest";
 
 // --- Window title -------------------------------------------------------------------------
 

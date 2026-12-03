@@ -155,6 +155,7 @@ impl GrimliteUi {
         }
         self.game_options.show(ctx);
         self.show_staff_alert_window(ctx);
+        crate::updater::show_update_dialog(ctx, &self.updater);
         crate::text_menu::show(ctx);
 
         if let Some(ref perf) = self.mobile_perf

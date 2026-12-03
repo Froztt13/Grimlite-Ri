@@ -469,10 +469,17 @@ struct HeadlessApp {
     inv_search: String,
     quest_search: String,
     quest_active_only: bool,
+
+    // About & App Updater
+    show_about: bool,
+    updater: grimlite_bot::updater::AppUpdater,
 }
 
 impl HeadlessApp {
     fn new() -> Self {
+        let updater =
+            grimlite_bot::updater::AppUpdater::new(grimlite_bot::updater::AppFlavor::Headless);
+        updater.check_now(false);
         Self {
             sessions: BTreeMap::new(),
             active_session: None,
@@ -495,6 +502,8 @@ impl HeadlessApp {
             inv_search: String::new(),
             quest_search: String::new(),
             quest_active_only: false,
+            show_about: false,
+            updater,
         }
     }
 
@@ -555,6 +564,9 @@ impl eframe::App for HeadlessApp {
                 if ui.button("+ New Tab").clicked() {
                     self.error_msg = None;
                     self.show_new_tab_dialog = true;
+                }
+                if ui.selectable_label(self.show_about, "About").clicked() {
+                    self.show_about = !self.show_about;
                 }
                 ui.separator();
 
@@ -1785,6 +1797,47 @@ impl eframe::App for HeadlessApp {
                 self.confirm_close_session = None;
             }
         }
+
+        if self.show_about {
+            let mut open = self.show_about;
+            grimlite_egui::show_detached_window_sized(
+                &ctx,
+                "headless_about",
+                "About Grimlite Ri Headless",
+                [380.0, 260.0],
+                Some([320.0, 200.0]),
+                &mut open,
+                |ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.label(
+                            RichText::new("Grimlite Ri Headless")
+                                .size(18.0)
+                                .strong()
+                                .color(grimlite_egui::theme::Palette::ACCENT_BRAND),
+                        );
+                        ui.label(
+                            RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
+                                .small()
+                                .weak(),
+                        );
+                    });
+                    ui.add_space(6.0);
+                    ui.label(
+                        "Multi-account headless Ruffle bot runner (0% GPU, 2 FPS) for AdventureQuest Worlds.",
+                    );
+                    ui.add_space(6.0);
+                    ui.hyperlink_to(
+                        "github.com/Froztt13/Grimlite-Ri",
+                        "https://github.com/Froztt13/Grimlite-Ri",
+                    );
+                    ui.add_space(8.0);
+                    grimlite_egui::updater::show_about_update_section(ui, &self.updater);
+                },
+            );
+            self.show_about = open;
+        }
+
+        grimlite_egui::updater::show_update_dialog(&ctx, &self.updater);
     }
 }
 

@@ -1,0 +1,678 @@
+//! GitHub Release checker and self-updater for Grimlite Ri (Desktop, Headless, and Android).
+
+use parking_lot::Mutex;
+use serde::Deserialize;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+pub const GITHUB_RELEASES_API: &str =
+    "https://api.github.com/repos/Froztt13/Grimlite-Ri/releases/latest";
+pub const GITHUB_RELEASES_PAGE: &str =
+    "https://github.com/Froztt13/Grimlite-Ri/releases/latest";
+const SKIPPED_VERSION_FILE: &str = "skipped-update.txt";
+const LAST_CHECK_FILE: &str = "last-update-check.txt";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AppFlavor {
+    Desktop,
+    Headless,
+}
+
+impl AppFlavor {
+    pub fn asset_prefix(self) -> &'static str {
+        match self {
+            Self::Desktop => "grimlite-ri-",
+            Self::Headless => "grimlite-headless-",
+        }
+    }
+
+    pub fn app_bundle_name(self) -> &'static str {
+        match self {
+            Self::Desktop => "Grimlite Ri.app",
+            Self::Headless => "Grimlite Ri Headless.app",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReleaseInfo {
+    pub version: String,
+    pub tag_name: String,
+    pub body: String,
+    pub html_url: String,
+    pub asset_name: Option<String>,
+    pub asset_url: Option<String>,
+    pub asset_size: u64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum UpdateStatus {
+    Idle,
+    Checking,
+    UpToDate {
+        latest: String,
+    },
+    Available(ReleaseInfo),
+    Downloading {
+        progress: f32,
+        downloaded: u64,
+        total: u64,
+    },
+    Installing,
+    ReadyToRestart,
+    Failed {
+        message: String,
+        interactive: bool,
+    },
+}
+
+#[derive(Deserialize)]
+struct GitHubRelease {
+    tag_name: String,
+    #[serde(default)]
+    body: Option<String>,
+    #[serde(default)]
+    html_url: Option<String>,
+    #[serde(default)]
+    assets: Vec<GitHubAsset>,
+}
+
+#[derive(Deserialize)]
+struct GitHubAsset {
+    name: String,
+    browser_download_url: String,
+    #[serde(default)]
+    size: u64,
+}
+
+#[derive(Clone)]
+pub struct AppUpdater {
+    flavor: AppFlavor,
+    status: Arc<Mutex<UpdateStatus>>,
+    busy: Arc<AtomicBool>,
+}
+
+impl AppUpdater {
+    pub fn new(flavor: AppFlavor) -> Self {
+        Self {
+            flavor,
+            status: Arc::new(Mutex::new(UpdateStatus::Idle)),
+            busy: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    pub fn flavor(&self) -> AppFlavor {
+        self.flavor
+    }
+
+    pub fn current_version(&self) -> &'static str {
+        env!("CARGO_PKG_VERSION")
+    }
+
+    pub fn status(&self) -> UpdateStatus {
+        self.status.lock().clone()
+    }
+
+    pub fn has_modal_open(&self) -> bool {
+        matches!(
+            *self.status.lock(),
+            UpdateStatus::Available(_)
+                | UpdateStatus::Downloading { .. }
+                | UpdateStatus::Installing
+                | UpdateStatus::ReadyToRestart
+                | UpdateStatus::Failed {
+                    interactive: true,
+                    ..
+                }
+        )
+    }
+
+    pub fn dismiss(&self) {
+        if !self.busy.load(Ordering::Acquire) {
+            *self.status.lock() = UpdateStatus::Idle;
+        }
+    }
+
+    pub fn skip_version(&self, version: &str) {
+        let path = crate::options::app_data_dir().join(SKIPPED_VERSION_FILE);
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(path, version.trim());
+        self.dismiss();
+    }
+
+    /// Queries GitHub Releases in a background thread. When `interactive` is `false` (startup
+    /// auto-check), it runs at most once per calendar day and stays quiet on errors or up-to-date.
+    pub fn check_now(&self, interactive: bool) {
+        if !interactive && !should_auto_check_today() {
+            return;
+        }
+        if self.busy.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        if interactive {
+            *self.status.lock() = UpdateStatus::Checking;
+        }
+        let flavor = self.flavor;
+        let status = Arc::clone(&self.status);
+        let busy = Arc::clone(&self.busy);
+        let _ = std::thread::Builder::new()
+            .name("grimlite-update-check".into())
+            .spawn(move || {
+                let result = fetch_latest_release(flavor, current_target_os());
+                match result {
+                    Ok(release) => {
+                        record_auto_check_today();
+                        let current = env!("CARGO_PKG_VERSION");
+                        if is_newer_version(&release.version, current) {
+                            let skipped = !interactive
+                                && read_skipped_version()
+                                    .is_some_and(|s| s == release.version);
+                            *status.lock() = if skipped {
+                                UpdateStatus::Idle
+                            } else {
+                                UpdateStatus::Available(release)
+                            };
+                        } else if interactive {
+                            *status.lock() = UpdateStatus::UpToDate {
+                                latest: release.version,
+                            };
+                        } else {
+                            *status.lock() = UpdateStatus::Idle;
+                        }
+                    }
+                    Err(err) => {
+                        *status.lock() = if interactive {
+                            UpdateStatus::Failed {
+                                message: err,
+                                interactive: true,
+                            }
+                        } else {
+                            UpdateStatus::Idle
+                        };
+                    }
+                }
+                busy.store(false, Ordering::Release);
+            });
+    }
+
+    /// Downloads and installs the given release artifact on Desktop (Windows/macOS).
+    pub fn install_update(&self, release: ReleaseInfo) {
+        let Some(asset_url) = release.asset_url.clone() else {
+            *self.status.lock() = UpdateStatus::Failed {
+                message: "No downloadable package found for this platform.".into(),
+                interactive: true,
+            };
+            return;
+        };
+        if self.busy.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        *self.status.lock() = UpdateStatus::Downloading {
+            progress: 0.0,
+            downloaded: 0,
+            total: release.asset_size,
+        };
+
+        let flavor = self.flavor;
+        let status = Arc::clone(&self.status);
+        let busy = Arc::clone(&self.busy);
+        let _ = std::thread::Builder::new()
+            .name("grimlite-update-install".into())
+            .spawn(move || {
+                match download_and_install(flavor, &asset_url, release.asset_size, &status) {
+                    Ok(()) => {
+                        *status.lock() = UpdateStatus::ReadyToRestart;
+                    }
+                    Err(err) => {
+                        *status.lock() = UpdateStatus::Failed {
+                            message: err,
+                            interactive: true,
+                        };
+                    }
+                }
+                busy.store(false, Ordering::Release);
+            });
+    }
+}
+
+fn current_target_os() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "windows"
+    } else if cfg!(target_os = "macos") {
+        "macos"
+    } else if cfg!(target_os = "android") {
+        "android"
+    } else {
+        "linux"
+    }
+}
+
+fn today_date_str() -> String {
+    chrono::Local::now().format("%Y-%m-%d").to_string()
+}
+
+fn should_auto_check_on_date(last_checked: Option<&str>, today: &str) -> bool {
+    last_checked.is_none_or(|d| d.trim() != today)
+}
+
+fn should_auto_check_today() -> bool {
+    let path = crate::options::app_data_dir().join(LAST_CHECK_FILE);
+    let last = std::fs::read_to_string(path).ok();
+    should_auto_check_on_date(last.as_deref(), &today_date_str())
+}
+
+fn record_auto_check_today() {
+    let path = crate::options::app_data_dir().join(LAST_CHECK_FILE);
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(path, today_date_str());
+}
+
+fn read_skipped_version() -> Option<String> {
+    let path = crate::options::app_data_dir().join(SKIPPED_VERSION_FILE);
+    let text = std::fs::read_to_string(path).ok()?;
+    let trimmed = text.trim().to_string();
+    (!trimmed.is_empty()).then_some(trimmed)
+}
+
+fn build_http_client(timeout_secs: u64) -> Result<reqwest::blocking::Client, String> {
+    reqwest::blocking::Client::builder()
+        .user_agent(concat!("Grimlite-Ri/", env!("CARGO_PKG_VERSION")))
+        .timeout(Duration::from_secs(timeout_secs))
+        .build()
+        .map_err(|e| format!("HTTP client error: {e}"))
+}
+
+fn fetch_latest_release(flavor: AppFlavor, target_os: &str) -> Result<ReleaseInfo, String> {
+    let client = build_http_client(15)?;
+    let resp = client
+        .get(GITHUB_RELEASES_API)
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .map_err(|e| format!("Request failed: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("GitHub API returned HTTP {}", resp.status()));
+    }
+    let body = resp
+        .text()
+        .map_err(|e| format!("Failed to read GitHub response: {e}"))?;
+    let rel: GitHubRelease =
+        serde_json::from_str(&body).map_err(|e| format!("Invalid GitHub release JSON: {e}"))?;
+
+    let version = rel.tag_name.trim().trim_start_matches(['v', 'V']).to_string();
+    let html_url = rel
+        .html_url
+        .filter(|u| !u.is_empty())
+        .unwrap_or_else(|| GITHUB_RELEASES_PAGE.to_string());
+    let matched = select_asset(&rel.assets, flavor, target_os);
+
+    Ok(ReleaseInfo {
+        version,
+        tag_name: rel.tag_name,
+        body: rel.body.unwrap_or_default(),
+        html_url,
+        asset_name: matched.map(|a| a.name.clone()),
+        asset_url: matched.map(|a| a.browser_download_url.clone()),
+        asset_size: matched.map_or(0, |a| a.size),
+    })
+}
+
+fn select_asset<'a>(
+    assets: &'a [GitHubAsset],
+    flavor: AppFlavor,
+    target_os: &str,
+) -> Option<&'a GitHubAsset> {
+    let prefix = flavor.asset_prefix();
+    let suffix = match (flavor, target_os) {
+        (_, "windows") => "-windows-x64.zip",
+        (_, "macos") => "-macos-arm64.zip",
+        (AppFlavor::Desktop, "android") => "-android-arm64-v8a.apk",
+        _ => return None,
+    };
+    assets
+        .iter()
+        .find(|a| a.name.starts_with(prefix) && a.name.ends_with(suffix))
+}
+
+/// Parses `MAJOR.MINOR.PATCH` (ignoring any `v` prefix or `-prerelease`/`+build` suffix).
+pub fn parse_semver(raw: &str) -> Option<(u64, u64, u64)> {
+    let core = raw
+        .trim()
+        .trim_start_matches(['v', 'V'])
+        .split(['-', '+'])
+        .next()?;
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse::<u64>().ok()?;
+    let minor = parts.next().unwrap_or("0").parse::<u64>().ok()?;
+    let patch = parts.next().unwrap_or("0").parse::<u64>().ok()?;
+    Some((major, minor, patch))
+}
+
+pub fn is_newer_version(latest: &str, current: &str) -> bool {
+    match (parse_semver(latest), parse_semver(current)) {
+        (Some(l), Some(c)) => l > c,
+        _ => false,
+    }
+}
+
+fn download_and_install(
+    flavor: AppFlavor,
+    asset_url: &str,
+    expected_size: u64,
+    status: &Mutex<UpdateStatus>,
+) -> Result<(), String> {
+    use std::io::{Read, Write};
+
+    let stage_dir = std::env::temp_dir().join(format!("grimlite-update-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&stage_dir);
+    std::fs::create_dir_all(&stage_dir).map_err(|e| format!("Create temp dir failed: {e}"))?;
+
+    let archive_path = stage_dir.join("update.zip");
+    let client = build_http_client(300)?;
+    let mut resp = client
+        .get(asset_url)
+        .send()
+        .map_err(|e| format!("Download failed: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("Download returned HTTP {}", resp.status()));
+    }
+
+    let total = resp.content_length().unwrap_or(expected_size);
+    let mut file = std::fs::File::create(&archive_path)
+        .map_err(|e| format!("Create archive file failed: {e}"))?;
+    let mut buf = [0u8; 64 * 1024];
+    let mut downloaded = 0u64;
+    loop {
+        let n = resp.read(&mut buf).map_err(|e| format!("Read error: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        file.write_all(&buf[..n])
+            .map_err(|e| format!("Write error: {e}"))?;
+        downloaded += n as u64;
+        let progress = if total > 0 {
+            (downloaded as f32 / total as f32).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        *status.lock() = UpdateStatus::Downloading {
+            progress,
+            downloaded,
+            total,
+        };
+    }
+    drop(file);
+
+    *status.lock() = UpdateStatus::Installing;
+    let extract_dir = stage_dir.join("extracted");
+    std::fs::create_dir_all(&extract_dir).map_err(|e| format!("Create extract dir failed: {e}"))?;
+
+    install_extracted_platform(flavor, &archive_path, &extract_dir, &stage_dir)
+}
+
+#[cfg(target_os = "windows")]
+fn install_extracted_platform(
+    flavor: AppFlavor,
+    archive_path: &Path,
+    extract_dir: &Path,
+    stage_dir: &Path,
+) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let file = std::fs::File::open(archive_path).map_err(|e| format!("Open zip failed: {e}"))?;
+    let mut archive =
+        zip::ZipArchive::new(file).map_err(|e| format!("Invalid zip archive: {e}"))?;
+    archive
+        .extract(extract_dir)
+        .map_err(|e| format!("Extract zip failed: {e}"))?;
+
+    let exe_name = match flavor {
+        AppFlavor::Desktop => "grimlite-ri.exe",
+        AppFlavor::Headless => "grimlite-headless.exe",
+    };
+    let current_exe =
+        std::env::current_exe().map_err(|e| format!("Cannot resolve current_exe: {e}"))?;
+    let target_dir = current_exe
+        .parent()
+        .ok_or_else(|| "Invalid executable directory".to_string())?;
+    let new_exe = find_entry_named(extract_dir, exe_name)
+        .ok_or_else(|| format!("Updated binary `{exe_name}` not found in archive"))?;
+
+    let script_path = stage_dir.join("apply_update.cmd");
+    let pid = std::process::id();
+    let bots_copy = if extract_dir.join("bots").is_dir() {
+        format!(
+            "xcopy /E /I /Y \"{}\" \"{}\"\r\n",
+            extract_dir.join("bots").display(),
+            target_dir.join("bots").display()
+        )
+    } else {
+        String::new()
+    };
+    let script = format!(
+        "@echo off\r\n\
+         :wait\r\n\
+         tasklist /FI \"PID eq {pid}\" 2>NUL | find \"{pid}\" >NUL\r\n\
+         if not errorlevel 1 (\r\n\
+           timeout /t 1 /nobreak >NUL\r\n\
+           goto wait\r\n\
+         )\r\n\
+         copy /Y \"{src}\" \"{dst}\"\r\n\
+         {bots_copy}\
+         start \"\" \"{dst}\"\r\n\
+         rmdir /S /Q \"{stage}\"\r\n",
+        src = new_exe.display(),
+        dst = current_exe.display(),
+        stage = stage_dir.display(),
+    );
+    std::fs::write(&script_path, script)
+        .map_err(|e| format!("Write updater script failed: {e}"))?;
+
+    std::process::Command::new("cmd")
+        .args(["/C", &script_path.to_string_lossy()])
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map_err(|e| format!("Failed to launch updater script: {e}"))?;
+
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn install_extracted_platform(
+    flavor: AppFlavor,
+    archive_path: &Path,
+    extract_dir: &Path,
+    stage_dir: &Path,
+) -> Result<(), String> {
+    let out = std::process::Command::new("ditto")
+        .arg("-xk")
+        .arg(archive_path)
+        .arg(extract_dir)
+        .output()
+        .map_err(|e| format!("Failed to run ditto: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "ditto extract failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        ));
+    }
+
+    let bundle_name = flavor.app_bundle_name();
+    let new_bundle = find_entry_named(extract_dir, bundle_name)
+        .ok_or_else(|| format!("Updated `{bundle_name}` not found in archive"))?;
+
+    let current_exe =
+        std::env::current_exe().map_err(|e| format!("Cannot resolve current_exe: {e}"))?;
+    let current_bundle = current_exe
+        .ancestors()
+        .find(|p| p.extension().is_some_and(|e| e == "app"))
+        .map(Path::to_path_buf);
+
+    if let Some(bundle_dst) = current_bundle {
+        let backup = bundle_dst.with_extension("app.bak");
+        let _ = std::fs::remove_dir_all(&backup);
+        std::fs::rename(&bundle_dst, &backup)
+            .map_err(|e| format!("Failed to stage old app bundle: {e}"))?;
+        let copy_res = std::process::Command::new("ditto")
+            .arg(&new_bundle)
+            .arg(&bundle_dst)
+            .status();
+        match copy_res {
+            Ok(s) if s.success() => {
+                let _ = std::fs::remove_dir_all(&backup);
+                let _ = std::fs::remove_dir_all(stage_dir);
+                let _ = std::process::Command::new("sh")
+                    .args([
+                        "-c",
+                        &format!("sleep 1; open -n \"{}\"", bundle_dst.display()),
+                    ])
+                    .spawn();
+                Ok(())
+            }
+            other => {
+                let _ = std::fs::remove_dir_all(&bundle_dst);
+                let _ = std::fs::rename(&backup, &bundle_dst);
+                Err(format!("Failed to install app bundle: {other:?}"))
+            }
+        }
+    } else {
+        let bin_name = match flavor {
+            AppFlavor::Desktop => "grimlite-ri",
+            AppFlavor::Headless => "grimlite-headless",
+        };
+        let new_bin = new_bundle.join("Contents/MacOS").join(bin_name);
+        if !new_bin.is_file() {
+            return Err(format!("Binary `{bin_name}` missing inside bundle"));
+        }
+        let backup = current_exe.with_extension("bak");
+        let _ = std::fs::remove_file(&backup);
+        std::fs::rename(&current_exe, &backup)
+            .map_err(|e| format!("Failed to backup binary: {e}"))?;
+        if let Err(e) = std::fs::copy(&new_bin, &current_exe) {
+            let _ = std::fs::rename(&backup, &current_exe);
+            return Err(format!("Failed to copy new binary: {e}"));
+        }
+        let _ = std::fs::remove_file(&backup);
+        let _ = std::fs::remove_dir_all(stage_dir);
+        let _ = std::process::Command::new("sh")
+            .args([
+                "-c",
+                &format!("sleep 1; \"{}\" &", current_exe.display()),
+            ])
+            .spawn();
+        Ok(())
+    }
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+fn install_extracted_platform(
+    _flavor: AppFlavor,
+    _archive_path: &Path,
+    _extract_dir: &Path,
+    stage_dir: &Path,
+) -> Result<(), String> {
+    let _ = std::fs::remove_dir_all(stage_dir);
+    Err("Automatic in-place install is only supported on Windows and macOS.".into())
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+fn find_entry_named(root: &Path, target_name: &str) -> Option<PathBuf> {
+    let entries = std::fs::read_dir(root).ok()?;
+    let mut subdirs = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.file_name().is_some_and(|n| n == target_name) {
+            return Some(path);
+        }
+        if path.is_dir() {
+            subdirs.push(path);
+        }
+    }
+    for sub in subdirs {
+        if let Some(found) = find_entry_named(&sub, target_name) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn semver_comparison_handles_v_prefix_and_ordering() {
+        assert!(is_newer_version("v0.2.1", "0.2.0"));
+        assert!(is_newer_version("0.3.0", "v0.2.9"));
+        assert!(is_newer_version("1.0.0", "0.9.9"));
+        assert!(!is_newer_version("v0.2.0", "0.2.0"));
+        assert!(!is_newer_version("0.1.9", "0.2.0"));
+        assert!(is_newer_version("v0.2.1-beta.1", "0.2.0"));
+    }
+
+    #[test]
+    fn select_asset_matches_flavor_and_platform() {
+        let assets = vec![
+            GitHubAsset {
+                name: "grimlite-ri-v0.2.1-macos-arm64.zip".into(),
+                browser_download_url: "https://example/ri-mac.zip".into(),
+                size: 10,
+            },
+            GitHubAsset {
+                name: "grimlite-headless-v0.2.1-macos-arm64.zip".into(),
+                browser_download_url: "https://example/hl-mac.zip".into(),
+                size: 20,
+            },
+            GitHubAsset {
+                name: "grimlite-ri-v0.2.1-windows-x64.zip".into(),
+                browser_download_url: "https://example/ri-win.zip".into(),
+                size: 30,
+            },
+            GitHubAsset {
+                name: "grimlite-headless-v0.2.1-windows-x64.zip".into(),
+                browser_download_url: "https://example/hl-win.zip".into(),
+                size: 40,
+            },
+            GitHubAsset {
+                name: "grimlite-ri-v0.2.1-android-arm64-v8a.apk".into(),
+                browser_download_url: "https://example/ri.apk".into(),
+                size: 50,
+            },
+        ];
+
+        assert_eq!(
+            select_asset(&assets, AppFlavor::Desktop, "macos").map(|a| a.name.as_str()),
+            Some("grimlite-ri-v0.2.1-macos-arm64.zip")
+        );
+        assert_eq!(
+            select_asset(&assets, AppFlavor::Headless, "macos").map(|a| a.name.as_str()),
+            Some("grimlite-headless-v0.2.1-macos-arm64.zip")
+        );
+        assert_eq!(
+            select_asset(&assets, AppFlavor::Desktop, "windows").map(|a| a.name.as_str()),
+            Some("grimlite-ri-v0.2.1-windows-x64.zip")
+        );
+        assert_eq!(
+            select_asset(&assets, AppFlavor::Headless, "windows").map(|a| a.name.as_str()),
+            Some("grimlite-headless-v0.2.1-windows-x64.zip")
+        );
+        assert_eq!(
+            select_asset(&assets, AppFlavor::Desktop, "android").map(|a| a.name.as_str()),
+            Some("grimlite-ri-v0.2.1-android-arm64-v8a.apk")
+        );
+        assert!(select_asset(&assets, AppFlavor::Headless, "android").is_none());
+    }
+
+    #[test]
+    fn auto_check_runs_at_most_once_per_day() {
+        assert!(should_auto_check_on_date(None, "2026-12-03"));
+        assert!(should_auto_check_on_date(Some("2026-12-02"), "2026-12-03"));
+        assert!(!should_auto_check_on_date(Some("2026-12-03\n"), "2026-12-03"));
+    }
+}
