@@ -1687,6 +1687,9 @@ impl eframe::App for HeadlessApp {
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .fixed_size([380.0, 0.0])
                 .show(&ctx, |ui| {
+                    if grimlite_egui::theme::consume_esc_if_focused(ui) {
+                        close_now = true;
+                    }
                     if let Some(err) = &self.error_msg {
                         ui.colored_label(Color32::from_rgb(248, 113, 113), err);
                         ui.add_space(4.0);
@@ -1760,6 +1763,9 @@ impl eframe::App for HeadlessApp {
                     .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                     .fixed_size([360.0, 0.0])
                     .show(&ctx, |ui| {
+                        if grimlite_egui::theme::consume_esc_if_focused(ui) {
+                            close_dialog = true;
+                        }
                         ui.label(format!("Close tab for {user} @ {server}?"));
                         if is_running {
                             ui.add_space(4.0);

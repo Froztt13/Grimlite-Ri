@@ -502,7 +502,11 @@ impl GrimliteUi {
             .order(Order::Foreground)
             .fixed_pos(pos)
             .frame(frame)
-            .show(ctx, |ui| match flyout {
+            .show(ctx, |ui| {
+                if theme::consume_esc_if_focused(ui) {
+                    close_flyout = true;
+                }
+                match flyout {
                 MobileFlyout::Accounts => {
                     ui.set_width(214.0);
                     ui.horizontal(|ui| {
@@ -969,6 +973,7 @@ impl GrimliteUi {
                             }
                         }
                     }
+                }
                 }
             });
 

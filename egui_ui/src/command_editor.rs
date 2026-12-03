@@ -2,7 +2,7 @@
 
 use crate::show_detached_window_sized;
 use crate::theme::{self, Palette};
-use egui::{Context, Key, RichText, TextEdit, Ui};
+use egui::{Context, RichText, TextEdit, Ui};
 use grimlite_bot::gbot::{
     BotCommand, BotConfig, IndexOp, IntOp, QuestEntry, SkillEntry, SpecialMode, StatementKind,
 };
@@ -108,10 +108,6 @@ impl CommandEditorWindow {
             |ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(6.0, 5.0);
                 ui.spacing_mut().button_padding = egui::vec2(8.0, 3.0);
-
-                if ui.input(|i| i.key_pressed(Key::Escape)) {
-                    cancelled = true;
-                }
 
                 egui::Panel::bottom("cmd_editor_footer")
                     .resizable(false)

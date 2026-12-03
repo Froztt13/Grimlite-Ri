@@ -124,6 +124,51 @@ pub fn window_frame(ctx: &Context) -> egui::Frame {
     egui::Frame::window(&ctx.global_style()).inner_margin(Margin::ZERO)
 }
 
+/// Tracks active closable windows in focus order and consumes `Escape` only for the topmost
+/// focused window (when no popup/dropdown is open above it).
+pub fn consume_esc_if_focused(ui: &Ui) -> bool {
+    let ctx = ui.ctx();
+    let layer_id = ui.layer_id();
+    let stack_id = egui::Id::new("grimlite_window_focus_stack");
+
+    let press_pos = ctx.input(|i| {
+        i.pointer
+            .any_pressed()
+            .then(|| i.pointer.interact_pos())
+            .flatten()
+    });
+    let clicked_this_layer = press_pos.and_then(|pos| ctx.layer_id_at(pos)) == Some(layer_id);
+    let visible_layers = ctx.memory(|m| m.areas().visible_layer_ids());
+
+    let is_top = ctx.data_mut(|d| {
+        let stack = d.get_temp_mut_or_default::<Vec<egui::LayerId>>(stack_id);
+        stack.retain(|l| *l == layer_id || visible_layers.contains(l));
+        if let Some(pos) = stack.iter().position(|l| *l == layer_id) {
+            if clicked_this_layer {
+                stack.remove(pos);
+                stack.push(layer_id);
+            }
+        } else {
+            stack.push(layer_id);
+        }
+        // Keep Foreground modals ordered above Middle windows while preserving recency within each Order.
+        stack.sort_by_key(|l| l.order);
+        stack.last() == Some(&layer_id)
+    });
+
+    if is_top
+        && !egui::Popup::is_any_open(ctx)
+        && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+    {
+        ctx.data_mut(|d| {
+            let stack = d.get_temp_mut_or_default::<Vec<egui::LayerId>>(stack_id);
+            stack.retain(|l| *l != layer_id);
+        });
+        return true;
+    }
+    false
+}
+
 /// Custom flat dark window header bar matching Grimlite Ri's card/toolbar aesthetic:
 /// crimson (or custom) left accent bar, bold title, optional collapse chevron, and close button.
 pub fn window_header(
@@ -206,7 +251,7 @@ pub fn window_header_with_extra(
                             stroke,
                         );
                         let btn_resp = btn_resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-                        if btn_resp.clicked() {
+                        if btn_resp.clicked() || consume_esc_if_focused(ui) {
                             *is_open = false;
                         }
                     }
@@ -1204,7 +1249,6 @@ pub fn confirm_dialog(
     destructive: bool,
 ) -> ConfirmAction {
     let mut action = ConfirmAction::Pending;
-    let esc_pressed = ctx.input(|i| i.key_pressed(egui::Key::Escape));
 
     let frame = window_frame(ctx);
 
@@ -1218,6 +1262,7 @@ pub fn confirm_dialog(
         .order(egui::Order::Foreground)
         .frame(frame)
         .show(ctx, |ui| {
+            let esc_pressed = consume_esc_if_focused(ui);
             let content_w = 256.0;
             ui.set_width(content_w + 24.0);
             ui.spacing_mut().item_spacing.y = 0.0;
@@ -1308,5 +1353,101 @@ mod tests {
             r.width(),
             r.height()
         );
+    }
+
+    #[test]
+    fn escape_closes_only_focused_top_window() {
+        let ctx = Context::default();
+        let mut back_open = true;
+        let mut front_open = true;
+
+        let make_input = |esc: bool| {
+            let mut input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280.0, 800.0),
+                )),
+                ..Default::default()
+            };
+            if esc {
+                input.events.push(egui::Event::Key {
+                    key: egui::Key::Escape,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+            input
+        };
+
+        let run_windows =
+            |input: egui::RawInput, back_open: &mut bool, front_open: &mut bool| {
+                let mut out = ctx.run_ui(input, |ui| {
+                    if *back_open {
+                        egui::Window::new("Back")
+                            .id(egui::Id::new("esc_test_back"))
+                            .default_pos([10.0, 10.0])
+                            .title_bar(false)
+                            .show(ui.ctx(), |ui| {
+                                window_header(ui, "Back", None, None, Some(back_open));
+                            });
+                    }
+                    if *front_open {
+                        egui::Window::new("Front")
+                            .id(egui::Id::new("esc_test_front"))
+                            .default_pos([300.0, 10.0])
+                            .title_bar(false)
+                            .show(ui.ctx(), |ui| {
+                                window_header(ui, "Front", None, None, Some(front_open));
+                            });
+                    }
+                });
+                out.textures_delta.clear();
+            };
+
+        // Frame 1 & 2: open back first, then front (front becomes top of focus stack)
+        for _ in 0..2 {
+            run_windows(make_input(false), &mut back_open, &mut front_open);
+        }
+        assert!(back_open && front_open);
+
+        // Simulate pressing and dragging inside front window (must not panic on Context lock)
+        let mut press_input = make_input(false);
+        press_input
+            .events
+            .push(egui::Event::PointerMoved(egui::pos2(320.0, 20.0)));
+        press_input.events.push(egui::Event::PointerButton {
+            pos: egui::pos2(320.0, 20.0),
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        });
+        run_windows(press_input, &mut back_open, &mut front_open);
+
+        let mut drag_input = make_input(false);
+        drag_input
+            .events
+            .push(egui::Event::PointerMoved(egui::pos2(360.0, 40.0)));
+        run_windows(drag_input, &mut back_open, &mut front_open);
+
+        let mut release_input = make_input(false);
+        release_input.events.push(egui::Event::PointerButton {
+            pos: egui::pos2(360.0, 40.0),
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        run_windows(release_input, &mut back_open, &mut front_open);
+
+        // Press Escape once -> only front closes, back stays open
+        run_windows(make_input(true), &mut back_open, &mut front_open);
+        assert!(!front_open, "focused top window should close on Escape");
+        assert!(back_open, "background window should remain open");
+
+        // Next frame (back is now top of stack), press Escape -> back closes
+        run_windows(make_input(false), &mut back_open, &mut front_open);
+        run_windows(make_input(true), &mut back_open, &mut front_open);
+        assert!(!back_open, "now-focused back window should close on Escape");
     }
 }
