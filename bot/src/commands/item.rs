@@ -33,8 +33,12 @@ pub fn execute(ctx: &mut CommandContext<'_>, cmd: &BotCommand) -> usize {
             shop_id,
             item_name,
             qty,
+            by_id,
+            item_id,
+            shop_item_id,
         } => {
             let item = ctx.resolve(item_name);
+            let buy_qty = (*qty).max(1);
             ctx.exit_combat_in_place(500);
             if *shop_id > 0
                 && !ctx
@@ -49,14 +53,22 @@ pub fn execute(ctx: &mut CommandContext<'_>, cmd: &BotCommand) -> usize {
                         .unwrap_or(false)
                 });
             }
-            for _ in 0..(*qty).max(1) {
-                if !ctx.is_running() {
-                    break;
+            if ctx.is_running() {
+                if *by_id {
+                    let _ = ctx.flash.call_bool(
+                        "buyItemQtyById",
+                        &[
+                            FlashArg::from(buy_qty),
+                            FlashArg::from(*item_id),
+                            FlashArg::from(*shop_item_id),
+                        ],
+                    );
+                } else {
+                    let _ = ctx.flash.call_bool(
+                        "buyItemQty",
+                        &[FlashArg::from(item.as_str()), FlashArg::from(buy_qty)],
+                    );
                 }
-                let _ = ctx.flash.call_bool(
-                    "buyItem",
-                    &[FlashArg::from(*shop_id), FlashArg::from(item.as_str())],
-                );
                 ctx.sleep(600);
             }
         }

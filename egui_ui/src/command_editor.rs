@@ -496,13 +496,28 @@ fn render_command_fields(ui: &mut Ui, cmd: &mut BotCommand, unknown_json: &mut S
                 shop_id,
                 item_name,
                 qty,
+                by_id,
+                item_id,
+                shop_item_id,
             } => {
+                ui.label("Mode:");
+                theme::segmented_switch(ui, by_id, "Item Name", "Item ID", 170.0);
+                ui.end_row();
                 ui.label("Shop ID:");
                 theme::num_input(ui, shop_id, 0..=999_999, 90.0);
                 ui.end_row();
-                ui.label("Item Name:");
-                ui.add(TextEdit::singleline(item_name).desired_width(230.0));
-                ui.end_row();
+                if *by_id {
+                    ui.label("Item ID:");
+                    theme::num_input(ui, item_id, 0..=999_999, 90.0);
+                    ui.end_row();
+                    ui.label("Shop Item ID:");
+                    theme::num_input(ui, shop_item_id, 0..=999_999, 90.0);
+                    ui.end_row();
+                } else {
+                    ui.label("Item Name:");
+                    ui.add(TextEdit::singleline(item_name).desired_width(230.0));
+                    ui.end_row();
+                }
                 ui.label("Quantity:");
                 theme::num_input(ui, qty, 1..=9999, 70.0);
                 ui.end_row();

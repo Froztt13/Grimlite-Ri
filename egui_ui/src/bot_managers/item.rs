@@ -117,12 +117,44 @@ impl BotManagerWindow {
             });
 
             group_box(&mut cols[1], "Shop", |ui| {
-                ui.label(RichText::new("Item Name").small().weak());
-                ui.add(
-                    TextEdit::singleline(&mut self.shop_item_name)
-                        .hint_text("Item name to buy")
-                        .desired_width(f32::INFINITY),
+                theme::segmented_switch(
+                    ui,
+                    &mut self.shop_by_id,
+                    "Item Name",
+                    "Item ID",
+                    ui.available_width(),
                 );
+                ui.add_space(5.0);
+                if self.shop_by_id {
+                    let half_w = ((ui.available_width() - 5.0) * 0.5).max(60.0);
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.set_width(half_w);
+                            ui.label(RichText::new("Item ID").small().weak());
+                            ui.add(
+                                TextEdit::singleline(&mut self.shop_item_id)
+                                    .hint_text("Item ID")
+                                    .desired_width(f32::INFINITY),
+                            );
+                        });
+                        ui.vertical(|ui| {
+                            ui.set_width(half_w);
+                            ui.label(RichText::new("Shop Item ID").small().weak());
+                            ui.add(
+                                TextEdit::singleline(&mut self.shop_shop_item_id)
+                                    .hint_text("Shop Item ID")
+                                    .desired_width(f32::INFINITY),
+                            );
+                        });
+                    });
+                } else {
+                    ui.label(RichText::new("Item Name").small().weak());
+                    ui.add(
+                        TextEdit::singleline(&mut self.shop_item_name)
+                            .hint_text("Item name to buy")
+                            .desired_width(f32::INFINITY),
+                    );
+                }
                 ui.add_space(5.0);
                 ui.horizontal(|ui| {
                     ui.label("Shop ID");
@@ -151,35 +183,60 @@ impl BotManagerWindow {
                     }
                     if theme::primary_button(ui, "Buy Item", [half, 22.0]).clicked()
                         && let Ok(id) = self.shop_id.trim().parse::<i32>()
-                        && !shop_item.is_empty()
                     {
-                        let qty = self.buy_qty.trim().parse::<i32>().unwrap_or(1);
-                        self.push_command(
-                            cfg,
-                            BotCommand::Buy {
-                                shop_id: id,
-                                item_name: shop_item,
-                                qty,
-                            },
-                        );
-                        dirty = true;
+                        let qty = self.buy_qty.trim().parse::<i32>().unwrap_or(1).max(1);
+                        if self.shop_by_id {
+                            if let Ok(item_id) = self.shop_item_id.trim().parse::<i32>() {
+                                let shop_item_id =
+                                    self.shop_shop_item_id.trim().parse::<i32>().unwrap_or(0);
+                                self.push_command(
+                                    cfg,
+                                    BotCommand::Buy {
+                                        shop_id: id,
+                                        item_name: String::new(),
+                                        qty,
+                                        by_id: true,
+                                        item_id,
+                                        shop_item_id,
+                                    },
+                                );
+                                dirty = true;
+                            }
+                        } else if !shop_item.is_empty() {
+                            self.push_command(
+                                cfg,
+                                BotCommand::Buy {
+                                    shop_id: id,
+                                    item_name: shop_item,
+                                    qty,
+                                    by_id: false,
+                                    item_id: 0,
+                                    shop_item_id: 0,
+                                },
+                            );
+                            dirty = true;
+                        }
                     }
                 });
             });
 
             cols[1].add_space(8.0);
             group_box(&mut cols[1], "Drop Rules", |ui| {
-                dirty |= crate::theme::checkbox(ui, &mut cfg.enable_pickup, "Enable Pickup")
-                    .changed();
-                dirty |= crate::theme::checkbox(ui, &mut cfg.enable_pickup_ac_tagged, "Pickup All AC Tagged")
-                    .changed();
+                dirty |=
+                    crate::theme::checkbox(ui, &mut cfg.enable_pickup, "Enable Pickup").changed();
+                dirty |= crate::theme::checkbox(
+                    ui,
+                    &mut cfg.enable_pickup_ac_tagged,
+                    "Pickup All AC Tagged",
+                )
+                .changed();
                 dirty |= crate::theme::checkbox(ui, &mut cfg.enable_pickup_all, "Pickup All Drops")
                     .changed();
-                dirty |= crate::theme::checkbox(ui, &mut cfg.enable_rejection, "Reject Unlisted Drops")
-                    .changed();
+                dirty |=
+                    crate::theme::checkbox(ui, &mut cfg.enable_rejection, "Reject Unlisted Drops")
+                        .changed();
             });
         });
         dirty
     }
-
 }

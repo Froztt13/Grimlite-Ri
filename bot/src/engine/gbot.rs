@@ -461,6 +461,12 @@ pub enum BotCommand {
         shop_id: i32,
         item_name: String,
         qty: i32,
+        #[serde(default)]
+        by_id: bool,
+        #[serde(default)]
+        item_id: i32,
+        #[serde(default)]
+        shop_item_id: i32,
     },
     Sell {
         item_name: String,
@@ -719,11 +725,17 @@ impl BotCommand {
                 shop_id,
                 item_name,
                 qty,
+                by_id,
+                item_id,
+                shop_item_id,
             } => json!({
                 "$type": "Grimoire.Botting.Commands.Item.CmdBuy, Grimoire",
                 "ShopId": shop_id,
                 "ItemName": item_name,
+                "ItemId": item_id,
+                "ShopItemId": shop_item_id,
                 "Qty": qty,
+                "ByID": by_id,
             }),
             Self::Sell { item_name } => json!({
                 "$type": "Grimoire.Botting.Commands.Item.CmdSell, Grimoire",
@@ -952,8 +964,17 @@ impl fmt::Display for BotCommand {
                 shop_id,
                 item_name,
                 qty,
+                by_id,
+                item_id,
+                shop_item_id,
             } => {
-                if *qty > 1 {
+                if *by_id {
+                    if *qty > 1 {
+                        write!(f, "Buy {item_id}:{shop_item_id} x{qty} (shop {shop_id})")
+                    } else {
+                        write!(f, "Buy {item_id}:{shop_item_id} (shop {shop_id})")
+                    }
+                } else if *qty > 1 {
                     write!(f, "Buy {item_name} x{qty} (shop {shop_id})")
                 } else {
                     write!(f, "Buy {item_name} (shop {shop_id})")
@@ -1231,6 +1252,9 @@ impl<'de> Deserialize<'de> for BotCommand {
                 shop_id: int_field(&v, &["ShopId"], 0),
                 item_name: str_field(&v, &["ItemName"]),
                 qty: int_field(&v, &["Qty"], 1).max(1),
+                by_id: bool_field(&v, &["ByID"], false),
+                item_id: int_field(&v, &["ItemId"], 0),
+                shop_item_id: int_field(&v, &["ShopItemId"], 0),
             },
             "CmdSell" => Self::Sell {
                 item_name: str_field(&v, &["ItemName"]),

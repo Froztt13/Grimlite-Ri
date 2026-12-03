@@ -112,7 +112,7 @@ package grimoire.game
 				for (var i:int = 0; i < items.length; i++)
 				{
 					var item:Object = items[i];
-					if (item != null && int(item.ItemID) == itemId && int(item.ShopItemID) == shopItemId)
+					if (item != null && int(item.ItemID) == itemId && (shopItemId <= 0 || int(item.ShopItemID) == shopItemId))
 					{
 						return item;
 					}

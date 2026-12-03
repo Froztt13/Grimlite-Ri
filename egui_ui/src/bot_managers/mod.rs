@@ -163,7 +163,10 @@ pub struct BotManagerWindow {
     // Item inputs
     item_name: String,
     shop_id: String,
+    shop_by_id: bool,
     shop_item_name: String,
+    shop_item_id: String,
+    shop_shop_item_id: String,
     buy_qty: String,
 
     // Quest inputs
@@ -250,7 +253,10 @@ impl BotManagerWindow {
             map_item_id: String::new(),
             item_name: String::new(),
             shop_id: String::new(),
+            shop_by_id: false,
             shop_item_name: String::new(),
+            shop_item_id: String::new(),
+            shop_shop_item_id: String::new(),
             buy_qty: "1".into(),
             quest_id: String::new(),
             quest_item_id: "-1".into(),

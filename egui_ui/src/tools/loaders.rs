@@ -357,7 +357,16 @@ impl LoadersWindow {
             GrabNodeAction::None => {
                 if ui.button("Copy text").clicked() {
                     ui.ctx().copy_text(fallback_label.to_string());
+                    self.set_status(format!("Copied: {fallback_label}"));
                     ui.close();
+                }
+                if let Some((_, val)) = fallback_label.split_once(": ") {
+                    let val = val.trim();
+                    if !val.is_empty() && ui.button("Copy Value").clicked() {
+                        ui.ctx().copy_text(val.to_string());
+                        self.set_status(format!("Copied: {val}"));
+                        ui.close();
+                    }
                 }
             }
             GrabNodeAction::WikiCopy { name } => {
@@ -412,6 +421,9 @@ impl LoadersWindow {
                         shop_id: *shop_id,
                         item_name: name.clone(),
                         qty: *qty,
+                        by_id: false,
+                        item_id: 0,
+                        shop_item_id: 0,
                     });
                     self.bot.runner.update_config(cfg);
                     self.set_status(format!("Added Buy: {name}"));
