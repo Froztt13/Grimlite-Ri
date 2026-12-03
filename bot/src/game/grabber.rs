@@ -413,9 +413,19 @@ fn grab_quests(bot: &Arc<Bot>, order: GrabOrderBy, detailed: bool) -> Vec<GrabNo
                         let rw_name = meta
                             .map(|m| val_str(m, &["sName"]))
                             .filter(|s| !s.is_empty())
+                            .or_else(|| {
+                                let s = val_str(rw, &["sName"]);
+                                (!s.is_empty()).then_some(s)
+                            })
                             .unwrap_or_else(|| format!("Item #{item_id}"));
-                        let cat = meta.map(|m| val_str(m, &["sType"])).unwrap_or_default();
-                        let rw_desc = meta.map(|m| val_str(m, &["sDesc"])).unwrap_or_default();
+                        let cat = meta
+                            .map(|m| val_str(m, &["sType"]))
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or_else(|| val_str(rw, &["sType"]));
+                        let rw_desc = meta
+                            .map(|m| val_str(m, &["sDesc"]))
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or_else(|| val_str(rw, &["sDesc"]));
                         let drop_str = if rate.contains("100") {
                             "Guaranteed".to_string()
                         } else if rate.is_empty() {
@@ -490,8 +500,15 @@ fn find_reward_meta<'a>(
         return Some(v);
     }
     for sub in map.values() {
-        if let Some(obj) = sub.as_object()
-            && let Some(v) = obj.get(&key)
+        if let Some(obj) = sub.as_object() {
+            if let Some(v) = obj.get(&key) {
+                return Some(v);
+            }
+            if let Some(v) = obj.values().find(|v| val_i32(v, &["ItemID"]) == item_id) {
+                return Some(v);
+            }
+        } else if let Some(arr) = sub.as_array()
+            && let Some(v) = arr.iter().find(|v| val_i32(v, &["ItemID"]) == item_id)
         {
             return Some(v);
         }
