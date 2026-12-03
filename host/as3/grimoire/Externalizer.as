@@ -91,6 +91,7 @@ package grimoire {
 			bind("transferToInv", transferToInv);
 			bind("openBank", openBank);
 			bind("getMapItem", getMapItem);
+			bind("rejectDrop", rejectDrop);
 
 			// Quests
 			bind("loadQuest", loadQuest);
@@ -351,6 +352,10 @@ package grimoire {
 		}
 		private static function getMapItem(id:int):Boolean {
 			Player.GetMapItem(String(id));
+			return true;
+		}
+		private static function rejectDrop(name:String, id:String):Boolean {
+			World.RejectDrop(name, id);
 			return true;
 		}
 

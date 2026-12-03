@@ -137,6 +137,10 @@ impl GameState {
         self.drops.read().values().cloned().collect()
     }
 
+    pub fn remove_drop(&self, item_id: i32) {
+        self.drops.write().remove(&item_id);
+    }
+
     pub fn inventory_list(&self) -> Vec<SimpleItem> {
         self.inventory.read().clone()
     }

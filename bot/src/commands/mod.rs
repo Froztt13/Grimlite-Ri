@@ -130,20 +130,36 @@ pub fn sleep_interruptible(ms: u64, running: &AtomicBool) {
 }
 
 pub fn handle_drops(bot: &Bot, config: &BotConfig) {
-    if !config.enable_pickup && !config.enable_pickup_all && !config.enable_pickup_ac_tagged {
+    if !config.enable_pickup
+        && !config.enable_pickup_all
+        && !config.enable_pickup_ac_tagged
+        && !config.enable_rejection
+    {
         return;
     }
     let room_id = bot.state.room_id();
     for drop in bot.state.drop_list() {
-        let want = config.enable_pickup_all
+        let in_whitelist = config
+            .drops
+            .iter()
+            .any(|d| d.eq_ignore_ascii_case(&drop.name));
+        let want_pickup = config.enable_pickup_all
             || (config.enable_pickup_ac_tagged && drop.is_ac)
-            || config
-                .drops
-                .iter()
-                .any(|d| d.eq_ignore_ascii_case(&drop.name));
-        if want {
+            || (config.enable_pickup && in_whitelist);
+        if want_pickup {
             let pkt = format!("%xt%zm%getDrop%{room_id}%{}%", drop.id);
             let _ = bot.capture.send_to_server(&pkt);
+        } else if config.enable_rejection && !in_whitelist {
+            bot.state.remove_drop(drop.id);
+            if let Some(flash) = bot.flash() {
+                let _ = flash.call_bool(
+                    "rejectDrop",
+                    &[
+                        FlashArg::from(drop.name.as_str()),
+                        FlashArg::from(drop.id.to_string()),
+                    ],
+                );
+            }
         }
     }
 }
