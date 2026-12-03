@@ -154,9 +154,6 @@ impl GrimliteUi {
             self.show_bot_manager = open;
         }
         self.game_options.show(ctx);
-        if self.show_logs {
-            self.show_logs_window(ctx);
-        }
         self.show_staff_alert_window(ctx);
         crate::text_menu::show(ctx);
 
@@ -292,7 +289,7 @@ impl GrimliteUi {
             || self.tools.hotkeys.open
             || self.tools.cosmetics.open
             || self.tools.smart_combat.open
-            || self.show_logs
+            || self.tools.logs.open
             || self.tools.packets.show_logger
             || self.tools.packets.show_spammer
             || self.tools.packets.show_tamperer;
@@ -900,8 +897,8 @@ impl GrimliteUi {
                         self.tools.smart_combat.open = !self.tools.smart_combat.open;
                         close_flyout = true;
                     }
-                    if flyout_menu_row(ui, "Logs", self.show_logs).clicked() {
-                        self.show_logs = !self.show_logs;
+                    if flyout_menu_row(ui, "Logs", self.tools.logs.open).clicked() {
+                        self.tools.logs.toggle();
                         close_flyout = true;
                     }
                     ui.separator();

@@ -1128,8 +1128,28 @@ impl StatePacketInterceptor {
                     }
                 }
             }
+            "chatm" if parts.len() >= 6 => {
+                let formatted = format!("{}{}", parts[5], parts[4])
+                    .replace("zone~", ": ")
+                    .replace("guild~", "[GUILD]: ")
+                    .replace("party~", "[PARTY]: ");
+                self.logs.push_chat(formatted);
+            }
+            "whisper" if parts.len() >= 7 => {
+                let my_user = self.state.player.read().username.clone();
+                let prefix = if parts[6].eq_ignore_ascii_case(&my_user) {
+                    format!("From {}", parts[5])
+                } else {
+                    format!("To {}", parts[6])
+                };
+                self.logs.push_chat(format!("{prefix}: {}", parts[4]));
+            }
+            "message" if parts.len() >= 5 => {
+                self.logs.push_chat(parts[4]);
+            }
             "warning" if parts.len() >= 5 => {
                 self.logs.push_debug(format!("[Server Warning] {}", parts[4]));
+                self.logs.push_chat(format!("[Warning] {}", parts[4]));
             }
             "server" if parts.len() >= 5 => {
                 self.logs.push_debug(format!("[Server] {}", parts[4]));

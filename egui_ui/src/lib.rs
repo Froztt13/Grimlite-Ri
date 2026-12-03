@@ -678,7 +678,6 @@ pub struct GrimliteUi {
 
     show_about: bool,
     show_bot_manager: bool,
-    show_logs: bool,
     pub(crate) mobile_flyout: Option<mobile::MobileFlyout>,
     pub(crate) mobile_combo_open: bool,
 
@@ -711,7 +710,6 @@ impl GrimliteUi {
             tools,
             show_about: false,
             show_bot_manager: false,
-            show_logs: false,
             mobile_flyout: None,
             mobile_combo_open: false,
             theme_applied: false,
@@ -821,7 +819,6 @@ impl GrimliteUi {
         self.show_about
             || self.show_bot_manager
             || self.game_options.open
-            || self.show_logs
             || self.mobile_flyout.is_some()
             || self.tools.has_open_window()
     }
@@ -910,9 +907,6 @@ impl GrimliteUi {
             self.show_bot_manager = open;
         }
         self.game_options.show(ctx);
-        if self.show_logs {
-            self.show_logs_window(ctx);
-        }
         self.show_staff_alert_window(ctx);
         text_menu::show(ctx);
     }
@@ -1137,10 +1131,6 @@ impl GrimliteUi {
             inactive.bg_stroke = egui::Stroke::NONE;
             ui.menu_button("Tools", |ui| {
                 self.tools.menu_items(ui);
-                if ui.selectable_label(self.show_logs, "Logs").clicked() {
-                    self.show_logs = !self.show_logs;
-                    ui.close();
-                }
             });
             ui.menu_button("Packets", |ui| {
                 self.tools.packets_menu_items(ui);
@@ -1384,28 +1374,5 @@ impl GrimliteUi {
                 );
             }
         });
-    }
-
-    fn show_logs_window(&mut self, ctx: &Context) {
-        let mut open = self.show_logs;
-        show_detached_window(
-            ctx,
-            "grimlite_debug_logs",
-            "Debug Logs",
-            [520.0, 300.0],
-            &mut open,
-            |ui| {
-                if ui.button("Clear").clicked() {
-                    self.bot.logs.clear_debug();
-                }
-                ui.separator();
-                ScrollArea::vertical().stick_to_bottom(true).show(ui, |ui| {
-                    for line in self.bot.logs.debug_lines() {
-                        ui.label(RichText::new(line).monospace());
-                    }
-                });
-            },
-        );
-        self.show_logs = open;
     }
 }

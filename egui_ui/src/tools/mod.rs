@@ -4,6 +4,7 @@ pub mod accounts;
 pub mod cosmetics;
 pub mod hotkeys;
 pub mod loaders;
+pub mod logs;
 pub mod packets;
 pub mod plugins;
 pub mod smart_combat;
@@ -15,6 +16,7 @@ use crate::tools::accounts::AccountsWindow;
 use crate::tools::cosmetics::CosmeticsWindow;
 use crate::tools::hotkeys::{HotkeyEffects, HotkeysWindow};
 use crate::tools::loaders::LoadersWindow;
+use crate::tools::logs::LogsWindow;
 use crate::tools::packets::PacketsWindows;
 use crate::tools::plugins::PluginsWindow;
 use crate::tools::smart_combat::SmartCombatWindow;
@@ -28,6 +30,7 @@ pub struct ToolsWindows {
     pub maid: MaidWindow,
     pub travels: TravelsWindow,
     pub loaders: LoadersWindow,
+    pub logs: LogsWindow,
     pub hotkeys: HotkeysWindow,
     pub cosmetics: CosmeticsWindow,
     pub smart_combat: SmartCombatWindow,
@@ -42,6 +45,7 @@ impl ToolsWindows {
             maid: MaidWindow::new(bot.clone(), None, None),
             travels: TravelsWindow::new(bot.clone()),
             loaders: LoadersWindow::new(bot.clone()),
+            logs: LogsWindow::new(bot.clone()),
             hotkeys: HotkeysWindow::new(bot.clone()),
             cosmetics: CosmeticsWindow::new(bot.clone()),
             smart_combat: SmartCombatWindow::new(bot.clone()),
@@ -68,6 +72,7 @@ impl ToolsWindows {
             || self.maid.open
             || self.travels.open
             || self.loaders.open
+            || self.logs.open
             || self.hotkeys.open
             || self.cosmetics.open
             || self.smart_combat.open
@@ -111,6 +116,10 @@ impl ToolsWindows {
             self.smart_combat.open = !self.smart_combat.open;
             ui.close();
         }
+        if ui.selectable_label(self.logs.open, "Logs").clicked() {
+            self.logs.toggle();
+            ui.close();
+        }
     }
 
     /// Renders the `Packets` dropdown menu items in the top navigation bar.
@@ -152,6 +161,7 @@ impl ToolsWindows {
         self.maid.show(ctx);
         self.travels.show(ctx);
         self.loaders.show(ctx);
+        self.logs.show(ctx);
         self.hotkeys.show(ctx);
         self.cosmetics.show(ctx);
         self.smart_combat.show(ctx);
