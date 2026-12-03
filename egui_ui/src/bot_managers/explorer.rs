@@ -74,6 +74,7 @@ impl BotManagerWindow {
     pub(super) fn show_left_explorer(&mut self, ui: &mut Ui, cfg: &mut BotConfig) -> bool {
         let mut dirty = false;
         let running = self.bot.runner.is_running();
+        let paused = running && self.bot.runner.is_paused();
         let active_idx = self.bot.runner.current_index();
 
         // Bottom controls pinned cleanly so they are NEVER clipped
@@ -160,15 +161,16 @@ impl BotManagerWindow {
                     }
                 });
 
-                // Row 3 (50% - 50%): [Commands ▾] (50%) | [Start Bot / Bot: ON] (50%)
+                // Row 3 (50% - 50%): [Commands ▾] (50%) | [Pause] [Start/Stop] (50%)
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = gap;
                     let prev_kind = self.list_kind;
+                    let dropdown_w = (half_w - 4.0).max(60.0);
                     theme::dropdown(
                         ui,
                         "bot_mgr_list_kind",
                         self.list_kind.label(),
-                        half_w,
+                        dropdown_w,
                         |ui| {
                             for &k in ListKind::ALL {
                                 ui.selectable_value(&mut self.list_kind, k, k.label());
@@ -179,16 +181,23 @@ impl BotManagerWindow {
                         self.selected.clear();
                         self.anchor = None;
                     }
+                    ui.add_space(4.0);
+
+                    let pause_w = 26.0;
+                    let start_w = (half_w - gap - pause_w).max(48.0);
+                    if theme::pause_button(ui, paused, running, [pause_w, 20.0]).clicked() {
+                        self.bot.toggle_bot_pause();
+                    }
 
                     let has_cmds = !cfg.commands.is_empty();
                     let logged_in = self.bot.is_logged_in();
-                    if theme::toggle_button(
+                    if theme::play_stop_button(
                         ui,
                         running,
                         running || (logged_in && has_cmds),
-                        "Start Bot",
-                        "Bot: ON",
-                        Some([half_w, 20.0]),
+                        "Start",
+                        "Stop",
+                        Some([start_w, 20.0]),
                     )
                     .clicked()
                     {
@@ -250,7 +259,11 @@ impl BotManagerWindow {
                                     let row_fill = if is_selected {
                                         theme::Palette::ACCENT_SELECT
                                     } else if is_cur {
-                                        theme::Palette::SUCCESS_BG
+                                        if paused {
+                                            Color32::from_rgb(76, 52, 16)
+                                        } else {
+                                            theme::Palette::SUCCESS_BG
+                                        }
                                     } else if shown % 2 == 0 {
                                         Color32::from_rgba_unmultiplied(255, 255, 255, 4)
                                     } else {
@@ -260,7 +273,11 @@ impl BotManagerWindow {
                                     let text_color = if is_selected {
                                         Color32::WHITE
                                     } else if is_cur {
-                                        theme::Palette::SUCCESS
+                                        if paused {
+                                            theme::Palette::WARNING
+                                        } else {
+                                            theme::Palette::SUCCESS
+                                        }
                                     } else {
                                         self.item_text_color(cfg, i)
                                     };
@@ -268,12 +285,20 @@ impl BotManagerWindow {
                                     let index_color = if is_selected {
                                         Color32::from_rgb(255, 196, 202)
                                     } else if is_cur {
-                                        theme::Palette::SUCCESS
+                                        if paused {
+                                            theme::Palette::WARNING
+                                        } else {
+                                            theme::Palette::SUCCESS
+                                        }
                                     } else {
                                         theme::Palette::TEXT_MUTED
                                     };
 
-                                    let prefix = if is_cur { "▸ " } else { "" };
+                                    let prefix = if is_cur {
+                                        if paused { "⏸ " } else { "▸ " }
+                                    } else {
+                                        ""
+                                    };
                                     let mut job = egui::text::LayoutJob::default();
                                     job.append(
                                         &format!("{prefix}{i:02}  "),
@@ -319,7 +344,11 @@ impl BotManagerWindow {
                                         theme::paint_row_accent_bar(
                                             ui,
                                             resp.rect,
-                                            theme::Palette::SUCCESS,
+                                            if paused {
+                                                theme::Palette::WARNING
+                                            } else {
+                                                theme::Palette::SUCCESS
+                                            },
                                         );
                                     } else if !cmds_locked && ui.rect_contains_pointer(resp.rect) {
                                         ui.painter().rect_filled(

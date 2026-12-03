@@ -119,6 +119,159 @@ pub fn apply(ctx: &Context) {
     ctx.set_visuals_of(egui::Theme::Light, visuals);
 }
 
+/// Flat dark window frame with zero inner margin so [`window_header`] sits flush edge-to-edge.
+pub fn window_frame(ctx: &Context) -> egui::Frame {
+    egui::Frame::window(&ctx.global_style()).inner_margin(Margin::ZERO)
+}
+
+/// Custom flat dark window header bar matching Grimlite Ri's card/toolbar aesthetic:
+/// crimson (or custom) left accent bar, bold title, optional collapse chevron, and close button.
+pub fn window_header(
+    ui: &mut Ui,
+    title: &str,
+    accent: Option<Color32>,
+    collapsed: Option<&mut bool>,
+    open: Option<&mut bool>,
+) {
+    window_header_with_extra(ui, title, accent, collapsed, open, |_| {});
+}
+
+/// Same as [`window_header`], with an extra right-aligned header slot (rendered left of collapse/close).
+pub fn window_header_with_extra(
+    ui: &mut Ui,
+    title: &str,
+    accent: Option<Color32>,
+    collapsed: Option<&mut bool>,
+    open: Option<&mut bool>,
+    extra: impl FnOnce(&mut Ui),
+) {
+    let accent = accent.unwrap_or(Palette::ACCENT_BRAND);
+    let is_collapsed = collapsed.as_deref().copied().unwrap_or(false);
+    let resp = egui::Frame::new()
+        .fill(Palette::BG_SURFACE)
+        .corner_radius(CornerRadius {
+            nw: 7,
+            ne: 7,
+            sw: if is_collapsed { 7 } else { 0 },
+            se: if is_collapsed { 7 } else { 0 },
+        })
+        .inner_margin(Margin::symmetric(10, 6))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                let (bar_rect, _) =
+                    ui.allocate_exact_size(egui::vec2(2.5, 12.0), egui::Sense::hover());
+                ui.painter()
+                    .rect_filled(bar_rect, CornerRadius::same(1), accent);
+
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(title)
+                            .size(12.0)
+                            .strong()
+                            .color(Color32::WHITE),
+                    )
+                    .selectable(false)
+                    .truncate(),
+                );
+
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    if let Some(is_open) = open {
+                        let (btn_rect, btn_resp) =
+                            ui.allocate_exact_size(egui::vec2(20.0, 18.0), egui::Sense::click());
+                        let hovered = btn_resp.hovered();
+                        if hovered {
+                            ui.painter().rect_filled(
+                                btn_rect,
+                                CornerRadius::same(4),
+                                Palette::ACCENT_PRIMARY_HOVER,
+                            );
+                        }
+                        let c = btn_rect.center();
+                        let d = 4.0;
+                        let icon_col = if hovered {
+                            Color32::WHITE
+                        } else {
+                            Palette::TEXT_MUTED
+                        };
+                        let stroke = Stroke::new(1.4, icon_col);
+                        ui.painter().line_segment(
+                            [c + egui::vec2(-d, -d), c + egui::vec2(d, d)],
+                            stroke,
+                        );
+                        ui.painter().line_segment(
+                            [c + egui::vec2(-d, d), c + egui::vec2(d, -d)],
+                            stroke,
+                        );
+                        let btn_resp = btn_resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                        if btn_resp.clicked() {
+                            *is_open = false;
+                        }
+                    }
+
+                    if let Some(col_flag) = collapsed {
+                        let (btn_rect, btn_resp) =
+                            ui.allocate_exact_size(egui::vec2(20.0, 18.0), egui::Sense::click());
+                        let hovered = btn_resp.hovered();
+                        if hovered {
+                            ui.painter().rect_filled(
+                                btn_rect,
+                                CornerRadius::same(4),
+                                Palette::BG_BUTTON_HOVER,
+                            );
+                        }
+                        let c = btn_rect.center();
+                        let icon_col = if hovered {
+                            Color32::WHITE
+                        } else {
+                            Palette::TEXT_MUTED
+                        };
+                        let stroke = Stroke::new(1.4, icon_col);
+                        if *col_flag {
+                            ui.painter().line_segment(
+                                [c + egui::vec2(-2.0, -4.0), c + egui::vec2(2.5, 0.0)],
+                                stroke,
+                            );
+                            ui.painter().line_segment(
+                                [c + egui::vec2(2.5, 0.0), c + egui::vec2(-2.0, 4.0)],
+                                stroke,
+                            );
+                        } else {
+                            ui.painter().line_segment(
+                                [c + egui::vec2(-4.0, -2.0), c + egui::vec2(0.0, 2.5)],
+                                stroke,
+                            );
+                            ui.painter().line_segment(
+                                [c + egui::vec2(0.0, 2.5), c + egui::vec2(4.0, -2.0)],
+                                stroke,
+                            );
+                        }
+                        let btn_resp = btn_resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                        if btn_resp.clicked() {
+                            *col_flag = !*col_flag;
+                        }
+                    }
+
+                    extra(ui);
+                });
+            });
+        })
+        .response;
+
+    if !is_collapsed {
+        let y = resp.rect.bottom();
+        ui.painter().line_segment(
+            [
+                egui::pos2(resp.rect.left(), y),
+                egui::pos2(resp.rect.right(), y),
+            ],
+            Stroke::new(1.0, Palette::BORDER_SUBTLE),
+        );
+    }
+}
+
 /// Flat elevated card container with a subtle hairline border and crimson title accent bar.
 pub fn card(ui: &mut Ui, title: &str, add_contents: impl FnOnce(&mut Ui)) {
     let frame = egui::Frame::new()
@@ -248,6 +401,103 @@ pub fn dropdown_with_height<R>(
         cb.show_ui(ui, menu_contents)
     })
     .inner
+}
+
+/// Icon-only Pause / Resume button (amber highlight while paused, muted when disabled).
+pub fn pause_button(
+    ui: &mut Ui,
+    paused: bool,
+    enabled: bool,
+    size: [f32; 2],
+) -> Response {
+    let desired = egui::vec2(size[0], size[1]);
+    let (rect, resp) = ui.allocate_exact_size(
+        desired,
+        if enabled {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        },
+    );
+    let resp = if enabled {
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        resp
+    };
+
+    if ui.is_rect_visible(rect) {
+        let hovered = enabled && resp.hovered();
+        let bg = if !enabled {
+            Palette::BG_SURFACE
+        } else if paused {
+            if hovered {
+                Color32::from_rgb(168, 108, 18)
+            } else {
+                Color32::from_rgb(138, 88, 14)
+            }
+        } else if hovered {
+            Palette::BG_BUTTON_HOVER
+        } else {
+            Palette::BG_BUTTON
+        };
+        let border = if !enabled {
+            Stroke::new(1.0, Palette::BORDER_SUBTLE)
+        } else if paused {
+            Stroke::new(1.0, Palette::WARNING)
+        } else {
+            Stroke::new(
+                1.0,
+                if hovered {
+                    Palette::BORDER_HOVER
+                } else {
+                    Palette::BORDER_CONTROL
+                },
+            )
+        };
+        let icon_col = if !enabled {
+            Palette::TEXT_MUTED.gamma_multiply(0.5)
+        } else if paused || hovered {
+            Color32::WHITE
+        } else {
+            Palette::TEXT_PRIMARY
+        };
+
+        let p = ui.painter();
+        p.rect(
+            rect,
+            CornerRadius::same(5),
+            bg,
+            border,
+            egui::StrokeKind::Inside,
+        );
+
+        let c = rect.center();
+        if paused {
+            // Resume (Play triangle)
+            let pts = vec![
+                egui::pos2(c.x - 3.0, c.y - 4.5),
+                egui::pos2(c.x + 4.5, c.y),
+                egui::pos2(c.x - 3.0, c.y + 4.5),
+            ];
+            p.add(egui::Shape::convex_polygon(pts, icon_col, Stroke::NONE));
+        } else {
+            // Pause (two vertical bars)
+            let bar_w = 2.4;
+            let bar_h = 9.0;
+            let bar_gap = 2.6;
+            let left_bar = egui::Rect::from_center_size(
+                egui::pos2(c.x - (bar_w + bar_gap) * 0.5, c.y),
+                egui::vec2(bar_w, bar_h),
+            );
+            let right_bar = egui::Rect::from_center_size(
+                egui::pos2(c.x + (bar_w + bar_gap) * 0.5, c.y),
+                egui::vec2(bar_w, bar_h),
+            );
+            p.rect_filled(left_bar, CornerRadius::same(1), icon_col);
+            p.rect_filled(right_bar, CornerRadius::same(1), icon_col);
+        }
+    }
+    resp.on_hover_text(if paused { "Resume bot" } else { "Pause bot" })
 }
 
 /// Flat crimson primary action button (explicit size).
@@ -650,6 +900,30 @@ pub fn toggle_button(
     label_on: &str,
     size: Option<[f32; 2]>,
 ) -> Response {
+    toggle_button_impl(ui, active, enabled, label_off, label_on, size, false)
+}
+
+/// Start / Stop toggle button with crisp vector Play (`▶`) and Stop (`■`) icons.
+pub fn play_stop_button(
+    ui: &mut Ui,
+    active: bool,
+    enabled: bool,
+    label_off: &str,
+    label_on: &str,
+    size: Option<[f32; 2]>,
+) -> Response {
+    toggle_button_impl(ui, active, enabled, label_off, label_on, size, true)
+}
+
+fn toggle_button_impl(
+    ui: &mut Ui,
+    active: bool,
+    enabled: bool,
+    label_off: &str,
+    label_on: &str,
+    size: Option<[f32; 2]>,
+    play_stop_icon: bool,
+) -> Response {
     let label = if active { label_on } else { label_off };
     let font = egui::FontId::proportional(12.0);
     let galley = ui.painter().layout_no_wrap(
@@ -734,8 +1008,8 @@ pub fn toggle_button(
         let start_x = rect.center().x - total_w * 0.5;
         let dot_center = egui::pos2(start_x + dot_r, rect.center().y);
 
-        // Subtle emerald halo around the status dot when active
-        if t > 0.05 && enabled {
+        // Subtle emerald halo around the status icon when active
+        if !play_stop_icon && t > 0.05 && enabled {
             painter.circle_filled(
                 dot_center,
                 dot_r + 2.4,
@@ -745,6 +1019,8 @@ pub fn toggle_button(
 
         let off_dot = if hovered {
             Palette::ACCENT_BRAND
+        } else if play_stop_icon {
+            Palette::TEXT_PRIMARY
         } else {
             Palette::TEXT_MUTED
         };
@@ -752,7 +1028,24 @@ pub fn toggle_button(
         if !enabled {
             dot_color = dot_color.gamma_multiply(0.45);
         }
-        painter.circle_filled(dot_center, dot_r, dot_color);
+        if play_stop_icon {
+            if active {
+                painter.rect_filled(
+                    egui::Rect::from_center_size(dot_center, egui::vec2(6.8, 6.8)),
+                    CornerRadius::same(1),
+                    dot_color,
+                );
+            } else {
+                let pts = vec![
+                    egui::pos2(dot_center.x - 2.8, dot_center.y - 4.0),
+                    egui::pos2(dot_center.x + 4.2, dot_center.y),
+                    egui::pos2(dot_center.x - 2.8, dot_center.y + 4.0),
+                ];
+                painter.add(egui::Shape::convex_polygon(pts, dot_color, Stroke::NONE));
+            }
+        } else {
+            painter.circle_filled(dot_center, dot_r, dot_color);
+        }
 
         let text_color = if !enabled {
             Palette::TEXT_MUTED.gamma_multiply(0.65)
@@ -913,61 +1206,69 @@ pub fn confirm_dialog(
     let mut action = ConfirmAction::Pending;
     let esc_pressed = ctx.input(|i| i.key_pressed(egui::Key::Escape));
 
-    let frame = egui::Frame::new()
-        .fill(Palette::BG_BASE)
-        .stroke(Stroke::new(1.0, Palette::BORDER_CONTROL))
-        .corner_radius(CornerRadius::same(8))
-        .inner_margin(Margin::symmetric(12, 10))
-        .shadow(egui::Shadow {
-            offset: [0, 8],
-            blur: 20,
-            spread: 0,
-            color: Color32::from_black_alpha(165),
-        });
+    let frame = window_frame(ctx);
 
     egui::Window::new(title)
         .id(egui::Id::new(id))
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .auto_sized()
+        .title_bar(false)
         .collapsible(false)
         .resizable(false)
         .order(egui::Order::Foreground)
         .frame(frame)
         .show(ctx, |ui| {
             let content_w = 256.0;
-            ui.set_width(content_w);
-            ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-            ui.spacing_mut().button_padding = egui::vec2(8.0, 3.0);
-
-            ui.label(
-                RichText::new(message)
-                    .size(12.0)
-                    .color(Palette::TEXT_PRIMARY),
+            ui.set_width(content_w + 24.0);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            window_header(
+                ui,
+                title,
+                Some(if destructive {
+                    Palette::ACCENT_BRAND
+                } else {
+                    Palette::TEXT_TITLE
+                }),
+                None,
+                None,
             );
-            ui.add_space(6.0);
+            egui::Frame::NONE
+                .inner_margin(Margin::symmetric(12, 10))
+                .show(ui, |ui| {
+                    ui.set_width(content_w);
+                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+                    ui.spacing_mut().button_padding = egui::vec2(8.0, 3.0);
 
-            ui.allocate_ui_with_layout(
-                egui::vec2(content_w, 24.0),
-                egui::Layout::right_to_left(egui::Align::Center),
-                |ui| {
-                    let confirm_resp = if destructive {
-                        danger_button(ui, confirm_label, true, [74.0, 23.0])
-                    } else {
-                        primary_button(ui, confirm_label, [74.0, 23.0])
-                    };
-                    if confirm_resp.clicked() {
-                        action = ConfirmAction::Confirmed;
-                    }
+                    ui.label(
+                        RichText::new(message)
+                            .size(12.0)
+                            .color(Palette::TEXT_PRIMARY),
+                    );
+                    ui.add_space(6.0);
 
-                    if ui
-                        .add_sized([68.0, 23.0], egui::Button::new("Cancel"))
-                        .clicked()
-                        || esc_pressed
-                    {
-                        action = ConfirmAction::Cancelled;
-                    }
-                },
-            );
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(content_w, 24.0),
+                        egui::Layout::right_to_left(egui::Align::Center),
+                        |ui| {
+                            let confirm_resp = if destructive {
+                                danger_button(ui, confirm_label, true, [74.0, 23.0])
+                            } else {
+                                primary_button(ui, confirm_label, [74.0, 23.0])
+                            };
+                            if confirm_resp.clicked() {
+                                action = ConfirmAction::Confirmed;
+                            }
+
+                            if ui
+                                .add_sized([68.0, 23.0], egui::Button::new("Cancel"))
+                                .clicked()
+                                || esc_pressed
+                            {
+                                action = ConfirmAction::Cancelled;
+                            }
+                        },
+                    );
+                });
         });
 
     action

@@ -16,7 +16,7 @@ mod quest;
 mod skills;
 
 use crate::command_editor::CommandEditorWindow;
-use crate::show_detached_window_sized;
+use crate::show_detached_window_sized_ex;
 use crate::theme;
 use egui::{Context, ScrollArea, Ui};
 use grimlite_bot::Bot;
@@ -116,6 +116,7 @@ pub struct BotManagerWindow {
     anchor: Option<usize>,
     last_scrolled_idx: Option<usize>,
     clipboard: ClipboardBuffer,
+    right_collapsed: bool,
     cmd_held: bool,
     search_text: String,
     clear_all_lists: bool,
@@ -216,6 +217,7 @@ impl BotManagerWindow {
             anchor: None,
             last_scrolled_idx: None,
             clipboard: ClipboardBuffer::Empty,
+            right_collapsed: false,
             cmd_held: false,
             search_text: String::new(),
             clear_all_lists: false,
@@ -286,13 +288,73 @@ impl BotManagerWindow {
     }
 
     pub fn show(&mut self, ctx: &Context, open: &mut bool) {
-        show_detached_window_sized(
+        let right_collapsed = self.right_collapsed;
+        let mut toggle_right = false;
+        let (def_size, min_size, max_w) = if right_collapsed {
+            ([275.0, 385.0], Some([240.0, 260.0]), Some(360.0))
+        } else {
+            ([790.0, 385.0], Some([680.0, 280.0]), None)
+        };
+
+        show_detached_window_sized_ex(
             ctx,
             "grimlite_bot_manager",
             "Bot",
-            [790.0, 385.0],
-            Some([680.0, 280.0]),
+            def_size,
+            min_size,
+            max_w,
             open,
+            |ui| {
+                let (btn_rect, btn_resp) =
+                    ui.allocate_exact_size(egui::vec2(20.0, 18.0), egui::Sense::click());
+                let hovered = btn_resp.hovered();
+                if hovered {
+                    ui.painter().rect_filled(
+                        btn_rect,
+                        egui::CornerRadius::same(4),
+                        theme::Palette::BG_BUTTON_HOVER,
+                    );
+                }
+                let icon_col = if hovered {
+                    egui::Color32::WHITE
+                } else {
+                    theme::Palette::TEXT_MUTED
+                };
+                let box_rect =
+                    egui::Rect::from_center_size(btn_rect.center(), egui::vec2(12.0, 10.0));
+                ui.painter().rect_stroke(
+                    box_rect,
+                    egui::CornerRadius::same(2),
+                    egui::Stroke::new(1.2, icon_col),
+                    egui::StrokeKind::Inside,
+                );
+                let split_x = box_rect.left() + 5.0;
+                ui.painter().line_segment(
+                    [
+                        egui::pos2(split_x, box_rect.top()),
+                        egui::pos2(split_x, box_rect.bottom()),
+                    ],
+                    egui::Stroke::new(1.2, icon_col),
+                );
+                if !right_collapsed {
+                    let right_fill = egui::Rect::from_min_max(
+                        egui::pos2(split_x + 1.0, box_rect.top() + 1.5),
+                        egui::pos2(box_rect.right() - 1.5, box_rect.bottom() - 1.5),
+                    );
+                    ui.painter()
+                        .rect_filled(right_fill, egui::CornerRadius::same(1), icon_col);
+                }
+                let btn_resp = btn_resp
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text(if right_collapsed {
+                        "Show right panel"
+                    } else {
+                        "Collapse right panel (compact)"
+                    });
+                if btn_resp.clicked() {
+                    toggle_right = true;
+                }
+            },
             |ui| {
                 // Compact density across the entire Bot Manager
                 ui.spacing_mut().item_spacing = egui::vec2(5.0, 4.0);
@@ -306,55 +368,64 @@ impl BotManagerWindow {
                 // Keyboard shortcuts for the list (Cmd/Ctrl+Up/Down, Cmd/Ctrl+C/V, Delete)
                 dirty |= self.handle_list_shortcuts(ui, &mut cfg);
 
-                // Left column: List Explorer (Commands / Skills / Quests / Drops)
-                egui::Panel::left("bot_mgr_left_list")
-                    .default_size(255.0)
-                    .min_size(220.0)
-                    .max_size(350.0)
-                    .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing = egui::vec2(4.0, 3.0);
-                        ui.spacing_mut().button_padding = egui::vec2(5.0, 2.0);
-                        dirty |= self.show_left_explorer(ui, &mut cfg);
-                    });
-
-                // Right column: Tab bar + active tab content
-                egui::CentralPanel::default().show(ui, |ui| {
-                    ui.spacing_mut().item_spacing = egui::vec2(5.0, 4.0);
-                    ui.spacing_mut().button_padding = egui::vec2(6.0, 2.0);
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing.x = 2.0;
-                        for &t in RightTab::ALL {
-                            ui.selectable_value(&mut self.tab, t, t.label());
-                        }
-                    });
-                    ui.separator();
-
-                    ScrollArea::vertical()
-                        .id_salt("bot_mgr_right_scroll")
-                        .auto_shrink([false, false])
+                if right_collapsed {
+                    ui.spacing_mut().item_spacing = egui::vec2(4.0, 3.0);
+                    ui.spacing_mut().button_padding = egui::vec2(5.0, 2.0);
+                    dirty |= self.show_left_explorer(ui, &mut cfg);
+                } else {
+                    // Left column: List Explorer (Commands / Skills / Quests / Drops)
+                    egui::Panel::left("bot_mgr_left_list")
+                        .default_size(255.0)
+                        .min_size(220.0)
+                        .max_size(350.0)
                         .show(ui, |ui| {
-                            let inner_w = (ui.available_width() - 2.0).floor().max(60.0);
-                            ui.set_max_width(inner_w);
-                            match self.tab {
-                                RightTab::Combat => dirty |= self.show_combat_tab(ui, &mut cfg),
-                                RightTab::Skills => dirty |= self.show_skills_tab(ui, &mut cfg),
-                                RightTab::Map => dirty |= self.show_map_tab(ui, &mut cfg),
-                                RightTab::Item => dirty |= self.show_item_tab(ui, &mut cfg),
-                                RightTab::Quest => dirty |= self.show_quest_tab(ui, &mut cfg),
-                                RightTab::Misc => dirty |= self.show_misc_tab(ui, &mut cfg),
-                                RightTab::Misc2 => dirty |= self.show_misc2_tab(ui, &mut cfg),
-                                RightTab::Options => dirty |= self.show_options_tab(ui, &mut cfg),
-                                RightTab::Bots => self.show_bots_tab(ui, &mut cfg, &mut dirty),
-                                RightTab::Info => self.show_info_tab(ui, &cfg),
+                            ui.spacing_mut().item_spacing = egui::vec2(4.0, 3.0);
+                            ui.spacing_mut().button_padding = egui::vec2(5.0, 2.0);
+                            dirty |= self.show_left_explorer(ui, &mut cfg);
+                        });
+
+                    // Right column: Tab bar + active tab content
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(5.0, 4.0);
+                        ui.spacing_mut().button_padding = egui::vec2(6.0, 2.0);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing.x = 2.0;
+                            for &t in RightTab::ALL {
+                                ui.selectable_value(&mut self.tab, t, t.label());
                             }
                         });
-                });
+                        ui.separator();
+
+                        ScrollArea::vertical()
+                            .id_salt("bot_mgr_right_scroll")
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                let inner_w = (ui.available_width() - 2.0).floor().max(60.0);
+                                ui.set_max_width(inner_w);
+                                match self.tab {
+                                    RightTab::Combat => dirty |= self.show_combat_tab(ui, &mut cfg),
+                                    RightTab::Skills => dirty |= self.show_skills_tab(ui, &mut cfg),
+                                    RightTab::Map => dirty |= self.show_map_tab(ui, &mut cfg),
+                                    RightTab::Item => dirty |= self.show_item_tab(ui, &mut cfg),
+                                    RightTab::Quest => dirty |= self.show_quest_tab(ui, &mut cfg),
+                                    RightTab::Misc => dirty |= self.show_misc_tab(ui, &mut cfg),
+                                    RightTab::Misc2 => dirty |= self.show_misc2_tab(ui, &mut cfg),
+                                    RightTab::Options => dirty |= self.show_options_tab(ui, &mut cfg),
+                                    RightTab::Bots => self.show_bots_tab(ui, &mut cfg, &mut dirty),
+                                    RightTab::Info => self.show_info_tab(ui, &cfg),
+                                }
+                            });
+                    });
+                }
 
                 if dirty {
                     self.bot.runner.update_config(cfg);
                 }
             },
         );
+        if toggle_right {
+            self.right_collapsed = !self.right_collapsed;
+        }
 
         // Render detached Command Editor window (opened by double-clicking a list item)
         let mut cfg = self.bot.runner.config();

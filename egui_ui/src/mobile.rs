@@ -683,20 +683,24 @@ impl GrimliteUi {
                     ui.add_space(5.0);
 
                     let bot_running = self.bot.runner.is_running();
+                    let bot_paused = bot_running && self.bot.runner.is_paused();
                     let has_cmds = !self.bot.runner.config().commands.is_empty();
                     let aa_on = self.bot.auto_attack.is_running();
                     let maid_on = self.bot.maid.is_running();
 
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
-                        let bot_off_label = if has_cmds { "Start Bot" } else { "Setup Bot…" };
-                        if theme::toggle_button(
+                        if theme::pause_button(ui, bot_paused, bot_running, [28.0, 28.0]).clicked() {
+                            self.bot.toggle_bot_pause();
+                        }
+                        let bot_off_label = if has_cmds { "Start" } else { "Setup…" };
+                        if theme::play_stop_button(
                             ui,
                             bot_running,
                             true,
                             bot_off_label,
-                            "Bot: ON",
-                            Some([121.0, 28.0]),
+                            "Stop",
+                            Some([87.0, 28.0]),
                         )
                         .clicked()
                         {

@@ -614,6 +614,32 @@ pub fn show_detached_window_sized(
     default_size: [f32; 2],
     min_size: Option<[f32; 2]>,
     open: &mut bool,
+    add_contents: impl FnMut(&mut Ui),
+) {
+    show_detached_window_sized_ex(
+        ctx,
+        id,
+        title,
+        default_size,
+        min_size,
+        None,
+        open,
+        |_| {},
+        add_contents,
+    );
+}
+
+/// Detached window with optional `min_size`, `max_width`, and custom header controls.
+#[allow(clippy::too_many_arguments)]
+pub fn show_detached_window_sized_ex(
+    ctx: &Context,
+    id: &str,
+    title: &str,
+    default_size: [f32; 2],
+    min_size: Option<[f32; 2]>,
+    max_width: Option<f32>,
+    open: &mut bool,
+    header_extra: impl FnOnce(&mut Ui),
     mut add_contents: impl FnMut(&mut Ui),
 ) {
     if !*open {
@@ -631,43 +657,114 @@ pub fn show_detached_window_sized(
         (default_size, min_size)
     };
 
+    let collapse_id = egui::Id::new(id).with("custom_collapsed");
+    let expanded_size_id = egui::Id::new(id).with("custom_expanded_size");
+    let restore_flag_id = egui::Id::new(id).with("custom_restore_size");
+
+    let mut collapsed = ctx.data(|d| d.get_temp::<bool>(collapse_id)).unwrap_or(false);
+    let prev_expanded = ctx.data(|d| d.get_temp::<egui::Vec2>(expanded_size_id));
+    let mut restore_pending = ctx
+        .data(|d| d.get_temp::<bool>(restore_flag_id))
+        .unwrap_or(false);
+    let was_collapsed = collapsed;
+
     let mut win = egui::Window::new(title)
         .id(egui::Id::new(id))
-        .open(open)
-        .default_size(eff_default)
-        .resizable(true)
-        .collapsible(true);
+        .title_bar(false)
+        .frame(theme::window_frame(ctx))
+        .collapsible(false);
+    if collapsed {
+        let collapsed_w = prev_expanded.map(|s| s.x).unwrap_or(eff_default[0]).max(180.0);
+        let collapsed_w = max_width.map_or(collapsed_w, |mw| collapsed_w.min(mw));
+        win = win.fixed_size([collapsed_w, 0.0]).resizable(false);
+    } else {
+        let mut init_size =
+            prev_expanded.unwrap_or_else(|| egui::vec2(eff_default[0], eff_default[1]));
+        if let Some(mw) = max_width {
+            init_size.x = init_size.x.min(mw);
+        }
+        win = win.default_size(init_size).resizable(true);
+        if let Some(min) = eff_min {
+            win = win.min_size(min);
+        }
+        if let Some(mw) = max_width {
+            win = win.max_width(mw);
+        }
+    }
     if let Some(bounds) = mobile_bounds {
         win = win.constrain_to(bounds);
     } else {
         win = win.constrain(true);
     }
-    if let Some(min) = eff_min {
-        win = win.min_size(min);
-    }
     win.show(ctx, |ui| {
-        if ui.is_sizing_pass() {
-            add_contents(ui);
+        let prev_item_spacing = ui.spacing().item_spacing;
+        ui.spacing_mut().item_spacing.y = 0.0;
+        if !collapsed
+            && restore_pending
+            && let Some(mut saved) = prev_expanded
+        {
+            if let Some(mw) = max_width {
+                saved.x = saved.x.min(mw);
+            }
+            ui.set_min_size(saved);
+            restore_pending = false;
+        }
+        theme::window_header_with_extra(
+            ui,
+            title,
+            None,
+            Some(&mut collapsed),
+            Some(open),
+            header_extra,
+        );
+        if collapsed {
             return;
         }
-        // Lock horizontal layout strictly to the window's current width so sub-pixel ScrollArea
-        // rounding (on fractional mobile DPIs like 2.625x) or inner widget rows can NEVER feed
-        // back into `Resize` and cause the window to slowly creep wider each frame. Manual edge /
-        // corner drag-resizing still updates `ui.available_width()` directly via `Window`.
-        let avail = ui.available_rect_before_wrap();
-        let target_w = avail.width().max(1.0);
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(avail).layout(*ui.layout()));
-        child.set_clip_rect(ui.clip_rect().intersect(egui::Rect::from_min_max(
-            egui::pos2(avail.min.x - 2.0, ui.clip_rect().min.y),
-            egui::pos2(avail.max.x + 2.0, ui.clip_rect().max.y),
-        )));
-        add_contents(&mut child);
-        let used_h = child.min_rect().height();
-        ui.advance_cursor_after_rect(egui::Rect::from_min_size(
-            avail.min,
-            egui::vec2(target_w, used_h),
-        ));
+        egui::Frame::NONE
+            .inner_margin(egui::Margin::symmetric(10, 8))
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing = prev_item_spacing;
+                if ui.is_sizing_pass() {
+                    add_contents(ui);
+                    return;
+                }
+                // Lock horizontal layout strictly to the window's current width so sub-pixel ScrollArea
+                // rounding (on fractional mobile DPIs like 2.625x) or inner widget rows can NEVER feed
+                // back into `Resize` and cause the window to slowly creep wider each frame. Manual edge /
+                // corner drag-resizing still updates `ui.available_width()` directly via `Window`.
+                let avail = ui.available_rect_before_wrap();
+                let target_w = avail.width().max(1.0);
+                let mut child =
+                    ui.new_child(egui::UiBuilder::new().max_rect(avail).layout(*ui.layout()));
+                child.set_clip_rect(ui.clip_rect().intersect(egui::Rect::from_min_max(
+                    egui::pos2(avail.min.x - 2.0, ui.clip_rect().min.y),
+                    egui::pos2(avail.max.x + 2.0, ui.clip_rect().max.y),
+                )));
+                add_contents(&mut child);
+                let used_h = child.min_rect().height();
+                ui.advance_cursor_after_rect(egui::Rect::from_min_size(
+                    avail.min,
+                    egui::vec2(target_w, used_h),
+                ));
+            });
+        if !ui.is_sizing_pass() {
+            let sz = ui.min_rect().size();
+            if sz.x >= 100.0 && sz.y >= 40.0 {
+                ctx.data_mut(|d| d.insert_temp(expanded_size_id, sz));
+            }
+        }
     });
+
+    if collapsed != was_collapsed {
+        ctx.data_mut(|d| {
+            d.insert_temp(collapse_id, collapsed);
+            if !collapsed {
+                d.insert_temp(restore_flag_id, true);
+            }
+        });
+    } else if !restore_pending {
+        ctx.data_mut(|d| d.insert_temp(restore_flag_id, false));
+    }
 }
 
 pub struct GrimliteUi {
@@ -920,71 +1017,85 @@ impl GrimliteUi {
             .id(egui::Id::new("grimlite_staff_alert_modal"))
             .order(egui::Order::Foreground)
             .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .title_bar(false)
+            .frame(theme::window_frame(ctx))
             .collapsible(false)
             .resizable(false)
             .fixed_size([360.0, 0.0])
-            .open(&mut open)
             .show(ctx, |ui| {
-                ui.add_space(4.0);
-                ui.label(
-                    RichText::new("Game Staff / Moderator encountered while botting!")
-                        .strong()
-                        .size(13.5)
-                        .color(Color32::from_rgb(245, 110, 110)),
+                let prev_spacing = ui.spacing().item_spacing;
+                ui.spacing_mut().item_spacing.y = 0.0;
+                theme::window_header(
+                    ui,
+                    "Game Staff Detected!",
+                    Some(theme::Palette::WARNING),
+                    None,
+                    Some(&mut open),
                 );
-                ui.add_space(8.0);
-                egui::Frame::new()
-                    .fill(theme::Palette::BG_INPUT)
-                    .stroke(egui::Stroke::new(1.0, theme::Palette::BORDER_SUBTLE))
-                    .corner_radius(egui::CornerRadius::same(6))
-                    .inner_margin(egui::Margin::same(10))
+                egui::Frame::NONE
+                    .inner_margin(egui::Margin::symmetric(12, 10))
                     .show(ui, |ui| {
-                        ui.set_min_width(ui.available_width());
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("Staff:").color(theme::Palette::TEXT_MUTED));
-                            ui.label(RichText::new(&alert.username).strong().color(Color32::WHITE));
-                        });
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new("Access Level:").color(theme::Palette::TEXT_MUTED),
-                            );
-                            ui.label(
-                                RichText::new(format!("{} ({})", alert.access_level, alert.color))
-                                    .strong()
-                                    .color(theme::Palette::WARNING),
-                            );
-                        });
-                        if !alert.map.is_empty() {
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new("Map:").color(theme::Palette::TEXT_MUTED));
-                                ui.label(RichText::new(&alert.map).color(Color32::WHITE));
+                        ui.spacing_mut().item_spacing = prev_spacing;
+                        ui.label(
+                            RichText::new("Game Staff / Moderator encountered while botting!")
+                                .strong()
+                                .size(13.5)
+                                .color(Color32::from_rgb(245, 110, 110)),
+                        );
+                        ui.add_space(8.0);
+                        egui::Frame::new()
+                            .fill(theme::Palette::BG_INPUT)
+                            .stroke(egui::Stroke::new(1.0, theme::Palette::BORDER_SUBTLE))
+                            .corner_radius(egui::CornerRadius::same(6))
+                            .inner_margin(egui::Margin::same(10))
+                            .show(ui, |ui| {
+                                ui.set_min_width(ui.available_width());
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new("Staff:").color(theme::Palette::TEXT_MUTED));
+                                    ui.label(RichText::new(&alert.username).strong().color(Color32::WHITE));
+                                });
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new("Access Level:").color(theme::Palette::TEXT_MUTED),
+                                    );
+                                    ui.label(
+                                        RichText::new(format!("{} ({})", alert.access_level, alert.color))
+                                            .strong()
+                                            .color(theme::Palette::WARNING),
+                                    );
+                                });
+                                if !alert.map.is_empty() {
+                                    ui.horizontal(|ui| {
+                                        ui.label(RichText::new("Map:").color(theme::Palette::TEXT_MUTED));
+                                        ui.label(RichText::new(&alert.map).color(Color32::WHITE));
+                                    });
+                                }
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new("Time:").color(theme::Palette::TEXT_MUTED));
+                                    ui.label(RichText::new(&alert.timestamp).color(Color32::WHITE));
+                                });
                             });
-                        }
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("Time:").color(theme::Palette::TEXT_MUTED));
-                            ui.label(RichText::new(&alert.timestamp).color(Color32::WHITE));
+                        ui.add_space(8.0);
+                        ui.label(
+                            RichText::new(
+                                "Automatic safety actions executed:\n• Bot, Auto Attack & Maid stopped\n• Auto-relogin disabled\n• Account logged out",
+                            )
+                            .size(12.0)
+                            .color(theme::Palette::TEXT_MUTED),
+                        );
+                        ui.add_space(10.0);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .add_sized(
+                                    [96.0, 28.0],
+                                    egui::Button::new(RichText::new("OK").strong()),
+                                )
+                                .clicked()
+                            {
+                                self.bot.anti_mod.dismiss_alert();
+                            }
                         });
                     });
-                ui.add_space(8.0);
-                ui.label(
-                    RichText::new(
-                        "Automatic safety actions executed:\n• Bot, Auto Attack & Maid stopped\n• Auto-relogin disabled\n• Account logged out",
-                    )
-                    .size(12.0)
-                    .color(theme::Palette::TEXT_MUTED),
-                );
-                ui.add_space(10.0);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .add_sized(
-                            [96.0, 28.0],
-                            egui::Button::new(RichText::new("OK").strong()),
-                        )
-                        .clicked()
-                    {
-                        self.bot.anti_mod.dismiss_alert();
-                    }
-                });
             });
         if !open {
             self.bot.anti_mod.dismiss_alert();
