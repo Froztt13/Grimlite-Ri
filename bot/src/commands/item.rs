@@ -22,9 +22,7 @@ pub fn execute(ctx: &mut CommandContext<'_>, cmd: &BotCommand) -> usize {
         }
         BotCommand::LoadShop { shop_id } => {
             ctx.exit_combat_in_place(500);
-            let _ = ctx
-                .flash
-                .call_bool("loadShop", &[FlashArg::from(*shop_id)]);
+            let _ = ctx.flash.call_bool("loadShop", &[FlashArg::from(*shop_id)]);
             ctx.wait_until(3000, 150, || {
                 ctx.flash
                     .call_bool("isShopLoaded", &[FlashArg::from(*shop_id)])
@@ -44,9 +42,7 @@ pub fn execute(ctx: &mut CommandContext<'_>, cmd: &BotCommand) -> usize {
                     .call_bool("isShopLoaded", &[FlashArg::from(*shop_id)])
                     .unwrap_or(false)
             {
-                let _ = ctx
-                    .flash
-                    .call_bool("loadShop", &[FlashArg::from(*shop_id)]);
+                let _ = ctx.flash.call_bool("loadShop", &[FlashArg::from(*shop_id)]);
                 ctx.wait_until(3000, 150, || {
                     ctx.flash
                         .call_bool("isShopLoaded", &[FlashArg::from(*shop_id)])
@@ -68,7 +64,10 @@ pub fn execute(ctx: &mut CommandContext<'_>, cmd: &BotCommand) -> usize {
             let item = ctx.resolve(item_name);
             if ctx
                 .flash
-                .call_bool("hasItem", &[FlashArg::from(item.as_str()), FlashArg::from(1)])
+                .call_bool(
+                    "hasItem",
+                    &[FlashArg::from(item.as_str()), FlashArg::from(1)],
+                )
                 .unwrap_or(false)
             {
                 ctx.exit_combat_in_place(500);
@@ -81,21 +80,38 @@ pub fn execute(ctx: &mut CommandContext<'_>, cmd: &BotCommand) -> usize {
         BotCommand::Equip { item_name } => {
             let item = ctx.resolve(item_name);
             ctx.exit_combat_in_place(500);
-            for _ in 0..3 {
-                if !ctx.is_running() {
-                    break;
+            if let Some(inv_item) = find_inventory_item(ctx.flash, &item)
+                && is_consumable_item(&inv_item)
+            {
+                if is_tonic_or_elixir(&inv_item) {
+                    if let Some(id) = extract_item_id(&inv_item) {
+                        let room_id = ctx.bot.state.room_id();
+                        let _ = ctx
+                            .bot
+                            .capture
+                            .send_to_server(&format!("%xt%zm%serverUseItem%{room_id}%+%{id}%"));
+                        ctx.sleep(500);
+                    }
+                } else {
+                    equip_potion_by_name(ctx.flash, &item);
                 }
-                if ctx
-                    .flash
-                    .call_bool("isEquipped", &[FlashArg::from(item.as_str())])
-                    .unwrap_or(false)
-                {
-                    break;
+            } else {
+                for _ in 0..3 {
+                    if !ctx.is_running() {
+                        break;
+                    }
+                    if ctx
+                        .flash
+                        .call_bool("isEquipped", &[FlashArg::from(item.as_str())])
+                        .unwrap_or(false)
+                    {
+                        break;
+                    }
+                    let _ = ctx
+                        .flash
+                        .call_bool("equipItem", &[FlashArg::from(item.as_str())]);
+                    ctx.sleep(500);
                 }
-                let _ = ctx
-                    .flash
-                    .call_bool("equipItem", &[FlashArg::from(item.as_str())]);
-                ctx.sleep(500);
             }
         }
         BotCommand::BankTransfer { item_name, to_bank } => {
@@ -104,7 +120,10 @@ pub fn execute(ctx: &mut CommandContext<'_>, cmd: &BotCommand) -> usize {
             if *to_bank {
                 let in_inv = ctx
                     .flash
-                    .call_bool("hasItem", &[FlashArg::from(item.as_str()), FlashArg::from(1)])
+                    .call_bool(
+                        "hasItem",
+                        &[FlashArg::from(item.as_str()), FlashArg::from(1)],
+                    )
                     .unwrap_or(false);
                 if in_inv {
                     let _ = ctx
@@ -174,36 +193,56 @@ pub fn execute(ctx: &mut CommandContext<'_>, cmd: &BotCommand) -> usize {
     ctx.idx + 1
 }
 
-/// Finds `item_name` in `world.myAvatar.items` and calls `Player.EquipPotion(id, desc, file, name)`
-/// until equipped (bounded to 6 attempts so missing items never hang).
-pub fn equip_potion_by_name(flash: &crate::flash::Flash, item_name: &str) {
-    let Ok(items) = flash.call_json::<Vec<serde_json::Value>>(
-        "getGameObject",
-        &[FlashArg::from("world.myAvatar.items")],
-    ) else {
-        return;
-    };
-
-    let Some(item) = items.iter().find(|it| {
+fn find_inventory_item(flash: &crate::flash::Flash, item_name: &str) -> Option<serde_json::Value> {
+    let items = flash
+        .call_json::<Vec<serde_json::Value>>(
+            "getGameObject",
+            &[FlashArg::from("world.myAvatar.items")],
+        )
+        .ok()?;
+    items.into_iter().find(|it| {
         it.get("sName")
             .and_then(|v| v.as_str())
             .is_some_and(|n| n.eq_ignore_ascii_case(item_name))
-    }) else {
+    })
+}
+
+fn extract_item_id(item: &serde_json::Value) -> Option<String> {
+    let id = item.get("ItemID").map(|v| {
+        v.as_i64()
+            .map(|n| n.to_string())
+            .or_else(|| v.as_str().map(str::to_string))
+            .unwrap_or_default()
+    })?;
+    (!id.is_empty()).then_some(id)
+}
+
+/// Returns `true` when `item` has category `sType == "Item"` (consumable: potion, scroll, tonic, elixir),
+/// matching `Grimlite-Li` `CmdEquip.cs` (`item.Category == "Item"`).
+fn is_consumable_item(item: &serde_json::Value) -> bool {
+    item.get("sType")
+        .and_then(|v| v.as_str())
+        .is_some_and(|t| t.eq_ignore_ascii_case("Item"))
+}
+
+/// Returns `true` when `item` is a Tonic or Elixir (activated directly via `serverUseItem`).
+fn is_tonic_or_elixir(item: &serde_json::Value) -> bool {
+    item.get("sName").and_then(|v| v.as_str()).is_some_and(|n| {
+        let lower = n.to_ascii_lowercase();
+        lower.contains("tonic") || lower.contains("elixir")
+    })
+}
+
+/// Finds `item_name` in `world.myAvatar.items` and calls `Player.EquipPotion(id, desc, file, name)`
+/// until equipped (bounded to 6 attempts so missing items never hang).
+pub fn equip_potion_by_name(flash: &crate::flash::Flash, item_name: &str) {
+    let Some(item) = find_inventory_item(flash, item_name) else {
         return;
     };
 
-    let item_id = item
-        .get("ItemID")
-        .map(|v| {
-            v.as_i64()
-                .map(|n| n.to_string())
-                .or_else(|| v.as_str().map(str::to_string))
-                .unwrap_or_default()
-        })
-        .unwrap_or_default();
-    if item_id.is_empty() {
+    let Some(item_id) = extract_item_id(&item) else {
         return;
-    }
+    };
     let desc = item
         .get("sDesc")
         .and_then(|v| v.as_str())
