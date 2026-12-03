@@ -4,9 +4,13 @@ use crate::show_detached_window_sized;
 use crate::theme;
 use egui::{Context, Key, RichText, ScrollArea};
 use grimlite_bot::Bot;
+use serde_json::{Value, json};
+use std::path::PathBuf;
 use std::sync::Arc;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+const HOTKEYS_FILE_NAME: &str = "hotkeys.json";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HotkeyAction {
     ToggleBot,
     ToggleAutoAttack,
@@ -14,15 +18,14 @@ pub enum HotkeyAction {
     OpenBank,
     ToggleLagKiller,
     ToggleInfiniteRange,
-    ToggleEnemyMagnet,
-    ToggleProvoke,
-    Rest,
-    CancelTarget,
+    ToggleLowResource,
     ShowBotManager,
     ShowMaid,
     ShowTravels,
     ShowLoaders,
     ShowCosmetics,
+    ShowSniffer,
+    ShowSpammer,
 }
 
 impl HotkeyAction {
@@ -33,15 +36,14 @@ impl HotkeyAction {
         Self::OpenBank,
         Self::ToggleLagKiller,
         Self::ToggleInfiniteRange,
-        Self::ToggleEnemyMagnet,
-        Self::ToggleProvoke,
-        Self::Rest,
-        Self::CancelTarget,
+        Self::ToggleLowResource,
         Self::ShowBotManager,
         Self::ShowMaid,
         Self::ShowTravels,
         Self::ShowLoaders,
         Self::ShowCosmetics,
+        Self::ShowSniffer,
+        Self::ShowSpammer,
     ];
 
     pub fn label(self) -> &'static str {
@@ -52,16 +54,38 @@ impl HotkeyAction {
             Self::OpenBank => "Open Bank",
             Self::ToggleLagKiller => "Toggle Lag Killer",
             Self::ToggleInfiniteRange => "Toggle Infinite Range",
-            Self::ToggleEnemyMagnet => "Toggle Enemy Magnet",
-            Self::ToggleProvoke => "Toggle Provoke Monsters",
-            Self::Rest => "Rest",
-            Self::CancelTarget => "Cancel Target",
+            Self::ToggleLowResource => "Toggle Low Resource Mode",
             Self::ShowBotManager => "Toggle Bot Manager",
-            Self::ShowMaid => "Toggle Maid Remake",
+            Self::ShowMaid => "Toggle Maid",
             Self::ShowTravels => "Toggle Fast Travel",
             Self::ShowLoaders => "Toggle Loader / Grabber",
             Self::ShowCosmetics => "Toggle Cosmetics",
+            Self::ShowSniffer => "Toggle Packet Sniffer",
+            Self::ShowSpammer => "Toggle Packet Spammer",
         }
+    }
+
+    fn as_id(self) -> &'static str {
+        match self {
+            Self::ToggleBot => "toggle_bot",
+            Self::ToggleAutoAttack => "toggle_auto_attack",
+            Self::ToggleMaid => "toggle_maid",
+            Self::OpenBank => "open_bank",
+            Self::ToggleLagKiller => "toggle_lag_killer",
+            Self::ToggleInfiniteRange => "toggle_infinite_range",
+            Self::ToggleLowResource => "toggle_low_resource",
+            Self::ShowBotManager => "show_bot_manager",
+            Self::ShowMaid => "show_maid",
+            Self::ShowTravels => "show_travels",
+            Self::ShowLoaders => "show_loaders",
+            Self::ShowCosmetics => "show_cosmetics",
+            Self::ShowSniffer => "show_sniffer",
+            Self::ShowSpammer => "show_spammer",
+        }
+    }
+
+    fn from_id(raw: &str) -> Option<Self> {
+        Self::ALL.iter().copied().find(|a| a.as_id() == raw)
     }
 }
 
@@ -105,6 +129,8 @@ pub struct HotkeyEffects {
     pub toggle_travels: bool,
     pub toggle_loaders: bool,
     pub toggle_cosmetics: bool,
+    pub toggle_sniffer: bool,
+    pub toggle_spammer: bool,
 }
 
 pub struct HotkeysWindow {
@@ -118,35 +144,23 @@ pub struct HotkeysWindow {
 
 impl HotkeysWindow {
     pub fn new(bot: Arc<Bot>) -> Self {
+        let (enabled, bindings) = load_hotkeys();
         Self {
             bot,
             open: false,
-            enabled: true,
-            bindings: vec![
-                HotkeyBinding {
-                    key: Key::F1,
-                    action: HotkeyAction::ToggleBot,
-                    enabled: true,
-                },
-                HotkeyBinding {
-                    key: Key::F2,
-                    action: HotkeyAction::ToggleAutoAttack,
-                    enabled: true,
-                },
-                HotkeyBinding {
-                    key: Key::F3,
-                    action: HotkeyAction::OpenBank,
-                    enabled: true,
-                },
-                HotkeyBinding {
-                    key: Key::F4,
-                    action: HotkeyAction::ToggleLagKiller,
-                    enabled: true,
-                },
-            ],
+            enabled,
+            bindings,
             draft_key: Key::F5,
             draft_action: HotkeyAction::ShowBotManager,
         }
+    }
+
+    fn save(&self) {
+        let path = hotkeys_file_path();
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(path, serialize_hotkeys(self.enabled, &self.bindings));
     }
 
     /// Checks keyboard input across both the main game window and all detached child windows
@@ -194,27 +208,17 @@ impl HotkeysWindow {
                         opts.infinite_range = !opts.infinite_range;
                         self.bot.apply_live_options(opts);
                     }
-                    HotkeyAction::ToggleEnemyMagnet => {
-                        let mut opts = self.bot.options.get();
-                        opts.enemy_magnet = !opts.enemy_magnet;
-                        self.bot.apply_live_options(opts);
-                    }
-                    HotkeyAction::ToggleProvoke => {
-                        let mut opts = self.bot.options.get();
-                        opts.provoke_monsters = !opts.provoke_monsters;
-                        self.bot.apply_live_options(opts);
-                    }
-                    HotkeyAction::Rest => {
-                        self.bot.spawn_flash_action("rest", vec![]);
-                    }
-                    HotkeyAction::CancelTarget => {
-                        self.bot.spawn_flash_action("cancelTarget", vec![]);
+                    HotkeyAction::ToggleLowResource => {
+                        let low_res = self.bot.options.is_low_resource_mode();
+                        self.bot.options.set_low_resource_mode(!low_res);
                     }
                     HotkeyAction::ShowBotManager => effects.toggle_bot_manager = true,
                     HotkeyAction::ShowMaid => effects.toggle_maid = true,
                     HotkeyAction::ShowTravels => effects.toggle_travels = true,
                     HotkeyAction::ShowLoaders => effects.toggle_loaders = true,
                     HotkeyAction::ShowCosmetics => effects.toggle_cosmetics = true,
+                    HotkeyAction::ShowSniffer => effects.toggle_sniffer = true,
+                    HotkeyAction::ShowSpammer => effects.toggle_spammer = true,
                 }
             }
         }
@@ -238,9 +242,13 @@ impl HotkeysWindow {
                 ui.spacing_mut().button_padding = egui::vec2(5.0, 2.0);
                 ui.spacing_mut().interact_size.y = 20.0;
 
+                let mut dirty = false;
+
                 // Header bar
                 ui.horizontal(|ui| {
-                    crate::theme::checkbox(ui, &mut self.enabled, "Enable Hotkeys");
+                    if crate::theme::checkbox(ui, &mut self.enabled, "Enable Hotkeys").changed() {
+                        dirty = true;
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let active = self.bindings.iter().filter(|b| b.enabled).count();
                         ui.label(
@@ -279,6 +287,7 @@ impl HotkeysWindow {
                             action: self.draft_action,
                             enabled: true,
                         });
+                        dirty = true;
                     }
                 });
 
@@ -297,7 +306,10 @@ impl HotkeysWindow {
                             for (idx, b) in self.bindings.iter_mut().enumerate() {
                                 theme::list_row(ui, idx, false, 0, |ui| {
                                     ui.horizontal(|ui| {
-                                        crate::theme::checkbox(ui, &mut b.enabled, "");
+                                        if crate::theme::checkbox(ui, &mut b.enabled, "").changed()
+                                        {
+                                            dirty = true;
+                                        }
                                         ui.label(
                                             RichText::new(format!("[{}]", b.key.name()))
                                                 .monospace()
@@ -313,10 +325,7 @@ impl HotkeysWindow {
                                             egui::Layout::right_to_left(egui::Align::Center),
                                             |ui| {
                                                 if ui
-                                                    .add_sized(
-                                                        [20.0, 18.0],
-                                                        egui::Button::new("×"),
-                                                    )
+                                                    .add_sized([20.0, 18.0], egui::Button::new("×"))
                                                     .clicked()
                                                 {
                                                     remove_idx = Some(idx);
@@ -330,9 +339,153 @@ impl HotkeysWindow {
                 });
                 if let Some(idx) = remove_idx {
                     self.bindings.remove(idx);
+                    dirty = true;
+                }
+                if dirty {
+                    self.save();
                 }
             },
         );
         self.open = open;
+    }
+}
+
+fn hotkeys_file_path() -> PathBuf {
+    grimlite_bot::options::app_data_dir().join(HOTKEYS_FILE_NAME)
+}
+
+fn default_bindings() -> Vec<HotkeyBinding> {
+    vec![
+        HotkeyBinding {
+            key: Key::F1,
+            action: HotkeyAction::ToggleBot,
+            enabled: true,
+        },
+        HotkeyBinding {
+            key: Key::F2,
+            action: HotkeyAction::ToggleAutoAttack,
+            enabled: true,
+        },
+        HotkeyBinding {
+            key: Key::F3,
+            action: HotkeyAction::OpenBank,
+            enabled: true,
+        },
+        HotkeyBinding {
+            key: Key::F4,
+            action: HotkeyAction::ToggleLagKiller,
+            enabled: true,
+        },
+    ]
+}
+
+fn key_from_name(name: &str) -> Option<Key> {
+    AVAILABLE_KEYS
+        .iter()
+        .copied()
+        .find(|k| k.name().eq_ignore_ascii_case(name))
+}
+
+fn serialize_hotkeys(enabled: bool, bindings: &[HotkeyBinding]) -> String {
+    let list: Vec<Value> = bindings
+        .iter()
+        .map(|b| {
+            json!({
+                "key": b.key.name(),
+                "action": b.action.as_id(),
+                "enabled": b.enabled,
+            })
+        })
+        .collect();
+    serde_json::to_string_pretty(&json!({
+        "enabled": enabled,
+        "bindings": list,
+    }))
+    .unwrap_or_else(|_| "{}".to_string())
+}
+
+fn parse_hotkeys(raw: &str) -> Option<(bool, Vec<HotkeyBinding>)> {
+    let val: Value = serde_json::from_str(raw).ok()?;
+    let obj = val.as_object()?;
+    let enabled = obj.get("enabled").and_then(Value::as_bool).unwrap_or(true);
+    let arr = obj.get("bindings").and_then(Value::as_array)?;
+    let mut bindings = Vec::with_capacity(arr.len());
+    for entry in arr {
+        let Some(k_str) = entry.get("key").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(a_str) = entry.get("action").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(key) = key_from_name(k_str) else {
+            continue;
+        };
+        let Some(action) = HotkeyAction::from_id(a_str) else {
+            continue;
+        };
+        let row_enabled = entry
+            .get("enabled")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        bindings.push(HotkeyBinding {
+            key,
+            action,
+            enabled: row_enabled,
+        });
+    }
+    Some((enabled, bindings))
+}
+
+fn load_hotkeys() -> (bool, Vec<HotkeyBinding>) {
+    let path = hotkeys_file_path();
+    if let Ok(raw) = std::fs::read_to_string(path)
+        && let Some(parsed) = parse_hotkeys(&raw)
+    {
+        return parsed;
+    }
+    (true, default_bindings())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hotkeys_json_roundtrip_preserves_flags_and_empty_list() {
+        let sample = vec![
+            HotkeyBinding {
+                key: Key::F5,
+                action: HotkeyAction::ShowBotManager,
+                enabled: false,
+            },
+            HotkeyBinding {
+                key: Key::Num9,
+                action: HotkeyAction::ToggleLowResource,
+                enabled: true,
+            },
+            HotkeyBinding {
+                key: Key::Num0,
+                action: HotkeyAction::ShowSniffer,
+                enabled: true,
+            },
+        ];
+        let json = serialize_hotkeys(false, &sample);
+        let (enabled, parsed) = parse_hotkeys(&json).expect("valid hotkeys JSON");
+        assert!(!enabled);
+        assert_eq!(parsed.len(), 3);
+        assert_eq!(parsed[0].key, Key::F5);
+        assert_eq!(parsed[0].action, HotkeyAction::ShowBotManager);
+        assert!(!parsed[0].enabled);
+        assert_eq!(parsed[1].key, Key::Num9);
+        assert_eq!(parsed[1].action, HotkeyAction::ToggleLowResource);
+        assert!(parsed[1].enabled);
+        assert_eq!(parsed[2].key, Key::Num0);
+        assert_eq!(parsed[2].action, HotkeyAction::ShowSniffer);
+        assert!(parsed[2].enabled);
+
+        let empty_json = serialize_hotkeys(true, &[]);
+        let (en2, parsed2) = parse_hotkeys(&empty_json).expect("empty bindings JSON");
+        assert!(en2);
+        assert!(parsed2.is_empty());
     }
 }

@@ -156,6 +156,12 @@ impl ToolsWindows {
         if effects.toggle_cosmetics {
             self.cosmetics.open = !self.cosmetics.open;
         }
+        if effects.toggle_sniffer {
+            self.packets.show_logger = !self.packets.show_logger;
+        }
+        if effects.toggle_spammer {
+            self.packets.show_spammer = !self.packets.show_spammer;
+        }
 
         self.accounts.show(ctx);
         self.maid.show(ctx);
