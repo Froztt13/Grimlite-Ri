@@ -381,6 +381,7 @@ impl BotRunner {
                         config.bot_delay = live.bot_delay;
                         config.skill_delay = live.skill_delay;
                         config.anti_counter = live.anti_counter;
+                        config.skip_delay_index_if = live.skip_delay_index_if;
                     }
                     while paused.load(Ordering::Acquire) && running.load(Ordering::Acquire) {
                         std::thread::sleep(Duration::from_millis(100));
@@ -499,14 +500,16 @@ impl BotRunner {
                     };
                     index.store(next_idx, Ordering::Release);
 
-                    let skip_delay = matches!(
-                        cmd,
-                        crate::gbot::BotCommand::Statement { .. }
-                            | crate::gbot::BotCommand::Index { .. }
-                            | crate::gbot::BotCommand::Label { .. }
-                            | crate::gbot::BotCommand::GotoLabel { .. }
-                            | crate::gbot::BotCommand::Blank { .. }
-                    );
+                    let skip_delay = config.skip_delay_index_if
+                        && matches!(
+                            cmd,
+                            crate::gbot::BotCommand::Statement { .. }
+                                | crate::gbot::BotCommand::Index { .. }
+                                | crate::gbot::BotCommand::Label { .. }
+                                | crate::gbot::BotCommand::GotoLabel { .. }
+                                | crate::gbot::BotCommand::Blank { .. }
+                                | crate::gbot::BotCommand::SkillSet { .. }
+                        );
                     if !skip_delay {
                         let delay = config.bot_delay.max(50);
                         sleep_interruptible(delay, &running);

@@ -81,6 +81,12 @@ impl BotManagerWindow {
                     .changed();
                 dirty |= crate::theme::checkbox(ui, &mut cfg.restart_on_afk, "Restart bot on AFK")
                     .changed();
+                dirty |= crate::theme::checkbox(
+                    ui,
+                    &mut cfg.skip_delay_index_if,
+                    "Skip delay on Index/If",
+                )
+                .changed();
             });
 
             // Column 2: Game Options (unified with standalone Game Options window via `bot.options`)
