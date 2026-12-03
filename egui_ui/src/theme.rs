@@ -121,13 +121,17 @@ pub fn apply(ctx: &Context) {
 
 /// Flat elevated card container with a subtle hairline border and crimson title accent bar.
 pub fn card(ui: &mut Ui, title: &str, add_contents: impl FnOnce(&mut Ui)) {
-    let target_inner_w = (ui.available_width() - 18.0).floor().max(40.0);
-    egui::Frame::new()
+    let frame = egui::Frame::new()
         .fill(Palette::BG_SURFACE)
         .stroke(Stroke::new(1.0, Palette::BORDER_SUBTLE))
         .corner_radius(CornerRadius::same(6))
-        .inner_margin(Margin::symmetric(9, 7))
-        .show(ui, |ui| {
+        .inner_margin(Margin::symmetric(9, 7));
+    // Subtract full frame margin (inner_margin + 2 * stroke.width) so the outer rect
+    // never exceeds available_width() and triggers an infinite resize loop inside Panels.
+    let target_inner_w = (ui.available_width() - frame.total_margin().sum().x)
+        .floor()
+        .max(40.0);
+    frame.show(ui, |ui| {
             ui.set_width(target_inner_w);
             ui.set_max_width(target_inner_w);
             if !title.is_empty() {
