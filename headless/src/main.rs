@@ -87,9 +87,9 @@ fn dx12_device_available() -> bool {
         return false;
     };
     rt.block_on(async {
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends: wgpu::Backends::DX12,
-            ..Default::default()
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
         });
         let adapters = instance.enumerate_adapters(wgpu::Backends::DX12).await;
         for adapter in adapters {
