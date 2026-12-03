@@ -60,4 +60,7 @@ pub enum RuffleEvent {
 
     /// Grimlite Ri: user switched, opened, or closed an account tab.
     GrimliteTabAction(grimlite_egui::TabBarAction),
+
+    /// Grimlite Ri: virtual key actions emitted by floating on-screen key buttons.
+    GrimliteVirtualKeys(Vec<grimlite_bot::keys::VirtualKeyAction>),
 }

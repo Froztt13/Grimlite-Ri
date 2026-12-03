@@ -911,6 +911,11 @@ impl GrimliteUi {
         self.tools.accounts.take_pending_launches()
     }
 
+    /// Returns any virtual key actions queued by floating on-screen key buttons during the last frame.
+    pub fn take_pending_key_actions(&mut self) -> Vec<grimlite_bot::keys::VirtualKeyAction> {
+        self.tools.floating_keys.take_pending_key_actions()
+    }
+
     /// Whether a mobile left-rail flyout (`Accounts`, `Quick Controls`, `Tools`, or `Packets`) is currently open.
     pub fn has_active_flyout(&self) -> bool {
         self.mobile_flyout.is_some()

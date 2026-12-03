@@ -1396,6 +1396,20 @@ mod runtime {
             }
         });
 
+        let pending_key_actions = tabs
+            .get_mut(*active_idx)
+            .map(|tab| tab.ui.take_pending_key_actions())
+            .unwrap_or_default();
+        if !pending_key_actions.is_empty()
+            && let Some(tab) = tabs.get(*active_idx)
+            && let Some(mut p) = TabPlayerGuard::try_lock(&tab.player, &tab.segments)
+        {
+            for action in pending_key_actions {
+                grimlite_frontend::ruffle_host::dispatch_virtual_key(&mut p, action);
+            }
+            *needs_game_render = true;
+        }
+
         *ui_due = full_output
             .viewport_output
             .get(&egui::ViewportId::ROOT)

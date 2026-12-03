@@ -3,6 +3,7 @@
 pub mod commands;
 pub mod engine;
 pub mod game;
+pub mod keys;
 pub mod log;
 pub mod network;
 pub mod plugins;

@@ -288,6 +288,7 @@ impl GrimliteUi {
             || self.tools.travels.open
             || self.tools.loaders.open
             || self.tools.hotkeys.open
+            || self.tools.floating_keys.open
             || self.tools.cosmetics.open
             || self.tools.smart_combat.open
             || self.tools.logs.open
@@ -761,6 +762,32 @@ impl GrimliteUi {
                         }
                     });
 
+                    ui.add_space(5.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        let show_keys = self.tools.floating_keys.visible;
+                        if theme::toggle_button(
+                            ui,
+                            show_keys,
+                            self.tools.floating_keys.has_buttons(),
+                            "Show Keys",
+                            "Keys: ON",
+                            Some([121.0, 26.0]),
+                        )
+                        .clicked()
+                        {
+                            self.tools.floating_keys.toggle_visible();
+                        }
+
+                        if ui
+                            .add(egui::Button::new("Floating Keys…").min_size(vec2(121.0, 26.0)))
+                            .clicked()
+                        {
+                            self.tools.floating_keys.open = !self.tools.floating_keys.open;
+                            close_flyout = true;
+                        }
+                    });
+
                     ui.add_space(6.0);
                     theme::card(ui, "Cell & Pad Jump", |ui| {
                         ui.add_enabled_ui(snap.logged_in, |ui| {
@@ -896,6 +923,11 @@ impl GrimliteUi {
                     }
                     if flyout_menu_row(ui, "Hotkeys", self.tools.hotkeys.open).clicked() {
                         self.tools.hotkeys.open = !self.tools.hotkeys.open;
+                        close_flyout = true;
+                    }
+                    if flyout_menu_row(ui, "Floating Keys", self.tools.floating_keys.open).clicked()
+                    {
+                        self.tools.floating_keys.open = !self.tools.floating_keys.open;
                         close_flyout = true;
                     }
                     if flyout_menu_row(ui, "Cosmetics", self.tools.cosmetics.open).clicked() {

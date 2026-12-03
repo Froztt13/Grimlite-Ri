@@ -2,6 +2,7 @@
 
 pub mod accounts;
 pub mod cosmetics;
+pub mod floating_keys;
 pub mod hotkeys;
 pub mod loaders;
 pub mod logs;
@@ -14,6 +15,7 @@ use crate::bot_managers::FileDialogFn;
 use crate::maid::MaidWindow;
 use crate::tools::accounts::AccountsWindow;
 use crate::tools::cosmetics::CosmeticsWindow;
+use crate::tools::floating_keys::FloatingKeysWindow;
 use crate::tools::hotkeys::{HotkeyEffects, HotkeysWindow};
 use crate::tools::loaders::LoadersWindow;
 use crate::tools::logs::LogsWindow;
@@ -32,6 +34,7 @@ pub struct ToolsWindows {
     pub loaders: LoadersWindow,
     pub logs: LogsWindow,
     pub hotkeys: HotkeysWindow,
+    pub floating_keys: FloatingKeysWindow,
     pub cosmetics: CosmeticsWindow,
     pub smart_combat: SmartCombatWindow,
     pub plugins: PluginsWindow,
@@ -47,6 +50,7 @@ impl ToolsWindows {
             loaders: LoadersWindow::new(bot.clone()),
             logs: LogsWindow::new(bot.clone()),
             hotkeys: HotkeysWindow::new(bot.clone()),
+            floating_keys: FloatingKeysWindow::new(),
             cosmetics: CosmeticsWindow::new(bot.clone()),
             smart_combat: SmartCombatWindow::new(bot.clone()),
             plugins: PluginsWindow::new(bot.clone()),
@@ -74,6 +78,7 @@ impl ToolsWindows {
             || self.loaders.open
             || self.logs.open
             || self.hotkeys.open
+            || self.floating_keys.open
             || self.cosmetics.open
             || self.smart_combat.open
             || self.plugins.has_open_window()
@@ -100,6 +105,13 @@ impl ToolsWindows {
         }
         if ui.selectable_label(self.hotkeys.open, "Hotkeys").clicked() {
             self.hotkeys.open = !self.hotkeys.open;
+            ui.close();
+        }
+        if ui
+            .selectable_label(self.floating_keys.open, "Floating Keys")
+            .clicked()
+        {
+            self.floating_keys.open = !self.floating_keys.open;
             ui.close();
         }
         if ui
@@ -134,6 +146,8 @@ impl ToolsWindows {
 
     /// Polls active hotkeys and renders all open tool windows.
     pub fn show(&mut self, ctx: &Context) -> HotkeyEffects {
+        self.floating_keys.show_overlay(ctx);
+
         let child_keys: Vec<Key> = ctx.data_mut(|d| {
             let buf = d.get_temp_mut_or_default::<Vec<Key>>(egui::Id::new(
                 "grimlite_child_pressed_keys",
@@ -169,6 +183,7 @@ impl ToolsWindows {
         self.loaders.show(ctx);
         self.logs.show(ctx);
         self.hotkeys.show(ctx);
+        self.floating_keys.show(ctx);
         self.cosmetics.show(ctx);
         self.smart_combat.show(ctx);
         self.plugins.show(ctx);

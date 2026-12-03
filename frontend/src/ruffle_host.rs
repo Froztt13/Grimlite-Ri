@@ -2,7 +2,11 @@
 //! and executes `Player::call_internal_interface`.
 
 use grimlite_bot::host::{BotError, FlashArg, FlashHost};
+use grimlite_bot::keys::{KeyPressPhase, VirtualKey, VirtualKeyAction};
 use ruffle_core::Player;
+use ruffle_core::events::{
+    KeyDescriptor, KeyLocation, LogicalKey, NamedKey, PhysicalKey, PlayerEvent, TextControlCode,
+};
 use ruffle_core::external::Value as ExternalValue;
 use serde_json::Value as JsonValue;
 use std::collections::BTreeMap;
@@ -101,5 +105,138 @@ fn external_to_string(v: &ExternalValue) -> String {
         ExternalValue::Number(n) => n.to_string(),
         ExternalValue::String(s) => s.clone(),
         ExternalValue::Object(_) | ExternalValue::List(_) => format!("{v:?}"),
+    }
+}
+
+/// Dispatches a [`VirtualKeyAction`] onto Ruffle's `Player` using the same
+/// `KeyDown` / `TextControl` / `TextInput` / `KeyUp` event sequence as hardware input.
+pub fn dispatch_virtual_key(player: &mut Player, action: VirtualKeyAction) {
+    let (key, text_control, text_char) = virtual_key_to_ruffle(action.key);
+    let send_down = |p: &mut Player| {
+        p.handle_event(PlayerEvent::KeyDown { key });
+        if let Some(code) = text_control {
+            p.handle_event(PlayerEvent::TextControl { code });
+        } else if let Some(codepoint) = text_char {
+            p.handle_event(PlayerEvent::TextInput { codepoint });
+        }
+    };
+    match action.phase {
+        KeyPressPhase::Down => send_down(player),
+        KeyPressPhase::Up => {
+            player.handle_event(PlayerEvent::KeyUp { key });
+        }
+        KeyPressPhase::Tap => {
+            send_down(player);
+            player.handle_event(PlayerEvent::KeyUp { key });
+        }
+    }
+}
+
+fn virtual_key_to_ruffle(
+    vk: VirtualKey,
+) -> (KeyDescriptor, Option<TextControlCode>, Option<char>) {
+    let char_spec = |physical_key: PhysicalKey, ch: char| {
+        (
+            KeyDescriptor {
+                physical_key,
+                logical_key: LogicalKey::Character(ch),
+                key_location: KeyLocation::Standard,
+            },
+            None,
+            Some(ch),
+        )
+    };
+    let named_spec =
+        |physical_key: PhysicalKey, named: NamedKey, ctrl: Option<TextControlCode>| {
+            (
+                KeyDescriptor {
+                    physical_key,
+                    logical_key: LogicalKey::Named(named),
+                    key_location: KeyLocation::Standard,
+                },
+                ctrl,
+                None,
+            )
+        };
+
+    match vk {
+        VirtualKey::Digit1 => char_spec(PhysicalKey::Digit1, '1'),
+        VirtualKey::Digit2 => char_spec(PhysicalKey::Digit2, '2'),
+        VirtualKey::Digit3 => char_spec(PhysicalKey::Digit3, '3'),
+        VirtualKey::Digit4 => char_spec(PhysicalKey::Digit4, '4'),
+        VirtualKey::Digit5 => char_spec(PhysicalKey::Digit5, '5'),
+        VirtualKey::Digit6 => char_spec(PhysicalKey::Digit6, '6'),
+        VirtualKey::Digit7 => char_spec(PhysicalKey::Digit7, '7'),
+        VirtualKey::Digit8 => char_spec(PhysicalKey::Digit8, '8'),
+        VirtualKey::Digit9 => char_spec(PhysicalKey::Digit9, '9'),
+        VirtualKey::Digit0 => char_spec(PhysicalKey::Digit0, '0'),
+        VirtualKey::Space => char_spec(PhysicalKey::Space, ' '),
+        VirtualKey::Enter => named_spec(
+            PhysicalKey::Enter,
+            NamedKey::Enter,
+            Some(TextControlCode::Enter),
+        ),
+        VirtualKey::Escape => named_spec(PhysicalKey::Escape, NamedKey::Escape, None),
+        VirtualKey::Tab => named_spec(PhysicalKey::Tab, NamedKey::Tab, None),
+        VirtualKey::Backspace => named_spec(
+            PhysicalKey::Backspace,
+            NamedKey::Backspace,
+            Some(TextControlCode::Backspace),
+        ),
+        VirtualKey::Delete => named_spec(
+            PhysicalKey::Delete,
+            NamedKey::Delete,
+            Some(TextControlCode::Delete),
+        ),
+        VirtualKey::ArrowUp => named_spec(PhysicalKey::ArrowUp, NamedKey::ArrowUp, None),
+        VirtualKey::ArrowDown => named_spec(PhysicalKey::ArrowDown, NamedKey::ArrowDown, None),
+        VirtualKey::ArrowLeft => named_spec(
+            PhysicalKey::ArrowLeft,
+            NamedKey::ArrowLeft,
+            Some(TextControlCode::MoveLeft),
+        ),
+        VirtualKey::ArrowRight => named_spec(
+            PhysicalKey::ArrowRight,
+            NamedKey::ArrowRight,
+            Some(TextControlCode::MoveRight),
+        ),
+        VirtualKey::F1 => named_spec(PhysicalKey::F1, NamedKey::F1, None),
+        VirtualKey::F2 => named_spec(PhysicalKey::F2, NamedKey::F2, None),
+        VirtualKey::F3 => named_spec(PhysicalKey::F3, NamedKey::F3, None),
+        VirtualKey::F4 => named_spec(PhysicalKey::F4, NamedKey::F4, None),
+        VirtualKey::F5 => named_spec(PhysicalKey::F5, NamedKey::F5, None),
+        VirtualKey::F6 => named_spec(PhysicalKey::F6, NamedKey::F6, None),
+        VirtualKey::F7 => named_spec(PhysicalKey::F7, NamedKey::F7, None),
+        VirtualKey::F8 => named_spec(PhysicalKey::F8, NamedKey::F8, None),
+        VirtualKey::F9 => named_spec(PhysicalKey::F9, NamedKey::F9, None),
+        VirtualKey::F10 => named_spec(PhysicalKey::F10, NamedKey::F10, None),
+        VirtualKey::F11 => named_spec(PhysicalKey::F11, NamedKey::F11, None),
+        VirtualKey::F12 => named_spec(PhysicalKey::F12, NamedKey::F12, None),
+        VirtualKey::LetterA => char_spec(PhysicalKey::KeyA, 'a'),
+        VirtualKey::LetterB => char_spec(PhysicalKey::KeyB, 'b'),
+        VirtualKey::LetterC => char_spec(PhysicalKey::KeyC, 'c'),
+        VirtualKey::LetterD => char_spec(PhysicalKey::KeyD, 'd'),
+        VirtualKey::LetterE => char_spec(PhysicalKey::KeyE, 'e'),
+        VirtualKey::LetterF => char_spec(PhysicalKey::KeyF, 'f'),
+        VirtualKey::LetterG => char_spec(PhysicalKey::KeyG, 'g'),
+        VirtualKey::LetterH => char_spec(PhysicalKey::KeyH, 'h'),
+        VirtualKey::LetterI => char_spec(PhysicalKey::KeyI, 'i'),
+        VirtualKey::LetterJ => char_spec(PhysicalKey::KeyJ, 'j'),
+        VirtualKey::LetterK => char_spec(PhysicalKey::KeyK, 'k'),
+        VirtualKey::LetterL => char_spec(PhysicalKey::KeyL, 'l'),
+        VirtualKey::LetterM => char_spec(PhysicalKey::KeyM, 'm'),
+        VirtualKey::LetterN => char_spec(PhysicalKey::KeyN, 'n'),
+        VirtualKey::LetterO => char_spec(PhysicalKey::KeyO, 'o'),
+        VirtualKey::LetterP => char_spec(PhysicalKey::KeyP, 'p'),
+        VirtualKey::LetterQ => char_spec(PhysicalKey::KeyQ, 'q'),
+        VirtualKey::LetterR => char_spec(PhysicalKey::KeyR, 'r'),
+        VirtualKey::LetterS => char_spec(PhysicalKey::KeyS, 's'),
+        VirtualKey::LetterT => char_spec(PhysicalKey::KeyT, 't'),
+        VirtualKey::LetterU => char_spec(PhysicalKey::KeyU, 'u'),
+        VirtualKey::LetterV => char_spec(PhysicalKey::KeyV, 'v'),
+        VirtualKey::LetterW => char_spec(PhysicalKey::KeyW, 'w'),
+        VirtualKey::LetterX => char_spec(PhysicalKey::KeyX, 'x'),
+        VirtualKey::LetterY => char_spec(PhysicalKey::KeyY, 'y'),
+        VirtualKey::LetterZ => char_spec(PhysicalKey::KeyZ, 'z'),
     }
 }

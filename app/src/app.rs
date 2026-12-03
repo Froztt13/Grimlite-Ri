@@ -2412,6 +2412,16 @@ impl ApplicationHandler<RuffleEvent> for App {
                     }
                 }
             }
+            (Some(main_window), RuffleEvent::GrimliteVirtualKeys(actions)) => {
+                if let Some(mut player) = main_window.player.get()
+                    && player.is_playing()
+                {
+                    for action in actions {
+                        grimlite_frontend::ruffle_host::dispatch_virtual_key(&mut player, action);
+                    }
+                    main_window.check_redraw();
+                }
+            }
 
             (Some(main_window), RuffleEvent::EnterFullScreen) => {
                 if let Some(mut player) = main_window.player.get()

@@ -227,6 +227,12 @@ impl RuffleGui {
                     grimlite_egui::TabBarAction::LaunchAccounts(launches),
                 ));
             }
+            let key_actions = active_ui.take_pending_key_actions();
+            if !key_actions.is_empty() {
+                let _ = self
+                    .event_loop
+                    .send_event(RuffleEvent::GrimliteVirtualKeys(key_actions));
+            }
         }
 
         if let Some(player) = player {
