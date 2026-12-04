@@ -478,7 +478,7 @@ impl MaidEngine {
             }
 
             let ultra = cfg.ultra_boss_mode();
-            if !initial_enrage_checked && ultra != UltraBossMode::AutoPotion {
+            if !initial_enrage_checked && ultra.uses_enrage() {
                 initial_enrage_checked = true;
                 ensure_potion_equipped(&flash, "Scroll of Enrage");
             }
