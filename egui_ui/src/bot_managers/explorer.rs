@@ -778,6 +778,8 @@ fn command_color(cmd: &BotCommand) -> Color32 {
         BotCommand::ClearTemp => rgb(0xBBAD92),
         BotCommand::ClientMessage { .. } => rgb(0xF196EF),
         BotCommand::LoadMap { .. } => rgb(0x93D5B8),
+        BotCommand::LoadBot { .. } => rgb(0xB4D8C6),
+        BotCommand::Return => rgb(0xD8B4C6),
         BotCommand::SpecialHandler { .. } => rgb(0x8080FF),
         BotCommand::Stop => rgb(0x92C2C7),
         BotCommand::Restart => rgb(0xF8DFB6),

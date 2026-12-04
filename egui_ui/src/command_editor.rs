@@ -728,6 +728,25 @@ fn render_command_fields(ui: &mut Ui, cmd: &mut BotCommand, unknown_json: &mut S
                 ui.add(TextEdit::singleline(value2).desired_width(220.0));
                 ui.end_row();
             }
+            BotCommand::LoadBot {
+                bot_file_name,
+                bot_file_path,
+                pass_drop_list,
+                pass_skill_preset,
+            } => {
+                ui.label("File Name:");
+                ui.add(TextEdit::singleline(bot_file_name).desired_width(230.0));
+                ui.end_row();
+                ui.label("File Path:");
+                ui.add(TextEdit::singleline(bot_file_path).desired_width(230.0));
+                ui.end_row();
+                ui.label("Options:");
+                ui.horizontal(|ui| {
+                    crate::theme::checkbox(ui, pass_drop_list, "Pass Drops");
+                    crate::theme::checkbox(ui, pass_skill_preset, "Pass Skills");
+                });
+                ui.end_row();
+            }
             BotCommand::Unknown { type_name, .. } => {
                 ui.label("Raw Type:");
                 ui.label(RichText::new(type_name.as_str()).small().weak());
@@ -746,6 +765,7 @@ fn render_command_fields(ui: &mut Ui, cmd: &mut BotCommand, unknown_json: &mut S
             | BotCommand::Yulgar
             | BotCommand::Logout
             | BotCommand::ClearTemp
+            | BotCommand::Return
             | BotCommand::Stop
             | BotCommand::Restart => {
                 ui.label(RichText::new("No editable parameters for this command.").weak());

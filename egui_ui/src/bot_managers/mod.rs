@@ -199,6 +199,10 @@ pub struct BotManagerWindow {
     temp_int_val: i32,
     index_val: i32,
     special_zone: SpecialZone,
+    load_bot_name: String,
+    load_bot_path: String,
+    load_bot_pass_drops: bool,
+    load_bot_pass_skills: bool,
 
     // Boosts picker cache (populated async off the UI thread)
     boosts_cache: Arc<Mutex<Vec<BoostEntry>>>,
@@ -211,6 +215,8 @@ impl BotManagerWindow {
         pick_gbot: Option<FileDialogFn>,
         save_gbot: Option<FileDialogFn>,
     ) -> Self {
+        bot.runner
+            .set_bundled_lookup(Arc::new(bots::lookup_bundled_bot_entry));
         Self {
             bot,
             pick_gbot,
@@ -288,6 +294,10 @@ impl BotManagerWindow {
             temp_int_val: 0,
             index_val: 0,
             special_zone: SpecialZone::UltraDage,
+            load_bot_name: String::new(),
+            load_bot_path: String::new(),
+            load_bot_pass_drops: true,
+            load_bot_pass_skills: false,
             boosts_cache: Arc::new(Mutex::new(Vec::new())),
             boost_selected_idx: 0,
         }

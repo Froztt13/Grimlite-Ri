@@ -144,27 +144,117 @@ impl BotManagerWindow {
             });
 
             cols[0].add_space(6.0);
-            group_box(&mut cols[0], "Load Map", |ui| {
+            group_box(&mut cols[0], "Load Bot / Return", |ui| {
+                let choices = self.available_bot_choices();
+                let current_label = if self.load_bot_path.trim().is_empty() {
+                    "Pick bot file...".to_string()
+                } else if !self.load_bot_name.trim().is_empty() {
+                    self.load_bot_name.trim().to_string()
+                } else {
+                    self.load_bot_path.trim().to_string()
+                };
+
                 ui.horizontal(|ui| {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if theme::primary_button(ui, "Load", [56.0, 21.0]).clicked() {
-                            let swf = self.load_map_swf.trim();
-                            if !swf.is_empty() && swf.to_ascii_lowercase().ends_with(".swf") {
-                                self.push_command(
-                                    cfg,
-                                    BotCommand::LoadMap {
-                                        swf: swf.to_string(),
-                                    },
-                                );
-                                dirty = true;
-                            }
+                        let spacing = ui.spacing().item_spacing.x;
+                        if let Some(pick) = &self.pick_gbot
+                            && ui
+                                .add_sized([26.0, 21.0], egui::Button::new("..."))
+                                .on_hover_text("Browse .gbot file")
+                                .clicked()
+                            && let Some(path) = pick()
+                        {
+                            self.load_bot_name = path
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .unwrap_or("bot.gbot")
+                                .to_string();
+                            self.load_bot_path =
+                                to_portable_bot_path(&path, self.bots_folder.as_deref());
                         }
-                        ui.add(
-                            TextEdit::singleline(&mut self.load_map_swf)
-                                .hint_text("Map file (.swf)")
-                                .desired_width(ui.available_width().max(36.0)),
-                        );
+
+                        let cb_w = (ui.available_width() - spacing * 0.5).floor().max(50.0);
+                        theme::dropdown(ui, "misc2_load_bot_cb", &current_label, cb_w, |ui| {
+                            if choices.is_empty() {
+                                ui.label(
+                                    egui::RichText::new("No .gbot files found")
+                                        .small()
+                                        .weak(),
+                                );
+                            }
+                            for (fname, rel) in &choices {
+                                let selected = self.load_bot_path.eq_ignore_ascii_case(rel);
+                                if ui.selectable_label(selected, rel).clicked() {
+                                    self.load_bot_name = fname.clone();
+                                    self.load_bot_path = rel.clone();
+                                }
+                            }
+                        });
                     });
+                });
+
+                ui.add_space(3.0);
+                if ui
+                    .add(
+                        TextEdit::singleline(&mut self.load_bot_path)
+                            .hint_text("Bot path (e.g. Sub/bot.gbot or [var])")
+                            .desired_width(f32::INFINITY),
+                    )
+                    .changed()
+                {
+                    let norm = self.load_bot_path.replace('\\', "/");
+                    if let Some(fname) = norm.rsplit('/').next().map(str::trim)
+                        && !fname.is_empty()
+                        && !fname.contains('[')
+                    {
+                        self.load_bot_name = fname.to_string();
+                    }
+                }
+
+                ui.add_space(3.0);
+                ui.horizontal(|ui| {
+                    crate::theme::checkbox(ui, &mut self.load_bot_pass_drops, "Pass drops");
+                    ui.add_space(6.0);
+                    crate::theme::checkbox(ui, &mut self.load_bot_pass_skills, "Pass skills");
+                });
+
+                ui.add_space(4.0);
+                let half = ((ui.available_width() - 5.0) * 0.5).max(56.0);
+                ui.horizontal(|ui| {
+                    let path_trim = self.load_bot_path.trim().to_string();
+                    let can_load = !path_trim.is_empty();
+                    if ui
+                        .add_enabled_ui(can_load, |ui| {
+                            theme::primary_button(ui, "+ Load Bot", [half, 21.0])
+                        })
+                        .inner
+                        .clicked()
+                    {
+                        let norm = path_trim.replace('\\', "/");
+                        let fname = if !self.load_bot_name.trim().is_empty() {
+                            self.load_bot_name.trim().to_string()
+                        } else {
+                            norm.rsplit('/')
+                                .next()
+                                .unwrap_or(path_trim.as_str())
+                                .trim()
+                                .to_string()
+                        };
+                        self.push_command(
+                            cfg,
+                            BotCommand::LoadBot {
+                                bot_file_name: fname,
+                                bot_file_path: path_trim,
+                                pass_drop_list: self.load_bot_pass_drops,
+                                pass_skill_preset: self.load_bot_pass_skills,
+                            },
+                        );
+                        dirty = true;
+                    }
+                    if theme::primary_button(ui, "+ Return", [half, 21.0]).clicked() {
+                        self.push_command(cfg, BotCommand::Return);
+                        dirty = true;
+                    }
                 });
             });
 
@@ -333,9 +423,43 @@ impl BotManagerWindow {
                     }
                 });
             });
+
+            cols[1].add_space(6.0);
+            group_box(&mut cols[1], "Load Map", |ui| {
+                ui.horizontal(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if theme::primary_button(ui, "Load", [56.0, 21.0]).clicked() {
+                            let swf = self.load_map_swf.trim();
+                            if !swf.is_empty() && swf.to_ascii_lowercase().ends_with(".swf") {
+                                self.push_command(
+                                    cfg,
+                                    BotCommand::LoadMap {
+                                        swf: swf.to_string(),
+                                    },
+                                );
+                                dirty = true;
+                            }
+                        }
+                        ui.add(
+                            TextEdit::singleline(&mut self.load_map_swf)
+                                .hint_text("Map file (.swf)")
+                                .desired_width(ui.available_width().max(36.0)),
+                        );
+                    });
+                });
+            });
         });
         dirty
     }
+}
+
+fn to_portable_bot_path(path: &std::path::Path, bots_folder: Option<&std::path::Path>) -> String {
+    if let Some(root) = bots_folder
+        && let Ok(rel) = path.strip_prefix(root)
+    {
+        return rel.to_string_lossy().replace('\\', "/");
+    }
+    path.to_string_lossy().replace('\\', "/")
 }
 
 const STATEMENT_CATEGORIES: &[&str] = &[

@@ -7,7 +7,10 @@ use egui::{
     Color32, ColorImage, CornerRadius, FontId, Rect, RichText, ScrollArea, Sense, Shape, Stroke,
     StrokeKind, TextEdit, TextFormat, TextureHandle, TextureOptions, Ui, pos2, vec2,
 };
-use grimlite_bot::gbot::BotConfig;
+use grimlite_bot::gbot::{
+    BotCommand, BotConfig, bots_folder_config_path, custom_bots_mirror_dir,
+    detect_default_bots_folder, gbot_relative_candidates, load_saved_bots_folder,
+};
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -155,12 +158,12 @@ impl BotManagerWindow {
 
             cols[1].set_min_height(panel_h);
             group_box(&mut cols[1], "Bot Files", |ui| {
-                self.show_bot_files_box(ui, cfg);
+                self.show_bot_files_box(ui, cfg, dirty);
             });
         });
     }
 
-    fn ensure_bots_loaded(&mut self) {
+    pub(super) fn ensure_bots_loaded(&mut self) {
         if self.disk_bots_loaded {
             return;
         }
@@ -192,7 +195,7 @@ impl BotManagerWindow {
         }
     }
 
-    fn show_bot_files_box(&mut self, ui: &mut Ui, cfg: &mut BotConfig) {
+    fn show_bot_files_box(&mut self, ui: &mut Ui, cfg: &mut BotConfig, dirty: &mut bool) {
         self.ensure_bots_loaded();
 
         ui.horizontal(|ui| {
@@ -294,36 +297,133 @@ impl BotManagerWindow {
                 });
         });
 
+        let insert_cmd_mod = ui.input(|i| i.modifiers.ctrl || i.modifiers.command);
         match clicked {
             Some(ClickedBot::Disk {
                 path,
                 rel_path,
                 name,
-            }) => match self.bot.load_gbot_file(&path) {
-                Ok(()) => {
-                    *cfg = self.bot.runner.config();
-                    self.selected.clear();
-                    self.anchor = None;
-                    self.active_bot_file = rel_path;
-                    self.status = format!("Loaded: {name}");
-                }
-                Err(e) => self.status = format!("Load error: {e}"),
-            },
-            Some(ClickedBot::Bundled(entry)) => {
-                match self.bot.load_gbot_str(entry.file_name, entry.json) {
-                    Ok(()) => {
-                        *cfg = self.bot.runner.config();
-                        self.selected.clear();
-                        self.anchor = None;
-                        self.active_bot_file = entry.rel_path.to_string();
-                        self.status = format!("Loaded: {}", entry.name);
+            }) => {
+                if insert_cmd_mod {
+                    let file_name = path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or(&name)
+                        .to_string();
+                    self.push_command(
+                        cfg,
+                        BotCommand::LoadBot {
+                            bot_file_name: file_name,
+                            bot_file_path: rel_path,
+                            pass_drop_list: true,
+                            pass_skill_preset: false,
+                        },
+                    );
+                    *dirty = true;
+                } else {
+                    match self.bot.load_gbot_file(&path) {
+                        Ok(()) => {
+                            *cfg = self.bot.runner.config();
+                            self.selected.clear();
+                            self.anchor = None;
+                            self.active_bot_file = rel_path;
+                            self.status = format!("Loaded: {name}");
+                        }
+                        Err(e) => self.status = format!("Load error: {e}"),
                     }
-                    Err(e) => self.status = format!("Load error: {e}"),
+                }
+            }
+            Some(ClickedBot::Bundled(entry)) => {
+                if insert_cmd_mod {
+                    self.push_command(
+                        cfg,
+                        BotCommand::LoadBot {
+                            bot_file_name: entry.file_name.to_string(),
+                            bot_file_path: entry.rel_path.to_string(),
+                            pass_drop_list: true,
+                            pass_skill_preset: false,
+                        },
+                    );
+                    *dirty = true;
+                } else {
+                    match self.bot.load_gbot_str(entry.file_name, entry.json) {
+                        Ok(()) => {
+                            *cfg = self.bot.runner.config();
+                            self.selected.clear();
+                            self.anchor = None;
+                            self.active_bot_file = entry.rel_path.to_string();
+                            self.status = format!("Loaded: {}", entry.name);
+                        }
+                        Err(e) => self.status = format!("Load error: {e}"),
+                    }
                 }
             }
             None => {}
         }
     }
+
+    /// Returns `(file_name, rel_path)` pairs for available `.gbot` scripts across all platforms.
+    pub(super) fn available_bot_choices(&mut self) -> Vec<(String, String)> {
+        self.ensure_bots_loaded();
+        if self.bots_folder.is_some() {
+            self.disk_bot_files
+                .iter()
+                .map(|d| {
+                    let fname = d
+                        .path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or(&d.name)
+                        .to_string();
+                    (fname, d.rel_path.clone())
+                })
+                .collect()
+        } else {
+            BUNDLED_BOTS
+                .iter()
+                .map(|b| (b.file_name.to_string(), b.rel_path.to_string()))
+                .collect()
+        }
+    }
+}
+
+/// Resolves a sub-bot from the embedded `BUNDLED_BOTS` catalog (fallback when no disk bots exist).
+pub(super) fn lookup_bundled_bot_entry(
+    file_path: &str,
+    file_name: &str,
+) -> Option<(String, &'static str)> {
+    let candidates = gbot_relative_candidates(file_path);
+    for cand in &candidates {
+        if let Some(entry) = BUNDLED_BOTS
+            .iter()
+            .find(|b| b.rel_path.eq_ignore_ascii_case(cand))
+        {
+            return Some((entry.file_name.to_string(), entry.json));
+        }
+    }
+
+    let target = if !file_name.trim().is_empty() {
+        Path::new(file_name.trim())
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(file_name.trim())
+            .to_string()
+    } else {
+        file_path
+            .replace('\\', "/")
+            .rsplit('/')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_string()
+    };
+    if target.is_empty() {
+        return None;
+    }
+    BUNDLED_BOTS
+        .iter()
+        .find(|b| b.file_name.eq_ignore_ascii_case(&target))
+        .map(|entry| (entry.file_name.to_string(), entry.json))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -594,20 +694,6 @@ fn bot_tree_file_row(
     response
 }
 
-fn bots_folder_config_path() -> PathBuf {
-    grimlite_bot::options::app_data_dir().join("bots_folder.txt")
-}
-
-fn load_saved_bots_folder() -> Option<PathBuf> {
-    let raw = std::fs::read_to_string(bots_folder_config_path()).ok()?;
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let path = PathBuf::from(trimmed);
-    path.is_dir().then_some(path)
-}
-
 pub(super) fn set_bots_folder_on_window(win: &mut super::BotManagerWindow, folder: PathBuf) {
     save_bots_folder(Some(&folder));
     let files = scan_disk_bots_checked(&folder).unwrap_or_default();
@@ -643,33 +729,6 @@ fn save_bots_folder(path: Option<&Path>) {
             let _ = std::fs::remove_file(cfg_path);
         }
     }
-}
-
-fn detect_default_bots_folder() -> Option<PathBuf> {
-    let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(exe_dir) = exe.parent()
-    {
-        // Windows / Linux release zip: bots/ next to executable
-        candidates.push(exe_dir.join("bots"));
-        // macOS .app bundle: Contents/Resources/bots and bots/ next to Grimlite Ri.app
-        if let Some(contents_dir) = exe_dir.parent() {
-            candidates.push(contents_dir.join("Resources").join("bots"));
-            if let Some(app_dir) = contents_dir.parent()
-                && let Some(bundle_parent) = app_dir.parent()
-            {
-                candidates.push(bundle_parent.join("bots"));
-            }
-        }
-    }
-    candidates.push(PathBuf::from("bots"));
-    candidates.push(grimlite_bot::options::app_data_dir().join("bots"));
-
-    candidates.into_iter().find(|p| p.is_dir())
-}
-
-fn custom_bots_mirror_dir() -> PathBuf {
-    grimlite_bot::options::app_data_dir().join("custom_bots")
 }
 
 fn sync_custom_bots_mirror(_src_root: &Path, files: &[DiskBotFile]) {
