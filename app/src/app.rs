@@ -13,7 +13,6 @@ use ruffle_core::PlayerEvent;
 use ruffle_core::events::{ImeEvent, ImeNotification, PlayerNotification};
 use ruffle_core::swf::HeaderExt;
 use ruffle_frontend_utils::content::ContentDescriptor;
-use ruffle_render::backend::ViewportDimensions;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
@@ -1071,23 +1070,16 @@ impl MainWindow {
                 // on Wayland it always returns `None`.)
                 self.minimized = size.width == 0 && size.height == 0;
 
-                if let Some(mut player) = self.player.get() {
-                    let viewport_scale_factor = self.gui.window().scale_factor();
-                    // AQW build: (Performance mode: fewer pixels for the same stage, see
-                    // `mugetsu::Performance`; the scale factor goes down with them, so the
-                    // stage keeps its size in the movie's own units.)
-                    player.set_viewport_dimensions(ViewportDimensions {
-                        width: crate::mugetsu::drawn_len(size.width),
-                        height: crate::mugetsu::drawn_len(
-                            size.height.saturating_sub(self.gui.height_offset() as u32),
-                        ),
-                        scale_factor: viewport_scale_factor * crate::mugetsu::render_scale(),
-                    });
-                }
+                self.gui.sync_active_viewport_dimensions(&self.player);
                 self.gui.window().request_redraw();
                 if matches!(self.loaded, LoadingState::WaitingForResize) {
                     self.loaded = LoadingState::Loaded;
                 }
+            }
+            WindowEvent::ScaleFactorChanged { .. } => {
+                self.frame_since_render = true;
+                self.gui.handle_scale_factor_changed(&self.player);
+                self.gui.window().request_redraw();
             }
             WindowEvent::Occluded(occluded) => {
                 self.occluded = occluded;
@@ -1380,17 +1372,7 @@ impl MainWindow {
                     level.scale() * 100.0
                 );
                 // As after a resize: the movie is drawn at its new size from the next picture.
-                let size = self.gui.window().inner_size();
-                if let Some(mut player) = self.player.get() {
-                    let viewport_scale_factor = self.gui.window().scale_factor();
-                    player.set_viewport_dimensions(ViewportDimensions {
-                        width: mugetsu::drawn_len(size.width),
-                        height: mugetsu::drawn_len(
-                            size.height.saturating_sub(self.gui.height_offset() as u32),
-                        ),
-                        scale_factor: viewport_scale_factor * mugetsu::render_scale(),
-                    });
-                }
+                self.gui.sync_active_viewport_dimensions(&self.player);
                 self.frame_since_render = true;
                 self.gui.window().request_redraw();
             }
@@ -1528,17 +1510,8 @@ impl MainWindow {
             None
         });
         self.gui.window().set_visible(true);
-
-        let viewport_scale_factor = self.gui.window().scale_factor();
-        if let Some(mut player) = self.player.get() {
-            player.set_viewport_dimensions(ViewportDimensions {
-                width: crate::mugetsu::drawn_len(viewport_size.width),
-                height: crate::mugetsu::drawn_len(
-                    viewport_size.height - (height_offset * viewport_scale_factor) as u32,
-                ),
-                scale_factor: viewport_scale_factor * crate::mugetsu::render_scale(),
-            });
-        }
+        self.gui.resize(viewport_size);
+        self.gui.sync_active_viewport_dimensions(&self.player);
     }
 
     fn about_to_wait(&mut self, gilrs: Option<&mut Gilrs>) {

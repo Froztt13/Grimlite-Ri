@@ -561,16 +561,29 @@ impl GuiController {
         }
     }
 
-    fn sync_active_viewport_dimensions(&self, player: &PlayerController) {
+    pub fn sync_active_viewport_dimensions(&self, player: &PlayerController) {
         if let Some(mut p) = player.get() {
+            let size = self.size;
             let scale = self.window.scale_factor();
             let h_offset = self.height_offset() as u32;
+            let avail_w = size.width;
+            let avail_h = size.height.saturating_sub(h_offset);
+            let max_fit_scale = (f64::from(avail_w.max(1)) / 960.0)
+                .min(f64::from(avail_h.max(1)) / 550.0)
+                .max(0.5);
+            let effective_scale = scale.min(max_fit_scale);
             p.set_viewport_dimensions(ruffle_render::backend::ViewportDimensions {
-                width: crate::mugetsu::drawn_len(self.size.width),
-                height: crate::mugetsu::drawn_len(self.size.height.saturating_sub(h_offset)),
-                scale_factor: scale * crate::mugetsu::render_scale(),
+                width: crate::mugetsu::drawn_len(avail_w),
+                height: crate::mugetsu::drawn_len(avail_h),
+                scale_factor: effective_scale * crate::mugetsu::render_scale(),
             });
         }
+    }
+
+    pub fn handle_scale_factor_changed(&mut self, player: &PlayerController) {
+        self.size = self.window.inner_size();
+        self.reconfigure_surface();
+        self.sync_active_viewport_dimensions(player);
     }
 
     pub fn height_offset(&self) -> f64 {
