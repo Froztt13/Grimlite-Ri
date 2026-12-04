@@ -11,7 +11,8 @@ use crate::Bot;
 use crate::flash::Flash;
 use crate::gbot::{BotCommand, BotConfig};
 use crate::host::FlashArg;
-use crate::runner::BotVars;
+use crate::runner::{BotCallFrame, BotVars};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -24,6 +25,8 @@ pub struct CommandContext<'a> {
     pub vars: &'a mut BotVars,
     pub skill_cursor: &'a mut usize,
     pub active_skill_set: &'a mut String,
+    pub call_stack: &'a mut Vec<BotCallFrame>,
+    pub current_bot_dir: &'a mut Option<PathBuf>,
     pub running: &'a AtomicBool,
     pub username: String,
 }

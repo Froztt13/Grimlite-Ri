@@ -2,8 +2,9 @@
 //! (aligned with Grimlite-Li `Grimoire/Botting/Commands/Misc/`).
 
 use super::CommandContext;
-use crate::gbot::{BotCommand, IndexOp, IntOp};
+use crate::gbot::{BotCommand, BotConfig, IndexOp, IntOp, resolve_gbot_path};
 use crate::host::FlashArg;
+use crate::runner::BotCallFrame;
 use std::sync::atomic::Ordering;
 
 pub fn execute(ctx: &mut CommandContext<'_>, cmd: &BotCommand) -> usize {
@@ -130,6 +131,116 @@ pub fn execute(ctx: &mut CommandContext<'_>, cmd: &BotCommand) -> usize {
                     .flash
                     .call_game_function("world.loadMap", &[FlashArg::from(trimmed)]);
                 ctx.sleep(1000);
+            }
+        }
+        BotCommand::LoadBot {
+            bot_file_name,
+            bot_file_path,
+            pass_drop_list,
+            pass_skill_preset,
+        } => {
+            let file_path = ctx.resolve(bot_file_path);
+            let file_name = ctx.resolve(bot_file_name);
+            let loaded = if let Some(resolved_path) =
+                resolve_gbot_path(&file_path, &file_name, ctx.current_bot_dir.as_deref())
+            {
+                match std::fs::read_to_string(&resolved_path) {
+                    Ok(raw) => {
+                        let display = resolved_path
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("bot.gbot")
+                            .to_string();
+                        let dir = resolved_path.parent().map(std::path::Path::to_path_buf);
+                        Some((display, raw, dir))
+                    }
+                    Err(e) => {
+                        ctx.bot.logs.push_debug(format!(
+                            "[Bot] LoadBot read error ({}): {e}",
+                            resolved_path.display()
+                        ));
+                        None
+                    }
+                }
+            } else if let Some((display, raw)) =
+                ctx.bot.runner.lookup_bundled_bot(&file_path, &file_name)
+            {
+                Some((display, raw.to_string(), None))
+            } else {
+                ctx.bot.logs.push_debug(format!(
+                    "[Bot] LoadBot file not found: `{}` ({})",
+                    file_name.trim(),
+                    file_path.trim()
+                ));
+                None
+            };
+
+            if let Some((display_name, raw, new_dir)) = loaded {
+                match BotConfig::from_gbot_json(&raw) {
+                    Ok(new_cfg) if !new_cfg.commands.is_empty() => {
+                        let caller_name = ctx.bot.runner.loaded_name();
+                        let next_cfg = merge_sub_bot_config(
+                            ctx.config,
+                            new_cfg,
+                            *pass_drop_list,
+                            *pass_skill_preset,
+                        );
+                        if !(*pass_skill_preset && !ctx.config.skills.is_empty()) {
+                            ctx.active_skill_set.clear();
+                        }
+                        ctx.call_stack.push(BotCallFrame {
+                            name: caller_name,
+                            config: ctx.config.clone(),
+                            resume_idx: ctx.idx + 1,
+                            bot_dir: ctx.current_bot_dir.clone(),
+                        });
+                        *ctx.config = next_cfg;
+                        *ctx.current_bot_dir = new_dir;
+                        *ctx.skill_cursor = 0;
+                        ctx.bot
+                            .runner
+                            .sync_active_sub_bot(display_name.clone(), ctx.config.clone());
+                        ctx.bot.options.activate_for_bot(ctx.config);
+                        ctx.bot.logs.push_debug(format!(
+                            "[Bot] Loaded sub-bot `{display_name}` (stack depth {})",
+                            ctx.call_stack.len()
+                        ));
+                        return 0;
+                    }
+                    Ok(_) => {
+                        ctx.bot.logs.push_debug(format!(
+                            "[Bot] LoadBot skipped empty bot `{display_name}`"
+                        ));
+                    }
+                    Err(e) => {
+                        ctx.bot.logs.push_debug(format!(
+                            "[Bot] LoadBot parse error (`{display_name}`): {e}"
+                        ));
+                    }
+                }
+            }
+        }
+        BotCommand::Return => {
+            if let Some(frame) = pop_return_frame(ctx.call_stack) {
+                let resume_idx = frame.resume_idx.min(frame.config.commands.len());
+                let restored_name = frame.name.clone();
+                *ctx.config = frame.config;
+                *ctx.current_bot_dir = frame.bot_dir;
+                ctx.active_skill_set.clear();
+                *ctx.skill_cursor = 0;
+                ctx.bot
+                    .runner
+                    .sync_active_sub_bot(restored_name.clone(), ctx.config.clone());
+                ctx.bot.options.activate_for_bot(ctx.config);
+                ctx.bot.logs.push_debug(format!(
+                    "[Bot] Returned to `{restored_name}` at index {resume_idx} (stack depth {})",
+                    ctx.call_stack.len()
+                ));
+                return resume_idx;
+            } else {
+                ctx.bot
+                    .logs
+                    .push_debug("[Bot] Return ignored (no parent bot on call stack)");
             }
         }
         BotCommand::SpecialHandler { zone, mode } => {
@@ -407,4 +518,92 @@ fn resolve_packet_placeholders(ctx: &CommandContext<'_>, raw: &str) -> String {
         text = text.replace("--", "-");
     }
     text
+}
+
+/// Merges inherited drops & optional skill preset from caller config into loaded sub-bot config,
+/// matching Grimlite-Li `CmdLoadBot.Execute`.
+fn merge_sub_bot_config(
+    caller: &BotConfig,
+    mut sub: BotConfig,
+    pass_drop_list: bool,
+    pass_skill_preset: bool,
+) -> BotConfig {
+    if pass_skill_preset && !caller.skills.is_empty() {
+        sub.skills = caller.skills.clone();
+    }
+    if pass_drop_list {
+        for drop in &caller.drops {
+            if !sub.drops.iter().any(|d| d.eq_ignore_ascii_case(drop)) {
+                sub.drops.push(drop.clone());
+            }
+        }
+    }
+    sub
+}
+
+fn pop_return_frame(call_stack: &mut Vec<BotCallFrame>) -> Option<BotCallFrame> {
+    while let Some(frame) = call_stack.pop() {
+        if !frame.config.commands.is_empty() {
+            return Some(frame);
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gbot::SkillEntry;
+
+    #[test]
+    fn merge_sub_bot_preserves_drops_and_optional_skills() {
+        let mut caller = BotConfig::default();
+        caller.drops = vec!["Treasure Potion".into(), "Gold Voucher".into()];
+        caller.skills = vec![SkillEntry {
+            text: "1".into(),
+            index: "1".into(),
+            ..Default::default()
+        }];
+
+        let mut sub = BotConfig::default();
+        sub.drops = vec!["gold voucher".into(), "Unidentified 13".into()];
+        sub.skills = vec![SkillEntry {
+            text: "2".into(),
+            index: "2".into(),
+            ..Default::default()
+        }];
+
+        let merged_keep_drops = merge_sub_bot_config(&caller, sub.clone(), true, false);
+        assert_eq!(merged_keep_drops.drops.len(), 3);
+        assert_eq!(merged_keep_drops.skills[0].index, "2");
+
+        let merged_pass_skills = merge_sub_bot_config(&caller, sub, false, true);
+        assert_eq!(merged_pass_skills.drops.len(), 2);
+        assert_eq!(merged_pass_skills.skills[0].index, "1");
+    }
+
+    #[test]
+    fn pops_non_empty_return_frame() {
+        let mut stack = vec![
+            BotCallFrame {
+                name: "parent.gbot".into(),
+                config: BotConfig {
+                    commands: vec![BotCommand::Return],
+                    ..Default::default()
+                },
+                resume_idx: 3,
+                bot_dir: None,
+            },
+            BotCallFrame {
+                name: "empty.gbot".into(),
+                config: BotConfig::default(),
+                resume_idx: 1,
+                bot_dir: None,
+            },
+        ];
+        let popped = pop_return_frame(&mut stack).expect("pop valid parent");
+        assert_eq!(popped.name, "parent.gbot");
+        assert_eq!(popped.resume_idx, 3);
+        assert!(stack.is_empty());
+    }
 }

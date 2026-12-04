@@ -6,6 +6,7 @@ use crate::commands::{CommandContext, execute_command, handle_drops, sleep_inter
 use crate::gbot::BotConfig;
 use parking_lot::RwLock;
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
@@ -153,9 +154,24 @@ fn eval_tokens(tokens: &[Tok]) -> Option<i64> {
     Some(acc)
 }
 
+/// Callback provided by UI crates (e.g. `egui_ui`) to look up embedded/bundled `.gbot` JSON
+/// by relative path or file name when no filesystem copy exists (useful on Android/desktop).
+pub type BundledBotLookup = Arc<dyn Fn(&str, &str) -> Option<(String, &'static str)> + Send + Sync>;
+
+/// Saved caller state pushed onto the execution stack by `CmdLoadBot` and popped by `CmdReturn`.
+#[derive(Clone, Debug)]
+pub struct BotCallFrame {
+    pub name: String,
+    pub config: BotConfig,
+    pub resume_idx: usize,
+    pub bot_dir: Option<PathBuf>,
+}
+
 pub struct BotRunner {
     config: RwLock<BotConfig>,
     loaded_name: RwLock<String>,
+    loaded_dir: RwLock<Option<PathBuf>>,
+    bundled_lookup: RwLock<Option<BundledBotLookup>>,
     running: Arc<AtomicBool>,
     paused: Arc<AtomicBool>,
     index: Arc<AtomicUsize>,
@@ -166,6 +182,8 @@ impl Default for BotRunner {
         Self {
             config: RwLock::new(BotConfig::default()),
             loaded_name: RwLock::new(String::new()),
+            loaded_dir: RwLock::new(None),
+            bundled_lookup: RwLock::new(None),
             running: Arc::new(AtomicBool::new(false)),
             paused: Arc::new(AtomicBool::new(false)),
             index: Arc::new(AtomicUsize::new(0)),
@@ -182,6 +200,30 @@ impl BotRunner {
     }
 
     pub fn update_config(&self, config: BotConfig) {
+        *self.config.write() = config;
+    }
+
+    pub fn set_loaded_path(&self, path: Option<&Path>) {
+        *self.loaded_dir.write() = path.and_then(|p| p.parent()).map(PathBuf::from);
+    }
+
+    pub fn loaded_dir(&self) -> Option<PathBuf> {
+        self.loaded_dir.read().clone()
+    }
+
+    pub fn set_bundled_lookup(&self, lookup: BundledBotLookup) {
+        *self.bundled_lookup.write() = Some(lookup);
+    }
+
+    pub fn lookup_bundled_bot(&self, file_path: &str, file_name: &str) -> Option<(String, &'static str)> {
+        let guard = self.bundled_lookup.read();
+        guard.as_ref().and_then(|f| f(file_path, file_name))
+    }
+
+    /// Updates the live loaded bot name & config in-place during `CmdLoadBot` / `CmdReturn`
+    /// without stopping execution.
+    pub fn sync_active_sub_bot(&self, name: String, config: BotConfig) {
+        *self.loaded_name.write() = name;
         *self.config.write() = config;
     }
 
@@ -386,6 +428,8 @@ impl BotRunner {
                 let mut vars = BotVars::default();
                 let mut skill_cursor = 0usize;
                 let mut active_skill_set = String::new();
+                let mut call_stack: Vec<BotCallFrame> = Vec::new();
+                let mut current_bot_dir = bot.runner.loaded_dir();
 
                 bot.options.activate_for_bot(&config);
 
@@ -517,6 +561,8 @@ impl BotRunner {
                             vars: &mut vars,
                             skill_cursor: &mut skill_cursor,
                             active_skill_set: &mut active_skill_set,
+                            call_stack: &mut call_stack,
+                            current_bot_dir: &mut current_bot_dir,
                             running: &running,
                             username: bot.player_snapshot().username,
                         };

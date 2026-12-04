@@ -420,6 +420,7 @@ impl Bot {
             cfg.commands.len(),
             cfg.drops.len()
         ));
+        self.runner.set_loaded_path(None);
         self.runner.load_config(display_name, cfg);
         Ok(())
     }
@@ -430,7 +431,9 @@ impl Bot {
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("bot.gbot");
-        self.load_gbot_str(name, &raw)
+        self.load_gbot_str(name, &raw)?;
+        self.runner.set_loaded_path(Some(path));
+        Ok(())
     }
 
     pub fn save_gbot_file(&self, path: &std::path::Path) -> Result<(), String> {

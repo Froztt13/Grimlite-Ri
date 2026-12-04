@@ -5,6 +5,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use std::fmt;
+use std::path::{Path, PathBuf};
 
 /// Deserializes either a plain JSON array `[...]` or Newtonsoft.Json `{ "$values": [...] }`.
 fn deserialize_net_list<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
@@ -584,6 +585,13 @@ pub enum BotCommand {
     LoadMap {
         swf: String,
     },
+    LoadBot {
+        bot_file_name: String,
+        bot_file_path: String,
+        pass_drop_list: bool,
+        pass_skill_preset: bool,
+    },
+    Return,
     SpecialHandler {
         zone: String,
         mode: SpecialMode,
@@ -894,6 +902,21 @@ impl BotCommand {
                 "$type": "Grimoire.Botting.Commands.Misc.CmdLoadMap, Grimoire",
                 "Swf": swf,
             }),
+            Self::LoadBot {
+                bot_file_name,
+                bot_file_path,
+                pass_drop_list,
+                pass_skill_preset,
+            } => json!({
+                "$type": "Grimoire.Botting.Commands.Misc.CmdLoadBot, Grimoire",
+                "BotFileName": bot_file_name,
+                "BotFilePath": bot_file_path,
+                "PassDropList": pass_drop_list,
+                "PassSkillPreset": pass_skill_preset,
+            }),
+            Self::Return => json!({
+                "$type": "Grimoire.Botting.Commands.Misc.CmdReturn, Grimoire",
+            }),
             Self::SpecialHandler { zone, mode } => json!({
                 "$type": "Grimoire.Botting.Commands.Misc.CmdSpecialHandler, Grimoire",
                 "Zone": zone,
@@ -1103,6 +1126,19 @@ impl fmt::Display for BotCommand {
                 write!(f, "Send {kind}: {message}")
             }
             Self::LoadMap { swf } => write!(f, "Load map: {swf}"),
+            Self::LoadBot {
+                bot_file_name,
+                bot_file_path,
+                ..
+            } => {
+                let label = if !bot_file_name.trim().is_empty() {
+                    bot_file_name.trim()
+                } else {
+                    bot_file_path.trim()
+                };
+                write!(f, "Load bot: {label}")
+            }
+            Self::Return => write!(f, "Return"),
             Self::SpecialHandler { zone, mode } => {
                 let prefix = match mode {
                     SpecialMode::Start => "Special Start",
@@ -1400,6 +1436,13 @@ impl<'de> Deserialize<'de> for BotCommand {
             "CmdLoadMap" => Self::LoadMap {
                 swf: str_field(&v, &["Swf", "Map", "File"]),
             },
+            "CmdLoadBot" => Self::LoadBot {
+                bot_file_name: str_field(&v, &["BotFileName", "FileName"]),
+                bot_file_path: str_field(&v, &["BotFilePath", "FilePath"]),
+                pass_drop_list: bool_field(&v, &["PassDropList"], true),
+                pass_skill_preset: bool_field(&v, &["PassSkillPreset"], false),
+            },
+            "CmdReturn" => Self::Return,
             "CmdSpecialHandler" => Self::SpecialHandler {
                 zone: str_field(&v, &["Zone"]),
                 mode: match int_field(&v, &["Mode"], 0) {
@@ -1520,6 +1563,182 @@ fn parse_statement_kind(name: &str) -> Option<StatementKind> {
         "CmdUpdateVar" => S::UpdateVar,
         _ => return None,
     })
+}
+
+/// Path to the persisted custom Bots folder location (shared across Desktop and Android).
+pub fn bots_folder_config_path() -> PathBuf {
+    crate::options::app_data_dir().join("bots_folder.txt")
+}
+
+/// Persistent sandboxed mirror of a user-picked Bots folder (`app_data_dir/custom_bots`),
+/// used on Android SAF and macOS App Sandbox where direct picker URIs/paths expire.
+pub fn custom_bots_mirror_dir() -> PathBuf {
+    crate::options::app_data_dir().join("custom_bots")
+}
+
+/// Loads the user-configured Bots folder if it still exists on disk.
+pub fn load_saved_bots_folder() -> Option<PathBuf> {
+    let raw = std::fs::read_to_string(bots_folder_config_path()).ok()?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let path = PathBuf::from(trimmed);
+    path.is_dir().then_some(path)
+}
+
+/// Detects bundled/adjacent `bots/` folders across Windows, macOS (`.app`), and Android.
+pub fn detect_default_bots_folder() -> Option<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(exe_dir) = exe.parent()
+    {
+        // Windows / Linux release zip: bots/ next to executable
+        candidates.push(exe_dir.join("bots"));
+        // macOS .app bundle: Contents/Resources/bots and bots/ next to Grimlite Ri.app
+        if let Some(contents_dir) = exe_dir.parent() {
+            candidates.push(contents_dir.join("Resources").join("bots"));
+            if let Some(app_dir) = contents_dir.parent()
+                && let Some(bundle_parent) = app_dir.parent()
+            {
+                candidates.push(bundle_parent.join("bots"));
+            }
+        }
+    }
+    candidates.push(PathBuf::from("bots"));
+    candidates.push(crate::options::app_data_dir().join("bots"));
+
+    candidates.into_iter().find(|p| p.is_dir())
+}
+
+/// Normalizes a `.gbot` relative path across OS conventions (`\` -> `/`, trims `./` & `../`).
+pub fn normalize_gbot_rel_path(raw: &str) -> String {
+    let replaced = raw.trim().replace('\\', "/");
+    let mut parts: Vec<&str> = Vec::new();
+    for seg in replaced.split('/') {
+        let s = seg.trim();
+        if s.is_empty() || s == "." {
+            continue;
+        }
+        if s == ".." {
+            parts.pop();
+            continue;
+        }
+        // Strip Windows drive prefix (e.g. `C:`) when trying relative lookup on non-Windows OS
+        if parts.is_empty() && s.len() == 2 && s.as_bytes()[1] == b':' {
+            continue;
+        }
+        parts.push(s);
+    }
+    parts.join("/")
+}
+
+/// Generates candidate relative paths by stripping Grimlite-Li `Bots/` root prefixes.
+pub fn gbot_relative_candidates(raw: &str) -> Vec<String> {
+    let norm = normalize_gbot_rel_path(raw);
+    if norm.is_empty() {
+        return Vec::new();
+    }
+    let mut out = vec![norm.clone()];
+    let lower = norm.to_ascii_lowercase();
+    if let Some(rest) = lower.strip_prefix("bots/") {
+        let idx = norm.len() - rest.len();
+        out.push(norm[idx..].to_string());
+    } else if let Some(pos) = lower.find("/bots/") {
+        out.push(norm[pos + "/bots/".len()..].to_string());
+    }
+    out
+}
+
+/// Resolves a sub-bot path for `CmdLoadBot` across Windows, macOS, and Android.
+pub fn resolve_gbot_path(
+    file_path: &str,
+    file_name: &str,
+    current_bot_dir: Option<&Path>,
+) -> Option<PathBuf> {
+    let trimmed = file_path.trim();
+    if !trimmed.is_empty() {
+        let direct = PathBuf::from(trimmed);
+        if direct.is_file() {
+            return Some(direct);
+        }
+        let slash_norm = PathBuf::from(trimmed.replace('\\', "/"));
+        if slash_norm.is_file() {
+            return Some(slash_norm);
+        }
+    }
+
+    let mut roots: Vec<PathBuf> = Vec::new();
+    if let Some(dir) = current_bot_dir {
+        roots.push(dir.to_path_buf());
+        if let Some(parent) = dir.parent() {
+            roots.push(parent.to_path_buf());
+        }
+    }
+    if let Some(saved) = load_saved_bots_folder() {
+        roots.push(saved);
+    }
+    let mirror = custom_bots_mirror_dir();
+    if mirror.is_dir() {
+        roots.push(mirror);
+    }
+    if let Some(default_dir) = detect_default_bots_folder() {
+        roots.push(default_dir);
+    }
+
+    let rel_candidates = gbot_relative_candidates(trimmed);
+    for root in &roots {
+        for rel in &rel_candidates {
+            let candidate = root.join(rel);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+
+    // Fallback: match by filename anywhere inside known bot roots (handles foreign PC paths).
+    let target_name = if !file_name.trim().is_empty() {
+        Path::new(file_name.trim())
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(file_name.trim())
+            .to_string()
+    } else {
+        let norm = trimmed.replace('\\', "/");
+        norm.rsplit('/').next().unwrap_or("").trim().to_string()
+    };
+    if target_name.is_empty() {
+        return None;
+    }
+    for root in &roots {
+        if let Some(found) = find_file_case_insensitive(root, &target_name) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn find_file_case_insensitive(dir: &Path, target_name: &str) -> Option<PathBuf> {
+    let entries = std::fs::read_dir(dir).ok()?;
+    let mut dirs = Vec::new();
+    for entry in entries.filter_map(Result::ok) {
+        let path = entry.path();
+        if path.is_dir() {
+            dirs.push(path);
+        } else if path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.eq_ignore_ascii_case(target_name))
+        {
+            return Some(path);
+        }
+    }
+    for sub in dirs {
+        if let Some(found) = find_file_case_insensitive(&sub, target_name) {
+            return Some(found);
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -1693,5 +1912,57 @@ mod tests {
         let serialized = cfg.to_gbot_json().expect("serialize boosts");
         let reparsed = BotConfig::from_gbot_json(&serialized).expect("reparse boosts");
         assert_eq!(reparsed.boosts, cfg.boosts);
+    }
+
+    #[test]
+    fn parses_and_serializes_load_bot_and_return() {
+        let sample = r#"{
+            "$type": "Grimoire.Botting.Configuration, Grimoire",
+            "Commands": {
+                "$type": "System.Collections.Generic.List`1[[Grimoire.Botting.IBotCommand, Grimoire]], mscorlib",
+                "$values": [
+                    {
+                        "$type": "Grimoire.Botting.Commands.Misc.CmdLoadBot, Grimoire",
+                        "BotFileName": "06 - The lovers embrace.gbot",
+                        "BotFilePath": "Bots\\Arcana\\06 - The lovers embrace.gbot",
+                        "PassDropList": true,
+                        "PassSkillPreset": true
+                    },
+                    {
+                        "$type": "Grimoire.Botting.Commands.Misc.CmdReturn, Grimoire"
+                    }
+                ]
+            }
+        }"#;
+        let cfg = BotConfig::from_gbot_json(sample).expect("parse load bot and return");
+        assert_eq!(cfg.commands.len(), 2);
+        assert!(matches!(
+            &cfg.commands[0],
+            BotCommand::LoadBot {
+                bot_file_name,
+                bot_file_path,
+                pass_drop_list: true,
+                pass_skill_preset: true,
+            } if bot_file_name == "06 - The lovers embrace.gbot"
+                && bot_file_path == "Bots\\Arcana\\06 - The lovers embrace.gbot"
+        ));
+        assert!(matches!(cfg.commands[1], BotCommand::Return));
+
+        let serialized = cfg.to_gbot_json().expect("serialize load bot and return");
+        let reparsed = BotConfig::from_gbot_json(&serialized).expect("reparse load bot");
+        assert_eq!(reparsed.commands.len(), 2);
+        assert!(matches!(reparsed.commands[1], BotCommand::Return));
+    }
+
+    #[test]
+    fn resolves_windows_style_gbot_paths_cross_platform() {
+        let cands = gbot_relative_candidates(r"..\Bots\Arcana\06 - Sub.gbot");
+        assert_eq!(
+            cands,
+            vec![
+                "Bots/Arcana/06 - Sub.gbot".to_string(),
+                "Arcana/06 - Sub.gbot".to_string(),
+            ]
+        );
     }
 }
