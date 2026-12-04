@@ -1142,6 +1142,85 @@ fn rail_divider(ui: &mut Ui) {
     );
 }
 
+#[derive(Clone)]
+struct MobileMenuIcons {
+    accounts: egui::TextureHandle,
+    quick: egui::TextureHandle,
+    bot: egui::TextureHandle,
+    tools: egui::TextureHandle,
+    plugins: egui::TextureHandle,
+    options: egui::TextureHandle,
+    maid: egui::TextureHandle,
+}
+
+fn load_png_icon(ctx: &Context, name: &str, bytes: &[u8]) -> egui::TextureHandle {
+    let rgba = match image::load_from_memory(bytes) {
+        Ok(img) => img.to_rgba8(),
+        Err(_) => image::RgbaImage::new(1, 1),
+    };
+    let size = [rgba.width() as usize, rgba.height() as usize];
+    let color_img = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
+    ctx.load_texture(name, color_img, egui::TextureOptions::LINEAR)
+}
+
+fn mobile_icon_texture(ctx: &Context, icon: MobileIcon) -> Option<egui::TextureId> {
+    let key = egui::Id::new("grimlite_mobile_menu_icons");
+    let icons = ctx
+        .data(|d| d.get_temp::<MobileMenuIcons>(key))
+        .unwrap_or_else(|| {
+            let loaded = MobileMenuIcons {
+                accounts: load_png_icon(
+                    ctx,
+                    "mobile_icon_accounts",
+                    include_bytes!("../assets/users.png"),
+                ),
+                quick: load_png_icon(
+                    ctx,
+                    "mobile_icon_quick",
+                    include_bytes!("../assets/quick_menu.png"),
+                ),
+                bot: load_png_icon(
+                    ctx,
+                    "mobile_icon_bot",
+                    include_bytes!("../assets/bot_manager.png"),
+                ),
+                tools: load_png_icon(
+                    ctx,
+                    "mobile_icon_tools",
+                    include_bytes!("../assets/tools.png"),
+                ),
+                plugins: load_png_icon(
+                    ctx,
+                    "mobile_icon_plugins",
+                    include_bytes!("../assets/plugins.png"),
+                ),
+                options: load_png_icon(
+                    ctx,
+                    "mobile_icon_options",
+                    include_bytes!("../assets/options.png"),
+                ),
+                maid: load_png_icon(
+                    ctx,
+                    "mobile_icon_maid",
+                    include_bytes!("../assets/maid.png"),
+                ),
+            };
+            ctx.data_mut(|d| d.insert_temp(key, loaded.clone()));
+            loaded
+        });
+
+    match icon {
+        MobileIcon::Accounts => Some(icons.accounts.id()),
+        MobileIcon::Quick => Some(icons.quick.id()),
+        MobileIcon::Bot => Some(icons.bot.id()),
+        MobileIcon::Tools => Some(icons.tools.id()),
+        MobileIcon::Plugins => Some(icons.plugins.id()),
+        MobileIcon::Sliders => Some(icons.options.id()),
+        MobileIcon::Maid => Some(icons.maid.id()),
+        MobileIcon::CollapseLeft => None,
+    }
+}
+
 fn rail_icon_button(
     ui: &mut Ui,
     icon: MobileIcon,
@@ -1184,6 +1263,7 @@ fn rail_icon_button(
         }
     };
 
+    let icon_tex = mobile_icon_texture(ui.ctx(), icon);
     let painter = ui.painter();
     painter.rect(rect, CornerRadius::same(10), fill, stroke, StrokeKind::Inside);
 
@@ -1201,15 +1281,18 @@ fn rail_icon_button(
         painter.rect_filled(pill, CornerRadius::same(2), Palette::ACCENT_BRAND);
     }
 
-    paint_mobile_icon(
-        painter,
-        icon,
-        pos2(rect.center().x, rect.top() + 14.5),
-        1.14,
-        ink,
-        accent,
-        fill,
-    );
+    let icon_center = pos2(rect.center().x, rect.top() + 14.5);
+    if let Some(tex_id) = icon_tex {
+        let img_rect = Rect::from_center_size(icon_center, vec2(20.0, 20.0));
+        painter.image(
+            tex_id,
+            img_rect,
+            Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+            Color32::WHITE,
+        );
+    } else {
+        paint_mobile_icon(painter, icon, icon_center, 1.14, ink, accent, fill);
+    }
 
     painter.text(
         pos2(rect.center().x, rect.bottom() - 8.5),
