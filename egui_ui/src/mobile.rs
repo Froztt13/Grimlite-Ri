@@ -942,62 +942,81 @@ impl GrimliteUi {
                     ui.add_space(4.0);
                     ui.spacing_mut().item_spacing.y = 3.0;
 
-                    if flyout_menu_row(ui, "Fast Travel", self.tools.travels.open).clicked() {
-                        self.tools.travels.open = !self.tools.travels.open;
-                        close_flyout = true;
-                    }
-                    if flyout_menu_row(ui, "Loader / Grabber", self.tools.loaders.open).clicked() {
-                        self.tools.loaders.open = !self.tools.loaders.open;
-                        close_flyout = true;
-                    }
-                    if flyout_menu_row(ui, "Hotkeys", self.tools.hotkeys.open).clicked() {
-                        self.tools.hotkeys.open = !self.tools.hotkeys.open;
-                        close_flyout = true;
-                    }
-                    if flyout_menu_row(ui, "Floating Keys", self.tools.floating_keys.open).clicked()
-                    {
-                        self.tools.floating_keys.open = !self.tools.floating_keys.open;
-                        close_flyout = true;
-                    }
-                    if flyout_menu_row(ui, "Cosmetics", self.tools.cosmetics.open).clicked() {
-                        self.tools.cosmetics.open = !self.tools.cosmetics.open;
-                        close_flyout = true;
-                    }
-                    if flyout_menu_row(ui, "Smart Combat", self.tools.smart_combat.open).clicked() {
-                        self.tools.smart_combat.open = !self.tools.smart_combat.open;
-                        close_flyout = true;
-                    }
-                    if flyout_menu_row(ui, "Logs", self.tools.logs.open).clicked() {
-                        self.tools.logs.toggle();
-                        close_flyout = true;
-                    }
-                    ui.separator();
-                    if flyout_menu_row(ui, "Packet Logger", self.tools.packets.show_logger)
-                        .clicked()
-                    {
-                        self.tools.packets.show_logger = !self.tools.packets.show_logger;
-                        close_flyout = true;
-                    }
-                    if flyout_menu_row(
-                        ui,
-                        "Packet Spammer & Sender",
-                        self.tools.packets.show_spammer,
-                    )
-                    .clicked()
-                    {
-                        self.tools.packets.show_spammer = !self.tools.packets.show_spammer;
-                        close_flyout = true;
-                    }
-                    if flyout_menu_row(
-                        ui,
-                        "Packet Tamperer / Interceptor",
-                        self.tools.packets.show_tamperer,
-                    )
-                    .clicked()
-                    {
-                        self.tools.packets.show_tamperer = !self.tools.packets.show_tamperer;
-                        close_flyout = true;
-                    }
+                    let max_scroll_h = (ui.ctx().content_rect().height() - 64.0).max(160.0);
+                    egui::ScrollArea::vertical()
+                        .id_salt("mobile_tools_flyout_scroll")
+                        .max_height(max_scroll_h)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            if flyout_menu_row(ui, "Fast Travel", self.tools.travels.open).clicked()
+                            {
+                                self.tools.travels.open = !self.tools.travels.open;
+                                close_flyout = true;
+                            }
+                            if flyout_menu_row(ui, "Loader / Grabber", self.tools.loaders.open)
+                                .clicked()
+                            {
+                                self.tools.loaders.open = !self.tools.loaders.open;
+                                close_flyout = true;
+                            }
+                            if flyout_menu_row(ui, "Hotkeys", self.tools.hotkeys.open).clicked() {
+                                self.tools.hotkeys.open = !self.tools.hotkeys.open;
+                                close_flyout = true;
+                            }
+                            if flyout_menu_row(
+                                ui,
+                                "Floating Keys",
+                                self.tools.floating_keys.open,
+                            )
+                            .clicked()
+                            {
+                                self.tools.floating_keys.open = !self.tools.floating_keys.open;
+                                close_flyout = true;
+                            }
+                            if flyout_menu_row(ui, "Cosmetics", self.tools.cosmetics.open).clicked()
+                            {
+                                self.tools.cosmetics.open = !self.tools.cosmetics.open;
+                                close_flyout = true;
+                            }
+                            if flyout_menu_row(ui, "Smart Combat", self.tools.smart_combat.open)
+                                .clicked()
+                            {
+                                self.tools.smart_combat.open = !self.tools.smart_combat.open;
+                                close_flyout = true;
+                            }
+                            if flyout_menu_row(ui, "Logs", self.tools.logs.open).clicked() {
+                                self.tools.logs.toggle();
+                                close_flyout = true;
+                            }
+                            ui.separator();
+                            if flyout_menu_row(ui, "Packet Logger", self.tools.packets.show_logger)
+                                .clicked()
+                            {
+                                self.tools.packets.show_logger = !self.tools.packets.show_logger;
+                                close_flyout = true;
+                            }
+                            if flyout_menu_row(
+                                ui,
+                                "Packet Spammer & Sender",
+                                self.tools.packets.show_spammer,
+                            )
+                            .clicked()
+                            {
+                                self.tools.packets.show_spammer = !self.tools.packets.show_spammer;
+                                close_flyout = true;
+                            }
+                            if flyout_menu_row(
+                                ui,
+                                "Packet Tamperer / Interceptor",
+                                self.tools.packets.show_tamperer,
+                            )
+                            .clicked()
+                            {
+                                self.tools.packets.show_tamperer =
+                                    !self.tools.packets.show_tamperer;
+                                close_flyout = true;
+                            }
+                        });
                 }
 
                 MobileFlyout::Plugins => {
