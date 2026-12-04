@@ -436,14 +436,26 @@ pub fn dropdown_with_height<R>(
 
         // `ComboBox::width` in egui 0.36 sets the outer button width directly; subtract 1px margin
         // so it aligns cleanly with TextEdit/Button rows without overflowing container width.
-        let inner_w = (width - 1.0).max(24.0);
-        let mut cb = ComboBox::from_id_salt(id_salt)
-            .selected_text(selected_text)
-            .width(inner_w);
-        if let Some(h) = popup_height {
-            cb = cb.height(h);
-        }
-        cb.show_ui(ui, menu_contents)
+        let desired_w = width.max(24.0);
+        let row_h = ui.spacing().interact_size.y;
+        ui.allocate_ui_with_layout(
+            egui::vec2(desired_w, row_h),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.set_min_width(desired_w);
+                ui.set_max_width(desired_w);
+                let inner_w = (desired_w - 1.0).max(24.0);
+                let mut cb = ComboBox::from_id_salt(id_salt)
+                    .selected_text(selected_text)
+                    .width(inner_w)
+                    .truncate();
+                if let Some(h) = popup_height {
+                    cb = cb.height(h);
+                }
+                cb.show_ui(ui, menu_contents)
+            },
+        )
+        .inner
     })
     .inner
 }
