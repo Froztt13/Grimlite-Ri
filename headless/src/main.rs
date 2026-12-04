@@ -538,6 +538,7 @@ impl Drop for HeadlessApp {
     fn drop(&mut self) {
         for sess in self.sessions.values_mut() {
             sess.stop();
+            sess.bot.plugins.unload_all();
         }
     }
 }
@@ -1785,6 +1786,7 @@ impl eframe::App for HeadlessApp {
                             {
                                 if let Some(mut sess) = self.sessions.remove(&target_id) {
                                     sess.stop();
+                                    sess.bot.plugins.unload_all();
                                 }
                                 if self.active_session.as_deref() == Some(target_id.as_str()) {
                                     self.active_session = self.sessions.keys().next().cloned();

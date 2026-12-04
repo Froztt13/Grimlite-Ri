@@ -63,7 +63,11 @@ impl<E: std::error::Error + 'static> FutureSpawner<E> for Executor {
         };
         let sender = self.sender.clone();
         let schedule = move |task| {
-            let _ = sender.send(EngineEvent::TaskPoll(task));
+            if let Err(err) = sender.send(EngineEvent::TaskPoll(task)) {
+                // `spawn_local` Runnables panic if dropped on another thread (e.g. a Tokio I/O
+                // worker waking a socket/HTTP future after this headless tab's engine exited).
+                std::mem::forget(err);
+            }
         };
         let (runnable, task) = async_task::spawn_local(future, schedule);
         task.detach();
