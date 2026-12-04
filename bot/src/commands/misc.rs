@@ -252,19 +252,145 @@ fn replace_param_token(input: &str, prefix: &str, lookup: impl Fn(&str) -> Strin
     result
 }
 
-/// Plays a short alert sound (macOS system sound with terminal bell fallback).
+const ALERT_BEEP_WAV: &[u8] = include_bytes!("../../assets/beep.wav");
+
+/// Plays the embedded `beep.wav` alert sound cross-platform (macOS, Windows, Linux, Android)
+/// via `cpal`, falling back to terminal bell `\x07` if no audio output device is available.
 fn play_alert_sound() {
-    #[cfg(target_os = "macos")]
-    {
-        if std::process::Command::new("afplay")
-            .arg("/System/Library/Sounds/Ping.aiff")
-            .spawn()
-            .is_ok()
-        {
-            return;
-        }
+    std::thread::Builder::new()
+        .name("grimlite-beep".into())
+        .spawn(|| {
+            if !play_wav_cpal(ALERT_BEEP_WAV) {
+                print!("\x07");
+            }
+        })
+        .ok();
+}
+
+fn parse_pcm16_mono_wav(bytes: &[u8]) -> Option<(u32, Vec<f32>)> {
+    if bytes.len() < 44 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+        return None;
     }
-    print!("\x07");
+    let sample_rate = u32::from_le_bytes(bytes[24..28].try_into().ok()?);
+    let bits_per_sample = u16::from_le_bytes(bytes[34..36].try_into().ok()?);
+    if sample_rate == 0 || bits_per_sample != 16 {
+        return None;
+    }
+    let samples = bytes[44..]
+        .chunks_exact(2)
+        .map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0)
+        .collect();
+    Some((sample_rate, samples))
+}
+
+fn play_wav_cpal(wav_bytes: &[u8]) -> bool {
+    use cpal::SampleFormat;
+    use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let Some((src_rate, samples)) = parse_pcm16_mono_wav(wav_bytes) else {
+        return false;
+    };
+    if samples.is_empty() {
+        return false;
+    }
+
+    let host = cpal::default_host();
+    let Some(device) = host.default_output_device() else {
+        return false;
+    };
+    let Ok(supported) = device.default_output_config() else {
+        return false;
+    };
+
+    let sample_format = supported.sample_format();
+    let config: cpal::StreamConfig = supported.into();
+    let dst_rate = config.sample_rate.0.max(1);
+    let channels = config.channels as usize;
+    let total_dst_frames = ((samples.len() as u64 * dst_rate as u64) / src_rate as u64) as usize;
+    if total_dst_frames == 0 || channels == 0 {
+        return false;
+    }
+
+    let cursor = Arc::new(AtomicUsize::new(0));
+    let samples = Arc::new(samples);
+
+    let sample_at = move |samples: &[f32], frame: usize| -> f32 {
+        if frame >= total_dst_frames {
+            return 0.0;
+        }
+        let src_pos = (frame as f64 * src_rate as f64) / dst_rate as f64;
+        let idx = src_pos as usize;
+        let frac = (src_pos - idx as f64) as f32;
+        let s0 = samples.get(idx).copied().unwrap_or(0.0);
+        let s1 = samples.get(idx + 1).copied().unwrap_or(s0);
+        s0 + (s1 - s0) * frac
+    };
+
+    let stream = match sample_format {
+        SampleFormat::F32 => {
+            let cur = Arc::clone(&cursor);
+            let samp = Arc::clone(&samples);
+            device.build_output_stream(
+                &config,
+                move |out: &mut [f32], _| {
+                    let start = cur.fetch_add(out.len() / channels, Ordering::Relaxed);
+                    for (f, frame) in out.chunks_mut(channels).enumerate() {
+                        let v = sample_at(&samp, start + f);
+                        frame.fill(v);
+                    }
+                },
+                |_| {},
+                None,
+            )
+        }
+        SampleFormat::I16 => {
+            let cur = Arc::clone(&cursor);
+            let samp = Arc::clone(&samples);
+            device.build_output_stream(
+                &config,
+                move |out: &mut [i16], _| {
+                    let start = cur.fetch_add(out.len() / channels, Ordering::Relaxed);
+                    for (f, frame) in out.chunks_mut(channels).enumerate() {
+                        let v = (sample_at(&samp, start + f).clamp(-1.0, 1.0) * 32767.0) as i16;
+                        frame.fill(v);
+                    }
+                },
+                |_| {},
+                None,
+            )
+        }
+        SampleFormat::U16 => {
+            let cur = Arc::clone(&cursor);
+            let samp = Arc::clone(&samples);
+            device.build_output_stream(
+                &config,
+                move |out: &mut [u16], _| {
+                    let start = cur.fetch_add(out.len() / channels, Ordering::Relaxed);
+                    for (f, frame) in out.chunks_mut(channels).enumerate() {
+                        let v = ((sample_at(&samp, start + f).clamp(-1.0, 1.0) * 0.5 + 0.5)
+                            * 65535.0) as u16;
+                        frame.fill(v);
+                    }
+                },
+                |_| {},
+                None,
+            )
+        }
+        _ => return false,
+    };
+
+    let Ok(stream) = stream else {
+        return false;
+    };
+    if stream.play().is_err() {
+        return false;
+    }
+
+    let duration_ms = ((samples.len() as u64 * 1000) / src_rate as u64).max(50) + 40;
+    std::thread::sleep(std::time::Duration::from_millis(duration_ms));
+    true
 }
 
 /// Resolves Grimlite-Li packet placeholders: `{ROOM_ID}`, `{ROOM_NUMBER}`, `PLAYERNAME`, `{GETMAP}`.
