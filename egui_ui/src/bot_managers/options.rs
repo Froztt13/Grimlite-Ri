@@ -65,6 +65,142 @@ impl BotManagerWindow {
             });
 
             cols[0].add_space(6.0);
+            group_box(&mut cols[0], "Boosts", |ui| {
+                let available_boosts = self
+                    .boosts_cache
+                    .lock()
+                    .map(|g| g.clone())
+                    .unwrap_or_default();
+                if self.boost_selected_idx >= available_boosts.len() {
+                    self.boost_selected_idx = 0;
+                }
+                let selected_label = available_boosts
+                    .get(self.boost_selected_idx)
+                    .map_or("Select boost...", |b| b.name.as_str());
+
+                ui.horizontal(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let spacing = ui.spacing().item_spacing.x;
+                        let can_add = available_boosts.get(self.boost_selected_idx).is_some();
+                        if ui
+                            .add_enabled_ui(can_add, |ui| {
+                                theme::primary_button(ui, "+ Add", [46.0, 22.0])
+                            })
+                            .inner
+                            .clicked()
+                            && let Some(item) = available_boosts.get(self.boost_selected_idx)
+                            && !cfg
+                                .boosts
+                                .iter()
+                                .any(|b| b.id == item.id && b.name.eq_ignore_ascii_case(&item.name))
+                        {
+                            cfg.boosts.push(item.clone());
+                            dirty = true;
+                        }
+
+                        if ui
+                            .add_sized([24.0, 22.0], egui::Button::new("↻"))
+                            .on_hover_text("Refresh ServerUse boosts from inventory")
+                            .clicked()
+                        {
+                            self.refresh_inventory_boosts();
+                        }
+
+                        let cb_w = (ui.available_width() - spacing * 0.5).floor().max(40.0);
+                        let resp = theme::dropdown(
+                            ui,
+                            "bot_opt_boost_cb",
+                            selected_label,
+                            cb_w,
+                            |ui| {
+                                if available_boosts.is_empty() {
+                                    ui.label(
+                                        RichText::new("Click ↻ to load inventory boosts")
+                                            .small()
+                                            .weak(),
+                                    );
+                                }
+                                for (idx, item) in available_boosts.iter().enumerate() {
+                                    ui.selectable_value(
+                                        &mut self.boost_selected_idx,
+                                        idx,
+                                        &item.name,
+                                    );
+                                }
+                            },
+                        );
+                        if available_boosts.get(self.boost_selected_idx).is_some() {
+                            resp.response.clone().on_hover_text(selected_label);
+                        }
+                        if resp.response.clicked() && available_boosts.is_empty() {
+                            self.refresh_inventory_boosts();
+                        }
+                    });
+                });
+
+                ui.add_space(4.0);
+                if cfg.boosts.is_empty() {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new("No boosts configured. Checks on start & every 10s.")
+                                .small()
+                                .color(theme::Palette::TEXT_MUTED),
+                        )
+                        .wrap(),
+                    );
+                } else {
+                    let mut remove_idx: Option<usize> = None;
+                    egui::ScrollArea::vertical()
+                        .id_salt("bot_opt_boosts_list")
+                        .max_height(88.0)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            for (idx, boost) in cfg.boosts.iter().enumerate() {
+                                ui.horizontal(|ui| {
+                                    let row_w = (ui.available_width() - 26.0).max(40.0);
+                                    ui.add_sized(
+                                        [row_w, 18.0],
+                                        egui::Label::new(
+                                            RichText::new(format!("• {} ({})", boost.name, boost.id))
+                                                .small(),
+                                        )
+                                        .truncate(),
+                                    );
+                                    if ui
+                                        .add_sized([20.0, 18.0], egui::Button::new("×"))
+                                        .on_hover_text("Remove boost")
+                                        .clicked()
+                                    {
+                                        remove_idx = Some(idx);
+                                    }
+                                });
+                            }
+                        });
+                    if let Some(idx) = remove_idx {
+                        cfg.boosts.remove(idx);
+                        dirty = true;
+                    }
+                    ui.add_space(2.0);
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("Checks on start & every 10s")
+                                .small()
+                                .color(theme::Palette::TEXT_MUTED),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .add_sized([46.0, 18.0], egui::Button::new("Clear"))
+                                .clicked()
+                            {
+                                cfg.boosts.clear();
+                                dirty = true;
+                            }
+                        });
+                    });
+                }
+            });
+
+            cols[0].add_space(6.0);
             group_box(&mut cols[0], "Bot Behavior", |ui| {
                 ui.horizontal(|ui| {
                     ui.label("Bot");

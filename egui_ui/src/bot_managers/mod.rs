@@ -20,11 +20,11 @@ use crate::show_detached_window_sized_ex;
 use crate::theme;
 use egui::{Context, ScrollArea, Ui};
 use grimlite_bot::Bot;
-use grimlite_bot::gbot::{BotCommand, QuestEntry, SkillEntry, StatementKind};
+use grimlite_bot::gbot::{BoostEntry, BotCommand, QuestEntry, SkillEntry, StatementKind};
 use grimlite_bot::handlers::SpecialZone;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 
 pub type FileDialogFn = Box<dyn Fn() -> Option<PathBuf> + Send + Sync>;
@@ -199,6 +199,10 @@ pub struct BotManagerWindow {
     temp_int_val: i32,
     index_val: i32,
     special_zone: SpecialZone,
+
+    // Boosts picker cache (populated async off the UI thread)
+    boosts_cache: Arc<Mutex<Vec<BoostEntry>>>,
+    boost_selected_idx: usize,
 }
 
 impl BotManagerWindow {
@@ -284,6 +288,8 @@ impl BotManagerWindow {
             temp_int_val: 0,
             index_val: 0,
             special_zone: SpecialZone::UltraDage,
+            boosts_cache: Arc::new(Mutex::new(Vec::new())),
+            boost_selected_idx: 0,
         }
     }
 
@@ -466,6 +472,22 @@ impl BotManagerWindow {
 
     pub fn notify_gbot_saved(&mut self, name: &str) {
         self.status = format!("Saved: {name}");
+    }
+
+    pub(super) fn refresh_inventory_boosts(&self) {
+        let bot = self.bot.clone();
+        let cache = self.boosts_cache.clone();
+        let _ = std::thread::Builder::new()
+            .name("bot-boosts-inv".into())
+            .spawn(move || {
+                let list = bot
+                    .flash()
+                    .map(|f| grimlite_bot::commands::item::list_inventory_boosts(&f))
+                    .unwrap_or_default();
+                if let Ok(mut guard) = cache.lock() {
+                    *guard = list;
+                }
+            });
     }
 }
 

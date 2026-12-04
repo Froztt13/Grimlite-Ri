@@ -78,6 +78,8 @@ pub struct BotConfig {
     #[serde(deserialize_with = "deserialize_net_list")]
     pub quests: Vec<QuestEntry>,
     #[serde(deserialize_with = "deserialize_net_list")]
+    pub boosts: Vec<BoostEntry>,
+    #[serde(deserialize_with = "deserialize_net_list")]
     pub drops: Vec<String>,
     #[serde(deserialize_with = "deserialize_net_list")]
     pub items: Vec<String>,
@@ -132,6 +134,7 @@ impl Default for BotConfig {
             commands: Vec::new(),
             skills: Vec::new(),
             quests: Vec::new(),
+            boosts: Vec::new(),
             drops: Vec::new(),
             items: Vec::new(),
             skill_delay: 0,
@@ -209,6 +212,17 @@ impl BotConfig {
                 })
             })
             .collect();
+        let boosts: Vec<Value> = self
+            .boosts
+            .iter()
+            .map(|b| {
+                serde_json::json!({
+                    "$type": "Grimoire.Game.Data.InventoryItem, Grimoire",
+                    "ItemID": b.id,
+                    "sName": b.name,
+                })
+            })
+            .collect();
 
         let root = serde_json::json!({
             "$type": "Grimoire.Botting.Configuration, Grimoire",
@@ -225,6 +239,10 @@ impl BotConfig {
             "Quests": {
                 "$type": "System.Collections.Generic.List`1[[Grimoire.Game.Data.Quest, Grimoire]], mscorlib",
                 "$values": quests,
+            },
+            "Boosts": {
+                "$type": "System.Collections.Generic.List`1[[Grimoire.Game.Data.InventoryItem, Grimoire]], mscorlib",
+                "$values": boosts,
             },
             "Drops": {
                 "$type": "System.Collections.Generic.List`1[[System.String, mscorlib]], mscorlib",
@@ -294,6 +312,15 @@ pub struct QuestEntry {
     pub id: i32,
     pub item_id: Option<String>,
     pub safe_relogin: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BoostEntry {
+    #[serde(rename = "ItemID", alias = "Id", alias = "id")]
+    pub id: i32,
+    #[serde(rename = "sName", alias = "Name", alias = "name")]
+    pub name: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1625,5 +1652,46 @@ mod tests {
                 "missing parser mapping for {name}"
             );
         }
+    }
+
+    #[test]
+    fn parses_and_serializes_boosts() {
+        let sample = r#"{
+            "$type": "Grimoire.Botting.Configuration, Grimoire",
+            "Boosts": {
+                "$type": "System.Collections.Generic.List`1[[Grimoire.Game.Data.InventoryItem, Grimoire]], mscorlib",
+                "$values": [
+                    {
+                        "$type": "Grimoire.Game.Data.InventoryItem, Grimoire",
+                        "ItemID": 27555,
+                        "sName": "DAILY XP Boost! (1 hr)",
+                        "sType": "ServerUse"
+                    },
+                    {
+                        "$type": "Grimoire.Game.Data.InventoryItem, Grimoire",
+                        "ItemID": 27556,
+                        "sName": "Class Points Boost! (1 hr)"
+                    }
+                ]
+            }
+        }"#;
+        let cfg = BotConfig::from_gbot_json(sample).expect("parse boosts");
+        assert_eq!(
+            cfg.boosts,
+            vec![
+                BoostEntry {
+                    id: 27555,
+                    name: "DAILY XP Boost! (1 hr)".to_string(),
+                },
+                BoostEntry {
+                    id: 27556,
+                    name: "Class Points Boost! (1 hr)".to_string(),
+                },
+            ]
+        );
+
+        let serialized = cfg.to_gbot_json().expect("serialize boosts");
+        let reparsed = BotConfig::from_gbot_json(&serialized).expect("reparse boosts");
+        assert_eq!(reparsed.boosts, cfg.boosts);
     }
 }

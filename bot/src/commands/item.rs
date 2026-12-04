@@ -2,7 +2,7 @@
 //! (aligned with Grimlite-Li `Grimoire/Botting/Commands/Item/`).
 
 use super::CommandContext;
-use crate::gbot::BotCommand;
+use crate::gbot::{BoostEntry, BotCommand};
 use crate::host::FlashArg;
 
 pub fn execute(ctx: &mut CommandContext<'_>, cmd: &BotCommand) -> usize {
@@ -229,6 +229,152 @@ fn extract_item_id(item: &serde_json::Value) -> Option<String> {
     (!id.is_empty()).then_some(id)
 }
 
+fn parse_i64_value(val: &serde_json::Value) -> Option<i64> {
+    val.as_i64()
+        .or_else(|| val.as_f64().map(|f| f as i64))
+        .or_else(|| val.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
+}
+
+fn is_server_use_item(item: &serde_json::Value) -> bool {
+    item.get("sType")
+        .and_then(|v| v.as_str())
+        .is_some_and(|t| t.eq_ignore_ascii_case("ServerUse"))
+}
+
+fn parse_boost_entry(item: &serde_json::Value) -> Option<BoostEntry> {
+    if !is_server_use_item(item) {
+        return None;
+    }
+    let id = item.get("ItemID").and_then(parse_i64_value).and_then(|n| i32::try_from(n).ok())?;
+    let name = item.get("sName").and_then(|v| v.as_str())?.trim().to_string();
+    if id <= 0 || name.is_empty() {
+        return None;
+    }
+    Some(BoostEntry { id, name })
+}
+
+/// Lists all `ServerUse` boost items currently in `world.myAvatar.items`,
+/// matching Grimlite-Li's `Inventory.Items.Where(i => i.Category == "ServerUse")`.
+pub fn list_inventory_boosts(flash: &crate::flash::Flash) -> Vec<BoostEntry> {
+    let Ok(items) = flash.call_json::<Vec<serde_json::Value>>(
+        "getGameObject",
+        &[FlashArg::from("world.myAvatar.items")],
+    ) else {
+        return Vec::new();
+    };
+    let mut boosts: Vec<BoostEntry> = Vec::new();
+    for item in &items {
+        if let Some(entry) = parse_boost_entry(item)
+            && !boosts.iter().any(|b| b.id == entry.id)
+        {
+            boosts.push(entry);
+        }
+    }
+    boosts.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
+    boosts
+}
+
+/// Maps a boost name to its `world.myAvatar.objData` countdown field,
+/// matching Grimlite-Li's `Player.HasActiveBoost(string name)`.
+fn boost_objdata_field(boost_name: &str) -> Option<&'static str> {
+    let lower = boost_name.to_ascii_lowercase();
+    if lower.contains("gold") {
+        Some("iBoostG")
+    } else if lower.contains("class") {
+        Some("iBoostCP")
+    } else if lower.contains("rep") {
+        Some("iBoostRep")
+    } else if lower.contains("xp") || lower.contains("exp") {
+        Some("iBoostXP")
+    } else {
+        None
+    }
+}
+
+fn is_boost_active_in_obj(obj_data: &serde_json::Value, boost_name: &str) -> bool {
+    let Some(field) = boost_objdata_field(boost_name) else {
+        return false;
+    };
+    obj_data
+        .get(field)
+        .and_then(parse_i64_value)
+        .is_some_and(|secs| secs > 0)
+}
+
+/// Returns `true` when a boost matching `boost_name` currently has remaining time in
+/// `world.myAvatar.objData`.
+pub fn is_boost_active(flash: &crate::flash::Flash, boost_name: &str) -> bool {
+    let Ok(obj_data) = flash.call_json::<serde_json::Value>(
+        "getGameObject",
+        &[FlashArg::from("world.myAvatar.objData")],
+    ) else {
+        return false;
+    };
+    is_boost_active_in_obj(&obj_data, boost_name)
+}
+
+/// Checks each configured boost: if not active and present in inventory, activates it via
+/// `%xt%zm%serverUseItem%{room_id}%+%{item_id}%`.
+pub fn check_and_use_boosts(bot: &crate::Bot, boosts: &[BoostEntry]) {
+    if boosts.is_empty() {
+        return;
+    }
+    let Some(flash) = bot.flash() else {
+        return;
+    };
+    let room_id = bot.state.room_id();
+    if room_id <= 0 {
+        return;
+    }
+    let Ok(items) = flash.call_json::<Vec<serde_json::Value>>(
+        "getGameObject",
+        &[FlashArg::from("world.myAvatar.items")],
+    ) else {
+        return;
+    };
+    let obj_data = flash
+        .call_json::<serde_json::Value>(
+            "getGameObject",
+            &[FlashArg::from("world.myAvatar.objData")],
+        )
+        .unwrap_or(serde_json::Value::Null);
+
+    for boost in boosts {
+        if is_boost_active_in_obj(&obj_data, &boost.name) {
+            continue;
+        }
+        // Match by ItemID first when configured (> 0), else fall back to case-insensitive name.
+        let inv_item = items.iter().find(|it| {
+            if boost.id > 0 {
+                it.get("ItemID")
+                    .and_then(parse_i64_value)
+                    .is_some_and(|id| id == i64::from(boost.id))
+            } else {
+                it.get("sName")
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|n| n.eq_ignore_ascii_case(boost.name.trim()))
+            }
+        });
+        let Some(inv_item) = inv_item else {
+            continue;
+        };
+        let Some(item_id) = extract_item_id(inv_item) else {
+            continue;
+        };
+        let display_name = inv_item
+            .get("sName")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&boost.name);
+        let _ = bot
+            .capture
+            .send_to_server(&format!("%xt%zm%serverUseItem%{room_id}%+%{item_id}%"));
+        bot.logs
+            .push_debug(format!("[Bot] Activated boost: {display_name} (ID {item_id})"));
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+}
+
 /// Returns `true` when `item` has category `sType == "Item"` (consumable: potion, scroll, tonic, elixir),
 /// matching `Grimlite-Li` `CmdEquip.cs` (`item.Category == "Item"`).
 fn is_consumable_item(item: &serde_json::Value) -> bool {
@@ -285,5 +431,58 @@ pub fn equip_potion_by_name(flash: &crate::flash::Flash, item_name: &str) {
             ],
         );
         std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn maps_boost_names_to_objdata_fields() {
+        assert_eq!(boost_objdata_field("DAILY XP Boost! (1 hr)"), Some("iBoostXP"));
+        assert_eq!(boost_objdata_field("Experience Boost! (20 min)"), Some("iBoostXP"));
+        assert_eq!(boost_objdata_field("Gold Boost! (1 hr)"), Some("iBoostG"));
+        assert_eq!(boost_objdata_field("Class Points Boost! (1 hr)"), Some("iBoostCP"));
+        assert_eq!(boost_objdata_field("Reputation Boost! (1 hr)"), Some("iBoostRep"));
+        assert_eq!(boost_objdata_field("Rep Boost! (20 min)"), Some("iBoostRep"));
+        assert_eq!(boost_objdata_field("Treasure Potion"), None);
+    }
+
+    #[test]
+    fn detects_active_boost_from_objdata() {
+        let obj = json!({
+            "iBoostXP": 1200,
+            "iBoostG": "0",
+            "iBoostCP": 0,
+            "iBoostRep": "45"
+        });
+        assert!(is_boost_active_in_obj(&obj, "DAILY XP Boost! (1 hr)"));
+        assert!(!is_boost_active_in_obj(&obj, "Gold Boost! (1 hr)"));
+        assert!(!is_boost_active_in_obj(&obj, "Class Points Boost! (1 hr)"));
+        assert!(is_boost_active_in_obj(&obj, "Reputation Boost! (1 hr)"));
+    }
+
+    #[test]
+    fn parses_only_server_use_items_as_boosts() {
+        let xp = json!({
+            "ItemID": 27555,
+            "sName": "DAILY XP Boost! (1 hr)",
+            "sType": "ServerUse"
+        });
+        let potion = json!({
+            "ItemID": 1749,
+            "sName": "Fate Tonic",
+            "sType": "Item"
+        });
+        assert_eq!(
+            parse_boost_entry(&xp),
+            Some(BoostEntry {
+                id: 27555,
+                name: "DAILY XP Boost! (1 hr)".to_string(),
+            })
+        );
+        assert_eq!(parse_boost_entry(&potion), None);
     }
 }

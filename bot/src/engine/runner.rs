@@ -189,6 +189,10 @@ impl BotRunner {
         self.config.write().quests = quests;
     }
 
+    pub fn set_boosts(&self, boosts: Vec<crate::gbot::BoostEntry>) {
+        self.config.write().boosts = boosts;
+    }
+
     /// Mirrors live gameplay options edited in the standalone Game Options window into the
     /// runner's `BotConfig` so Bot Manager's Options tab stays in sync.
     pub fn sync_game_options_from_live(&self, opts: &crate::options::BotOptions) {
@@ -348,6 +352,26 @@ impl BotRunner {
                             handle_drops(&d_bot, &cfg);
                         }
                         sleep_interruptible(400, &d_running);
+                    }
+                });
+        }
+
+        // Spawn dedicated background Boost checker (checks on start and every 10s, matching Grimlite-Li).
+        {
+            let b_bot = Arc::clone(&bot);
+            let b_running = running.clone();
+            let b_paused = paused.clone();
+            let _ = std::thread::Builder::new()
+                .name("grimlite-boosts".into())
+                .spawn(move || {
+                    while b_running.load(Ordering::Acquire) {
+                        if !b_paused.load(Ordering::Acquire) && b_bot.is_logged_in() {
+                            let cfg = b_bot.runner.config.read().clone();
+                            if !cfg.boosts.is_empty() {
+                                crate::commands::item::check_and_use_boosts(&b_bot, &cfg.boosts);
+                            }
+                        }
+                        sleep_interruptible(10_000, &b_running);
                     }
                 });
         }
