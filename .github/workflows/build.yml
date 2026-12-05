@@ -195,6 +195,11 @@ jobs:
         with:
           shared-key: android-arm64-v8a
 
+      - name: Install Linux host libraries (for grimlite_bot tests)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libasound2-dev libssl-dev
+
       - name: Run grimlite_bot tests
         run: cargo test -p grimlite_bot
 
