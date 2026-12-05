@@ -106,6 +106,7 @@ pub struct MobilePerfState {
     active_backend: std::sync::Mutex<String>,
     graphics_api: std::sync::atomic::AtomicU8,
     render_preset: std::sync::atomic::AtomicU8,
+    frame_interpolation: std::sync::atomic::AtomicBool,
     show_fps: std::sync::atomic::AtomicBool,
     rendered_fps_x10: std::sync::atomic::AtomicU32,
     on_free_memory: Box<dyn Fn() + Send + Sync>,
@@ -123,12 +124,16 @@ impl MobilePerfState {
         let render_preset = std::fs::read_to_string(data_dir.join("render_preset.txt"))
             .map(|s| MobileRenderPreset::from_str_tag(&s))
             .unwrap_or(MobileRenderPreset::Native);
+        let frame_interpolation = std::fs::read_to_string(data_dir.join("interpolation.txt"))
+            .map(|s| !matches!(s.trim().to_ascii_lowercase().as_str(), "off" | "0" | "false"))
+            .unwrap_or(true);
         let show_fps = data_dir.join("show_fps.txt").exists();
         Arc::new(Self {
             data_dir,
             active_backend: std::sync::Mutex::new(String::new()),
             graphics_api: std::sync::atomic::AtomicU8::new(graphics_api as u8),
             render_preset: std::sync::atomic::AtomicU8::new(render_preset as u8),
+            frame_interpolation: std::sync::atomic::AtomicBool::new(frame_interpolation),
             show_fps: std::sync::atomic::AtomicBool::new(show_fps),
             rendered_fps_x10: std::sync::atomic::AtomicU32::new(0),
             on_free_memory,
@@ -164,6 +169,20 @@ impl MobilePerfState {
         let _ = std::fs::write(
             self.data_dir.join("render_preset.txt"),
             format!("{}\n", preset.as_str_tag()),
+        );
+    }
+
+    pub fn frame_interpolation(&self) -> bool {
+        self.frame_interpolation
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub fn set_frame_interpolation(&self, on: bool) {
+        self.frame_interpolation
+            .store(on, std::sync::atomic::Ordering::Relaxed);
+        let _ = std::fs::write(
+            self.data_dir.join("interpolation.txt"),
+            if on { "on\n" } else { "off\n" },
         );
     }
 

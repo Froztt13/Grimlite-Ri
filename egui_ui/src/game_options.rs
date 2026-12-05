@@ -300,6 +300,18 @@ impl GameOptionsWindow {
                                 });
 
                                 ui.add_space(3.0);
+                                let mut interp = perf.frame_interpolation();
+                                if theme::checkbox(
+                                    ui,
+                                    &mut interp,
+                                    "Frame Interpolation (60-120 Hz Smoothness)",
+                                )
+                                .changed()
+                                {
+                                    perf.set_frame_interpolation(interp);
+                                }
+
+                                ui.add_space(2.0);
                                 let mut show_fps = perf.show_fps();
                                 ui.horizontal(|ui| {
                                     if theme::checkbox(ui, &mut show_fps, "Show Rendered FPS")
