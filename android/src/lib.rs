@@ -29,6 +29,7 @@ mod runtime {
     use grimlite_frontend::capture::CaptureNavigator;
     use grimlite_frontend::external::GrimliteExternalInterface;
     use grimlite_frontend::gpu::{GpuBlit, GpuTextureTarget, TabPlayerGuard};
+    use grimlite_frontend::pacing::Pacing;
     use grimlite_frontend::ruffle_host::{FlashCallRequest, RuffleFlashHost, answer_flash_call};
     use ruffle_core::backend::navigator::{OwnedFuture, SocketMode};
     use ruffle_core::backend::ui::{
@@ -56,7 +57,7 @@ mod runtime {
     use std::fs::File;
     use std::path::{Path, PathBuf};
     use std::rc::Rc;
-    use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex, OnceLock, mpsc};
     use std::time::{Duration, Instant};
     use url::Url;
@@ -71,6 +72,7 @@ mod runtime {
 
     static GLOBAL_ENGINE_TX: OnceLock<Mutex<Option<mpsc::Sender<EngineMsg>>>> = OnceLock::new();
     pub(super) static SAFE_LEFT_PX: AtomicI32 = AtomicI32::new(0);
+    pub(super) static REFRESH_MILLIHERTZ: AtomicU32 = AtomicU32::new(60_000);
 
     fn safe_left_dp(ppp: f32) -> f32 {
         (SAFE_LEFT_PX.load(Ordering::Relaxed).max(0) as f32) / ppp.max(1.0)
@@ -85,8 +87,8 @@ mod runtime {
         }
     }
 
-    /// Mugetsu 2.0 / Ruffle-AQW speed-up switches enabled before any worker threads start.
-    const DEFAULT_ON_SWITCHES: [&str; 8] = [
+    /// Performance switches enabled before any worker threads start.
+    const DEFAULT_ON_SWITCHES: [&str; 9] = [
         "RUFFLE_LEAN_SCRIPTS",
         "RUFFLE_LEAN_FRAMES",
         "RUFFLE_LEAN_RENDER",
@@ -95,22 +97,121 @@ mod runtime {
         "RUFFLE_PICK_BOUNDS",
         "RUFFLE_SHARP_SNAPSHOTS",
         "RUFFLE_EARLY_SCRIPTS",
+        "RUFFLE_RENDER_THREAD",
     ];
 
-    /// Longest gap between drawn pictures when skipping behind frames (`turu`'s `MAX_DRAW_GAP`).
+    /// Longest gap between drawn pictures when skipping behind frames.
     const MAX_DRAW_GAP: Duration = Duration::from_millis(250);
-    /// Minimum interval between standalone UI-only draws (`turu`'s `UI_FRAME` = 33ms / 30Hz).
+    /// Minimum interval between standalone UI-only draws (30 Hz).
     const UI_FRAME: Duration = Duration::from_millis(33);
-    /// Unused vector shape eviction cadence (`turu`'s `SWEEP_EVERY` = 60s, 5 min unused).
+    /// Unused vector shape eviction cadence (60s, evicts shapes idle for >5 min).
     const SHAPE_SWEEP_EVERY: Duration = Duration::from_secs(60);
-    /// Periodic GPU non-blocking poll & `/proc/meminfo` check cadence (`turu`'s `CHECK_EVERY` = 10s).
+    /// Periodic GPU non-blocking poll & `/proc/meminfo` check cadence.
     const GPU_MAINT_EVERY: Duration = Duration::from_secs(10);
-    /// Minimum cooldown between automatic low-memory GPU trims (`turu`'s `TRIM_EVERY` = 30s).
+    /// Minimum cooldown between automatic low-memory GPU trims.
     const LOW_MEM_TRIM_EVERY: Duration = Duration::from_secs(30);
     /// Trigger automatic GPU/shape trim when available phone RAM drops below 15%.
     const LOW_MEM_PERCENT: u64 = 15;
     /// Interval between Android frame-pacing performance summaries in logcat (`GrimliteRi` tag).
     const PERF_LOG_EVERY: Duration = Duration::from_secs(5);
+
+    struct AsyncPaintStats {
+        draw_count: AtomicU64,
+        draw_us: AtomicU64,
+        draw_max_us: AtomicU64,
+        acquire_us: AtomicU64,
+        present_us: AtomicU64,
+    }
+
+    impl AsyncPaintStats {
+        fn new() -> Self {
+            Self {
+                draw_count: AtomicU64::new(0),
+                draw_us: AtomicU64::new(0),
+                draw_max_us: AtomicU64::new(0),
+                acquire_us: AtomicU64::new(0),
+                present_us: AtomicU64::new(0),
+            }
+        }
+
+        fn record(&self, total: Duration, acquire: Duration, present: Duration) {
+            let us = total.as_micros() as u64;
+            self.draw_count.fetch_add(1, Ordering::Relaxed);
+            self.draw_us.fetch_add(us, Ordering::Relaxed);
+            self.draw_max_us.fetch_max(us, Ordering::Relaxed);
+            self.acquire_us
+                .fetch_add(acquire.as_micros() as u64, Ordering::Relaxed);
+            self.present_us
+                .fetch_add(present.as_micros() as u64, Ordering::Relaxed);
+        }
+
+        fn take(&self) -> (u64, u64, u64, u64, u64) {
+            (
+                self.draw_count.swap(0, Ordering::Relaxed),
+                self.draw_us.swap(0, Ordering::Relaxed),
+                self.draw_max_us.swap(0, Ordering::Relaxed),
+                self.acquire_us.swap(0, Ordering::Relaxed),
+                self.present_us.swap(0, Ordering::Relaxed),
+            )
+        }
+    }
+
+    struct PendingPaint(Arc<AtomicUsize>);
+
+    impl PendingPaint {
+        fn new(paints: &Arc<AtomicUsize>) -> Self {
+            paints.fetch_add(1, Ordering::AcqRel);
+            Self(paints.clone())
+        }
+    }
+
+    impl Drop for PendingPaint {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
+
+    /// Waits for queued async paint jobs before reconfiguring or detaching a surface (bounded
+    /// to 2 s so a lost GPU device cannot wedge window lifecycle callbacks).
+    fn wait_for_paints(paints: &AtomicUsize) {
+        let started = Instant::now();
+        while paints.load(Ordering::Acquire) > 0 && started.elapsed() < Duration::from_secs(2) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    fn pop_error_scope(scope: wgpu::ErrorScopeGuard) -> Option<wgpu::Error> {
+        let future = std::pin::pin!(scope.pop());
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        match std::future::Future::poll(future, &mut context) {
+            std::task::Poll::Ready(error) => error,
+            std::task::Poll::Pending => None,
+        }
+    }
+
+    /// Reconfigures the window surface inside error scopes while draining in-flight paints and
+    /// blocking concurrent render-thread flushes.
+    fn configure_surface(
+        desc: &Descriptors,
+        surf: &wgpu::Surface<'static>,
+        cfg: &wgpu::SurfaceConfiguration,
+        pending_paints: &AtomicUsize,
+    ) -> bool {
+        wait_for_paints(pending_paints);
+        let _gate = ruffle_render_wgpu::render_thread::reconfiguring();
+        let validation = desc.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let memory = desc.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        surf.configure(&desc.device, cfg);
+        let err = pop_error_scope(memory).or_else(|| pop_error_scope(validation));
+        if let Some(ref e) = err {
+            log::warn!(
+                "Surface configure failed ({}x{}): {e}",
+                cfg.width,
+                cfg.height
+            );
+        }
+        err.is_none()
+    }
 
     struct FramePerf {
         window_start: Instant,
@@ -197,27 +298,21 @@ mod runtime {
             }
         }
 
-        fn record_draw(
-            &mut self,
-            total: Duration,
-            ui: Duration,
-            acquire: Duration,
-            present: Duration,
-        ) {
-            let us = total.as_micros() as u64;
-            self.draw_count += 1;
-            self.draw_us += us;
-            self.draw_max_us = self.draw_max_us.max(us);
+        fn record_ui(&mut self, ui: Duration) {
             self.ui_us += ui.as_micros() as u64;
-            self.acquire_us += acquire.as_micros() as u64;
-            self.present_us += present.as_micros() as u64;
         }
 
-        fn maybe_log(&mut self, now: Instant) {
+        fn maybe_log(&mut self, now: Instant, async_stats: &AsyncPaintStats) {
             let elapsed = now.duration_since(self.window_start);
             if elapsed < PERF_LOG_EVERY {
                 return;
             }
+            let (draw_count, draw_us, draw_max_us, acquire_us, present_us) = async_stats.take();
+            self.draw_count += draw_count;
+            self.draw_us += draw_us;
+            self.draw_max_us = self.draw_max_us.max(draw_max_us);
+            self.acquire_us += acquire_us;
+            self.present_us += present_us;
             let secs = elapsed.as_secs_f64().max(0.001);
             if self.game_frames > 0 || self.draw_count > 0 {
                 let avg = |us: u64, count: u64| -> f64 {
@@ -694,13 +789,11 @@ mod runtime {
     fn trim_tabs_memory(tabs: &mut [AndroidTab], why: &str) {
         let shapes = ruffle_core::evict_unused_shapes(120);
         for tab in tabs.iter_mut() {
-            if let Some(mut p) = TabPlayerGuard::try_lock(&tab.player, &tab.segments)
-                && let Some(r) =
-                    <dyn std::any::Any>::downcast_mut::<WgpuRenderBackend<GpuTextureTarget>>(
-                        p.renderer_mut(),
-                    )
-            {
-                r.aqw_trim_memory();
+            if let Some(mut p) = TabPlayerGuard::try_lock(&tab.player, &tab.segments) {
+                ruffle_render_wgpu::render_thread::with_wgpu_backend::<GpuTextureTarget, _>(
+                    p.renderer_mut(),
+                    |r| r.aqw_trim_memory(),
+                );
             }
         }
         log::info!("memory trim ({why}): freed {shapes} unused shapes and spare GPU textures");
@@ -717,13 +810,10 @@ mod runtime {
                 let (libs, took_ms) = p.free_unused_libraries_now();
                 total_libs += libs;
                 total_ms += took_ms;
-                if let Some(r) =
-                    <dyn std::any::Any>::downcast_mut::<WgpuRenderBackend<GpuTextureTarget>>(
-                        p.renderer_mut(),
-                    )
-                {
-                    r.aqw_trim_memory();
-                }
+                ruffle_render_wgpu::render_thread::with_wgpu_backend::<GpuTextureTarget, _>(
+                    p.renderer_mut(),
+                    |r| r.aqw_trim_memory(),
+                );
             }
         }
         let msg = format!(
@@ -756,6 +846,29 @@ mod runtime {
                 password: field.is_password(),
             })
         })
+    }
+
+    fn build_tab_player<
+        R: ruffle_render::backend::RenderBackend + 'static,
+        N: ruffle_core::backend::navigator::NavigatorBackend + 'static,
+    >(
+        renderer: R,
+        navigator: N,
+        shared_objects_dir: PathBuf,
+        bot: &Arc<Bot>,
+    ) -> Arc<Mutex<Player>> {
+        PlayerBuilder::new()
+            .with_renderer(renderer)
+            .with_navigator(navigator)
+            .with_storage(Box::new(DiskStorageBackend::new(shared_objects_dir)))
+            .with_ui(AndroidUiBackend::new())
+            .with_external_interface(Box::new(GrimliteExternalInterface::new(bot.clone())))
+            .with_letterbox(ruffle_core::config::Letterbox::On)
+            .with_quality(StageQuality::High)
+            .with_max_execution_duration(Duration::MAX)
+            .with_load_behavior(LoadBehavior::Streaming)
+            .with_autoplay(true)
+            .build()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -806,18 +919,16 @@ mod runtime {
         let navigator = CaptureNavigator::new(raw_nav, Some(bot.capture.clone()));
 
         let shared_objects_dir = data_dir.join("SharedObjects").join(format!("tab_{tab_id}"));
-        let player = PlayerBuilder::new()
-            .with_renderer(renderer)
-            .with_navigator(navigator)
-            .with_storage(Box::new(DiskStorageBackend::new(shared_objects_dir)))
-            .with_ui(AndroidUiBackend::new())
-            .with_external_interface(Box::new(GrimliteExternalInterface::new(bot.clone())))
-            .with_letterbox(ruffle_core::config::Letterbox::On)
-            .with_quality(StageQuality::High)
-            .with_max_execution_duration(Duration::MAX)
-            .with_load_behavior(LoadBehavior::Streaming)
-            .with_autoplay(true)
-            .build();
+        let player = if ruffle_render_wgpu::render_thread::enabled() {
+            build_tab_player(
+                ruffle_render_wgpu::render_thread::ThreadedBackend::new(renderer),
+                navigator,
+                shared_objects_dir,
+                &bot,
+            )
+        } else {
+            build_tab_player(renderer, navigator, shared_objects_dir, &bot)
+        };
 
         let flash_tx = engine_tx;
         let host = Arc::new(RuffleFlashHost::new(
@@ -1334,6 +1445,136 @@ mod runtime {
         }
     }
 
+    struct Paint {
+        descriptors: Arc<Descriptors>,
+        surface: Arc<wgpu::Surface<'static>>,
+        egui_renderer: Arc<Mutex<egui_wgpu::Renderer>>,
+        blit: Arc<GpuBlit>,
+        blit_pipeline: Arc<wgpu::RenderPipeline>,
+        movie: Option<(wgpu::BindGroup, [f32; 4])>,
+        size: (u32, u32),
+        primitives: Vec<egui::ClippedPrimitive>,
+        screen: egui_wgpu::ScreenDescriptor,
+        textures: egui::TexturesDelta,
+        surface_lost: Arc<AtomicBool>,
+        pending: PendingPaint,
+        stats: Arc<AsyncPaintStats>,
+        started: Instant,
+    }
+
+    impl Paint {
+        fn run(mut self) {
+            let device = &self.descriptors.device;
+            let queue = &self.descriptors.queue;
+            let mut renderer = self
+                .egui_renderer
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            for (id, deltas) in &self.textures.set {
+                for delta in deltas {
+                    renderer.update_texture(device, queue, *id, delta);
+                }
+            }
+
+            let acquire_started = Instant::now();
+            let acquired = self.surface.get_current_texture();
+            let acquire_dur = acquire_started.elapsed();
+            let frame = match acquired {
+                wgpu::CurrentSurfaceTexture::Success(frame)
+                | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => Some(frame),
+                wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Outdated => {
+                    self.surface_lost.store(true, Ordering::Release);
+                    None
+                }
+                _ => None,
+            };
+            let Some(frame) = frame else {
+                for id in &self.textures.free {
+                    renderer.free_texture(id);
+                }
+                self.textures.clear();
+                return;
+            };
+
+            let view = frame
+                .texture
+                .create_view(&wgpu::TextureViewDescriptor::default());
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("grimlite_android_present"),
+            });
+            let mut cmds = renderer.update_buffers(
+                device,
+                queue,
+                &mut encoder,
+                &self.primitives,
+                &self.screen,
+            );
+            {
+                let mut pass = encoder
+                    .begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("grimlite_android_pass"),
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: &view,
+                            resolve_target: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                                store: wgpu::StoreOp::Store,
+                            },
+                            depth_slice: None,
+                        })],
+                        depth_stencil_attachment: None,
+                        timestamp_writes: None,
+                        occlusion_query_set: None,
+                        multiview_mask: None,
+                    })
+                    .forget_lifetime();
+
+                if let Some((bind_group, [x, y, width, height])) = &self.movie {
+                    pass.set_viewport(*x, *y, *width, *height, 0.0, 1.0);
+                    self.blit.draw(&self.blit_pipeline, bind_group, &mut pass);
+                    pass.set_viewport(0.0, 0.0, self.size.0 as f32, self.size.1 as f32, 0.0, 1.0);
+                }
+
+                renderer.render(&mut pass, &self.primitives, &self.screen);
+            }
+            cmds.push(encoder.finish());
+            let present_started = Instant::now();
+            queue.submit(cmds);
+            for id in &self.textures.free {
+                renderer.free_texture(id);
+            }
+            self.textures.clear();
+            drop(renderer);
+            queue.present(frame);
+            self.stats
+                .record(self.started.elapsed(), acquire_dur, present_started.elapsed());
+            drop(self.pending);
+        }
+    }
+
+    fn resolve_movie_bind_group(
+        tab: &AndroidTab,
+        cached_movie: &mut Option<(u64, Option<u64>, wgpu::BindGroup)>,
+    ) -> Option<wgpu::BindGroup> {
+        let mut p = TabPlayerGuard::try_lock(&tab.player, &tab.segments)?;
+        let state = ruffle_render_wgpu::render_thread::target_state::<GpuTextureTarget>(p.renderer());
+        if let (Some(state), Some((cached_tab, Some(cached_state), bg))) =
+            (state, cached_movie.as_ref())
+            && *cached_tab == tab.id
+            && *cached_state == state
+        {
+            return Some(bg.clone());
+        }
+        let bg = ruffle_render_wgpu::render_thread::with_wgpu_backend::<GpuTextureTarget, _>(
+            p.renderer_mut(),
+            |r| r.target().bind_group.clone(),
+        )?;
+        let new_state =
+            ruffle_render_wgpu::render_thread::target_state::<GpuTextureTarget>(p.renderer());
+        *cached_movie = Some((tab.id, new_state, bg.clone()));
+        Some(bg)
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn draw_screen(
         app: &AndroidApp,
@@ -1346,10 +1587,15 @@ mod runtime {
         started: Instant,
         desc: &Arc<Descriptors>,
         blit: &Arc<GpuBlit>,
-        blit_pipeline: &wgpu::RenderPipeline,
-        surf: &wgpu::Surface<'static>,
+        blit_pipeline: &Arc<wgpu::RenderPipeline>,
+        surf: &Arc<wgpu::Surface<'static>>,
         cfg: &wgpu::SurfaceConfiguration,
-        renderer: &mut egui_wgpu::Renderer,
+        renderer: &Arc<Mutex<egui_wgpu::Renderer>>,
+        pending_paints: &Arc<AtomicUsize>,
+        surface_lost: &Arc<AtomicBool>,
+        surface_configured: &mut bool,
+        retry_configure: &mut Instant,
+        cached_movie: &mut Option<(u64, Option<u64>, wgpu::BindGroup)>,
         tabs: &mut Vec<AndroidTab>,
         tab_descriptors: &mut Vec<TabDescriptor>,
         active_idx: &mut usize,
@@ -1362,7 +1608,28 @@ mod runtime {
         needs_game_render: &mut bool,
         mobile_perf: &Arc<MobilePerfState>,
         perf: &mut FramePerf,
+        async_stats: &Arc<AsyncPaintStats>,
     ) {
+        if ruffle_render_wgpu::device_lost().is_some() {
+            return;
+        }
+        if surface_lost.swap(false, Ordering::AcqRel) {
+            *surface_configured = configure_surface(desc, surf, cfg, pending_paints);
+            if !*surface_configured {
+                *retry_configure = Instant::now() + Duration::from_secs(1);
+                return;
+            }
+        }
+        if !*surface_configured {
+            if Instant::now() < *retry_configure {
+                return;
+            }
+            *surface_configured = configure_surface(desc, surf, cfg, pending_paints);
+            if !*surface_configured {
+                *retry_configure = Instant::now() + Duration::from_secs(1);
+                return;
+            }
+        }
         let draw_started = Instant::now();
         let ui_started = draw_started;
         let prev_collapsed = *rail_collapsed;
@@ -1435,6 +1702,7 @@ mod runtime {
 
         let max_render_h = mobile_perf.render_preset().max_render_height();
         if *rail_collapsed != prev_collapsed {
+            *cached_movie = None;
             for tab in tabs.iter_mut() {
                 resize_tab_viewport(
                     tab,
@@ -1566,6 +1834,7 @@ mod runtime {
         }
 
         if tab_switched {
+            *cached_movie = None;
             egui_ctx.memory_mut(|mem| {
                 if let Some(focused) = mem.focused() {
                     mem.surrender_focus(focused);
@@ -1636,106 +1905,55 @@ mod runtime {
 
         let clipped = egui_ctx.tessellate(full_output.shapes, full_output.pixels_per_point);
         let ui_dur = ui_started.elapsed();
+        perf.record_ui(ui_dur);
         let screen = egui_wgpu::ScreenDescriptor {
             size_in_pixels: [cfg.width, cfg.height],
             pixels_per_point: scale_factor,
         };
-        for (id, deltas) in &full_output.textures_delta.set {
-            for delta in deltas {
-                renderer.update_texture(&desc.device, &desc.queue, *id, delta);
-            }
-        }
 
-        let acquire_started = Instant::now();
-        let acquired = surf.get_current_texture();
-        let acquire_dur = acquire_started.elapsed();
-        let mut present_dur = Duration::ZERO;
-        match acquired {
-            wgpu::CurrentSurfaceTexture::Success(frame)
-            | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
-                let view = frame
-                    .texture
-                    .create_view(&wgpu::TextureViewDescriptor::default());
-                let mut encoder = desc.device.create_command_encoder(
-                    &wgpu::CommandEncoderDescriptor {
-                        label: Some("grimlite_android_present"),
-                    },
+        let movie = if let Some(tab) = tabs.get_mut(*active_idx)
+            && !tab.bot.options.is_low_resource_mode()
+        {
+            resolve_movie_bind_group(tab, cached_movie).map(|bind_group| {
+                let (left_px, raw_w, raw_h, _, _, _) = compute_game_layout(
+                    cfg.width,
+                    cfg.height,
+                    scale_factor,
+                    *rail_collapsed,
+                    mobile_perf.render_preset().max_render_height(),
                 );
-                let mut cmds = renderer.update_buffers(
-                    &desc.device,
-                    &desc.queue,
-                    &mut encoder,
-                    &clipped,
-                    &screen,
-                );
-                {
-                    let mut pass = encoder
-                        .begin_render_pass(&wgpu::RenderPassDescriptor {
-                            label: Some("grimlite_android_pass"),
-                            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                                view: &view,
-                                resolve_target: None,
-                                ops: wgpu::Operations {
-                                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                                    store: wgpu::StoreOp::Store,
-                                },
-                                depth_slice: None,
-                            })],
-                            depth_stencil_attachment: None,
-                            timestamp_writes: None,
-                            occlusion_query_set: None,
-                            multiview_mask: None,
-                        })
-                        .forget_lifetime();
+                (bind_group, [left_px, 0.0, raw_w as f32, raw_h as f32])
+            })
+        } else {
+            None
+        };
 
-                    // Blit active game texture opaquely (`BlendState::REPLACE`) into its viewport!
-                    // Read-only renderer borrow: no need to swap thread-local `segments` via TabPlayerGuard.
-                    if let Some(tab) = tabs.get(*active_idx)
-                        && !tab.bot.options.is_low_resource_mode()
-                        && let Ok(p) = tab.player.try_lock()
-                        && let Some(movie) = <dyn std::any::Any>::downcast_ref::<
-                            WgpuRenderBackend<GpuTextureTarget>,
-                        >(p.renderer())
-                        .map(|r| r.target())
-                    {
-                        let (left_px, raw_w, raw_h, _, _, _) = compute_game_layout(
-                            cfg.width,
-                            cfg.height,
-                            scale_factor,
-                            *rail_collapsed,
-                            mobile_perf.render_preset().max_render_height(),
-                        );
-                        pass.set_viewport(
-                            left_px,
-                            0.0,
-                            raw_w as f32,
-                            raw_h as f32,
-                            0.0,
-                            1.0,
-                        );
-                        blit.draw(blit_pipeline, &movie.bind_group, &mut pass);
-                        pass.set_viewport(0.0, 0.0, cfg.width as f32, cfg.height as f32, 0.0, 1.0);
-                    }
-
-                    renderer.render(&mut pass, &clipped, &screen);
-                }
-                cmds.push(encoder.finish());
-                let present_started = Instant::now();
-                desc.queue.submit(cmds);
-                desc.queue.present(frame);
-                present_dur = present_started.elapsed();
-            }
-            wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Outdated => {
-                surf.configure(&desc.device, cfg);
-            }
-            _ => {}
+        let paint = Paint {
+            descriptors: desc.clone(),
+            surface: surf.clone(),
+            egui_renderer: renderer.clone(),
+            blit: blit.clone(),
+            blit_pipeline: blit_pipeline.clone(),
+            movie,
+            size: (cfg.width, cfg.height),
+            primitives: clipped,
+            screen,
+            textures: full_output.textures_delta,
+            surface_lost: surface_lost.clone(),
+            pending: PendingPaint::new(pending_paints),
+            stats: async_stats.clone(),
+            started: draw_started,
+        };
+        if let Some(tab) = tabs.get_mut(*active_idx)
+            && let Some(mut p) = TabPlayerGuard::try_lock(&tab.player, &tab.segments)
+        {
+            ruffle_render_wgpu::render_thread::run_after_picture::<GpuTextureTarget>(
+                p.renderer_mut(),
+                Box::new(move || paint.run()),
+            );
+        } else {
+            paint.run();
         }
-
-        for id in &full_output.textures_delta.free {
-            renderer.free_texture(id);
-        }
-        full_output.textures_delta.clear();
-        perf.record_draw(draw_started.elapsed(), ui_dur, acquire_dur, present_dur);
     }
 
     fn engine_loop(
@@ -1771,10 +1989,15 @@ mod runtime {
         let mut held_window: Option<ndk::native_window::NativeWindow> = None;
         let mut descriptors: Option<Arc<Descriptors>> = None;
         let mut blit: Option<Arc<GpuBlit>> = None;
-        let mut blit_pipeline: Option<wgpu::RenderPipeline> = None;
-        let mut surface: Option<wgpu::Surface<'static>> = None;
+        let mut blit_pipeline: Option<Arc<wgpu::RenderPipeline>> = None;
+        let mut surface: Option<Arc<wgpu::Surface<'static>>> = None;
         let mut surface_config: Option<wgpu::SurfaceConfiguration> = None;
-        let mut egui_renderer: Option<egui_wgpu::Renderer> = None;
+        let mut egui_renderer: Option<Arc<Mutex<egui_wgpu::Renderer>>> = None;
+        let pending_paints = Arc::new(AtomicUsize::new(0));
+        let surface_lost = Arc::new(AtomicBool::new(false));
+        let mut surface_configured = false;
+        let mut retry_configure = Instant::now();
+        let mut cached_movie: Option<(u64, Option<u64>, wgpu::BindGroup)> = None;
 
         let mut tabs: Vec<AndroidTab> = Vec::new();
         let mut tab_descriptors: Vec<TabDescriptor> = Vec::new();
@@ -1800,10 +2023,17 @@ mod runtime {
             }),
         );
         let mut last_render_preset: MobileRenderPreset = mobile_perf.render_preset();
+        let mut last_interpolation = mobile_perf.frame_interpolation();
+        ruffle_core::frame_interpolation::set_enabled(last_interpolation);
 
         let mut last_tick = Instant::now();
+        let mut next_tick = last_tick;
+        let mut next_interp_draw: Option<Instant> = None;
         let mut last_draw = Instant::now() - Duration::from_secs(1);
         let mut last_picture = Instant::now() - Duration::from_secs(1);
+        let mut smooth_draw_cost = Duration::from_millis(2);
+        let mut pacing = Pacing::new();
+        let mut last_refresh_mhz: u32 = 0;
         let mut last_shape_sweep = Instant::now();
         let mut last_gpu_maint = Instant::now();
         let mut last_low_mem_trim: Option<Instant> = None;
@@ -1812,6 +2042,7 @@ mod runtime {
         let mut touch_on_ui = false;
         let mut pending_game_move: Option<(f64, f64)> = None;
         let mut perf = FramePerf::new();
+        let async_stats = Arc::new(AsyncPaintStats::new());
 
         #[allow(clippy::too_many_arguments)]
         fn handle_msg(
@@ -1827,11 +2058,16 @@ mod runtime {
             egui_ime_active: bool,
             descriptors: &mut Option<Arc<Descriptors>>,
             blit: &mut Option<Arc<GpuBlit>>,
-            blit_pipeline: &mut Option<wgpu::RenderPipeline>,
-            surface: &mut Option<wgpu::Surface<'static>>,
+            blit_pipeline: &mut Option<Arc<wgpu::RenderPipeline>>,
+            surface: &mut Option<Arc<wgpu::Surface<'static>>>,
             surface_config: &mut Option<wgpu::SurfaceConfiguration>,
-            egui_renderer: &mut Option<egui_wgpu::Renderer>,
+            egui_renderer: &mut Option<Arc<Mutex<egui_wgpu::Renderer>>>,
             held_window: &mut Option<ndk::native_window::NativeWindow>,
+            pending_paints: &Arc<AtomicUsize>,
+            surface_lost: &Arc<AtomicBool>,
+            surface_configured: &mut bool,
+            retry_configure: &mut Instant,
+            cached_movie: &mut Option<(u64, Option<u64>, wgpu::BindGroup)>,
             tabs: &mut Vec<AndroidTab>,
             active_idx: &mut usize,
             next_tab_id: &mut u64,
@@ -1845,7 +2081,10 @@ mod runtime {
             perf: &mut FramePerf,
         ) -> bool {
             match msg {
-                EngineMsg::Destroy => return true,
+                EngineMsg::Destroy => {
+                    wait_for_paints(pending_paints);
+                    return true;
+                }
                 EngineMsg::Paused(p) => {
                     *paused = p;
                     if p {
@@ -1858,7 +2097,10 @@ mod runtime {
                 }
                 EngineMsg::DetachWindow(done) => {
                     *pending_game_move = None;
+                    *cached_movie = None;
+                    *surface_configured = false;
                     game_field.hide(app);
+                    wait_for_paints(pending_paints);
                     *surface = None;
                     *held_window = None;
                     let _ = done.send(());
@@ -1870,12 +2112,19 @@ mod runtime {
                         let h = native_win.height().max(1) as u32;
                         let max_h = mobile_perf.render_preset().max_render_height();
                         if let Some(desc) = descriptors.as_ref() {
+                            *cached_movie = None;
+                            wait_for_paints(pending_paints);
                             *surface = None;
                             if let Ok(surf) = make_raw_surface(&desc.wgpu_instance, &native_win) {
                                 if let Some(cfg) = surface_config.as_mut() {
                                     cfg.width = w;
                                     cfg.height = h;
-                                    surf.configure(&desc.device, cfg);
+                                    *surface_configured =
+                                        configure_surface(desc, &surf, cfg, pending_paints);
+                                    if !*surface_configured {
+                                        *retry_configure = Instant::now() + Duration::from_secs(1);
+                                    }
+                                    surface_lost.store(false, Ordering::Release);
                                 }
                                 for tab in tabs.iter_mut() {
                                     resize_tab_viewport(
@@ -1887,7 +2136,7 @@ mod runtime {
                                         max_h,
                                     );
                                 }
-                                *surface = Some(surf);
+                                *surface = Some(Arc::new(surf));
                                 *held_window = Some(native_win);
                                 *needs_game_render = true;
                                 *ui_dirty = true;
@@ -1927,11 +2176,14 @@ mod runtime {
                             }
                             *descriptors = Some(desc);
                             *blit = Some(gpu_blit);
-                            *blit_pipeline = Some(pipe);
-                            *surface = Some(surf);
+                            *blit_pipeline = Some(Arc::new(pipe));
+                            *surface = Some(Arc::new(surf));
                             *surface_config = Some(cfg);
-                            *egui_renderer = Some(renderer);
+                            *egui_renderer = Some(Arc::new(Mutex::new(renderer)));
                             *held_window = Some(native_win);
+                            *surface_configured = true;
+                            surface_lost.store(false, Ordering::Release);
+                            *cached_movie = None;
                             *needs_game_render = true;
                             *ui_dirty = true;
                         }
@@ -1949,7 +2201,13 @@ mod runtime {
                         if (w, h) != (cfg.width, cfg.height) {
                             cfg.width = w;
                             cfg.height = h;
-                            surf.configure(&desc.device, cfg);
+                            *surface_configured =
+                                configure_surface(desc, surf, cfg, pending_paints);
+                            if !*surface_configured {
+                                *retry_configure = Instant::now() + Duration::from_secs(1);
+                            }
+                            surface_lost.store(false, Ordering::Release);
+                            *cached_movie = None;
                             let max_h = mobile_perf.render_preset().max_render_height();
                             for tab in tabs.iter_mut() {
                                 resize_tab_viewport(
@@ -2168,6 +2426,7 @@ mod runtime {
                                 max_h,
                             );
                         }
+                        *cached_movie = None;
                         *needs_game_render = true;
                     }
                     *ui_dirty = true;
@@ -2256,11 +2515,74 @@ mod runtime {
             false
         }
 
-        // Outer loop: ticks SWF ONLY when a game frame is actually due (`run_loop_paced` pattern).
+        // Outer loop: ticks SWF ONLY when a game frame is due, while interpolated refreshes or
+        // standalone UI repaints run at display cadence without triggering premature ticks.
         loop {
+            while let Ok(msg) = engine_rx.try_recv() {
+                if handle_msg(
+                    msg,
+                    &app,
+                    &data_dir,
+                    &swf_url,
+                    &engine_tx,
+                    &mobile_perf,
+                    &egui_ctx,
+                    scale_factor,
+                    rail_collapsed,
+                    egui_ime_active,
+                    &mut descriptors,
+                    &mut blit,
+                    &mut blit_pipeline,
+                    &mut surface,
+                    &mut surface_config,
+                    &mut egui_renderer,
+                    &mut held_window,
+                    &pending_paints,
+                    &surface_lost,
+                    &mut surface_configured,
+                    &mut retry_configure,
+                    &mut cached_movie,
+                    &mut tabs,
+                    &mut active_idx,
+                    &mut next_tab_id,
+                    &mut paused,
+                    &mut needs_game_render,
+                    &mut ui_dirty,
+                    &mut pending_egui_events,
+                    &mut game_field,
+                    &mut touch_on_ui,
+                    &mut pending_game_move,
+                    &mut perf,
+                ) {
+                    return;
+                }
+            }
             let now = Instant::now();
-            perf.maybe_log(now);
-            let mut next_frame = now + Duration::from_millis(33);
+            perf.maybe_log(now, &async_stats);
+
+            let current_interp = mobile_perf.frame_interpolation();
+            if current_interp != last_interpolation {
+                last_interpolation = current_interp;
+                ruffle_core::frame_interpolation::set_enabled(current_interp);
+                next_interp_draw = None;
+                needs_game_render = true;
+                ui_dirty = true;
+                log::info!(
+                    "Frame interpolation switched {}",
+                    if current_interp { "on" } else { "off" }
+                );
+            }
+
+            let mhz = REFRESH_MILLIHERTZ.load(Ordering::Relaxed);
+            if mhz != last_refresh_mhz {
+                last_refresh_mhz = mhz;
+                if pacing.set_refresh_rate(mhz) {
+                    log::info!(
+                        "Display refresh rate updated to {:.1} Hz",
+                        f64::from(mhz) / 1000.0
+                    );
+                }
+            }
 
             // Apply live Render Scale preset changes immediately without requiring a restart.
             let current_preset = mobile_perf.render_preset();
@@ -2278,6 +2600,7 @@ mod runtime {
                             max_h,
                         );
                     }
+                    cached_movie = None;
                     needs_game_render = true;
                     ui_dirty = true;
                     log::info!(
@@ -2289,13 +2612,27 @@ mod runtime {
             }
 
             // Periodic 10s GPU poll (releases finished command buffers even when idle/background)
-            // + `/proc/meminfo` low-memory check (`turu`'s `memory::tick`).
+            // + `/proc/meminfo` low-memory check.
             if now.duration_since(last_gpu_maint) >= GPU_MAINT_EVERY {
                 last_gpu_maint = now;
                 if ruffle_render_wgpu::device_lost().is_none()
                     && let Some(desc) = descriptors.as_ref()
                 {
-                    let _ = desc.device.poll(wgpu::PollType::Poll);
+                    let mut polled_via_backend = false;
+                    if let Some(tab) = tabs.get_mut(active_idx)
+                        && let Some(mut p) = TabPlayerGuard::try_lock(&tab.player, &tab.segments)
+                    {
+                        ruffle_render_wgpu::render_thread::with_wgpu_backend::<GpuTextureTarget, _>(
+                            p.renderer_mut(),
+                            |r| {
+                                let _ = r.descriptors().device.poll(wgpu::PollType::Poll);
+                            },
+                        );
+                        polled_via_backend = true;
+                    }
+                    if !polled_via_backend {
+                        let _ = desc.device.poll(wgpu::PollType::Poll);
+                    }
                 }
                 if let Some((available, total)) = read_meminfo()
                     && available * 100 < total * LOW_MEM_PERCENT
@@ -2324,6 +2661,7 @@ mod runtime {
             }
 
             if paused {
+                next_interp_draw = None;
                 let since = *paused_since.get_or_insert(now);
                 if !auto_headless_applied
                     && now.duration_since(since) >= BACKGROUND_AUTO_HEADLESS_AFTER
@@ -2347,92 +2685,184 @@ mod runtime {
             }
 
             if !paused {
-                let dt = FloatDuration::from_std(now.duration_since(last_tick));
-                last_tick = now;
+                let tick_due = now >= next_tick;
+                let mut tick_ran_frames = 0u64;
+                let mut tick_dt_ms = 0.0f64;
 
-                if now.duration_since(last_shape_sweep) >= SHAPE_SWEEP_EVERY {
-                    last_shape_sweep = now;
-                    let _ = ruffle_core::evict_unused_shapes(300);
+                if tick_due {
+                    let dt = FloatDuration::from_std(now.duration_since(last_tick));
+                    tick_dt_ms = dt.as_millis();
+                    last_tick = now;
+                    // Default wakeup when no tab exists yet (e.g., waiting on InitWindow) or active tab is busy.
+                    next_tick = now + Duration::from_millis(33);
+
+                    if now.duration_since(last_shape_sweep) >= SHAPE_SWEEP_EVERY {
+                        last_shape_sweep = now;
+                        let _ = ruffle_core::evict_unused_shapes(300);
+                    }
+
+                    for (idx, tab) in tabs.iter_mut().enumerate() {
+                        if idx == active_idx {
+                            if let Some(mut p) = TabPlayerGuard::try_lock(&tab.player, &tab.segments)
+                            {
+                                if let Some((gx, gy)) = pending_game_move.take() {
+                                    p.handle_event(PlayerEvent::MouseMove { x: gx, y: gy });
+                                }
+                                let before = p.frames_run();
+                                let tick_started = Instant::now();
+                                p.tick(dt);
+                                let ran_frames = p.frames_run().saturating_sub(before);
+                                let frame_dur =
+                                    Duration::from_secs_f64(1.0 / p.frame_rate().max(1.0));
+                                if ran_frames > 0 {
+                                    let tick_took = tick_started.elapsed();
+                                    perf.record_frames(ran_frames, tick_took, frame_dur);
+                                    pacing.record_frame(tick_took.as_secs_f64() * 1000.0);
+                                }
+                                tick_ran_frames = ran_frames;
+                                game_field.sync(&app, &mut p, egui_ime_active);
+
+                                // Anchor `next_tick` to `now` (START of tick), NOT post-render time,
+                                // so draw handoff latency never drifts subsequent frame cadence.
+                                next_tick = now + p.time_til_next_frame();
+                            }
+                        } else {
+                            let busy = !tab.bot.is_game_loaded()
+                                || tab.bot.runner.is_running()
+                                || tab.bot.auto_attack.is_running()
+                                || tab.bot.maid.is_running();
+                            let target_ms = if busy { 100.0 } else { 250.0 };
+                            tab.bg_accum_ms += tick_dt_ms;
+                            if tab.bg_accum_ms >= target_ms {
+                                let step_ms = tab.bg_accum_ms.min(250.0);
+                                tab.bg_accum_ms = 0.0;
+                                if let Some(mut p) =
+                                    TabPlayerGuard::try_lock(&tab.player, &tab.segments)
+                                {
+                                    if p.mouse_in_stage() {
+                                        p.set_mouse_in_stage(false);
+                                        p.handle_event(PlayerEvent::MouseLeave);
+                                    }
+                                    p.tick(FloatDuration::from_millis(step_ms));
+                                }
+                            }
+                        }
+                    }
                 }
+
+                let active_info = tabs.get(active_idx).and_then(|tab| {
+                    TabPlayerGuard::try_lock(&tab.player, &tab.segments).map(|p| {
+                        (
+                            tab.bot.options.is_low_resource_mode(),
+                            p.is_playing(),
+                            p.frame_rate().max(1.0),
+                            p.needs_render(),
+                            p.time_til_next_frame(),
+                            p.time_til_next_timer(),
+                        )
+                    })
+                });
+
+                let can_interpolate = surface.is_some()
+                    && active_info.is_some_and(|(low_resource, playing, frame_rate, _, _, _)| {
+                        !low_resource
+                            && playing
+                            && ruffle_core::frame_interpolation::enabled()
+                            && pacing.plan(now, frame_rate)
+                    });
 
                 let mut should_present = false;
                 let mut skipped_this_tick = false;
-                for (idx, tab) in tabs.iter_mut().enumerate() {
-                    if idx == active_idx {
-                        if let Some(mut p) = TabPlayerGuard::try_lock(&tab.player, &tab.segments) {
-                            if let Some((gx, gy)) = pending_game_move.take() {
-                                p.handle_event(PlayerEvent::MouseMove { x: gx, y: gy });
-                            }
-                            let before = p.frames_run();
-                            let tick_started = Instant::now();
-                            p.tick(dt);
-                            let ran_frames = p.frames_run().saturating_sub(before);
-                            let frame_dur =
-                                Duration::from_secs_f64(1.0 / p.frame_rate().max(1.0));
-                            if ran_frames > 0 {
-                                perf.record_frames(ran_frames, tick_started.elapsed(), frame_dur);
-                            }
+                let mut rendered_picture_dur: Option<Duration> = None;
 
-                            game_field.sync(&app, &mut p, egui_ime_active);
-
-                            // Anchor `next_frame` to `now` (START of tick), NOT `Instant::now()`
-                            // after `tick()` + `render()`: otherwise render time shifts every
-                            // frame late, inflating the next `dt` and triggering a sawtooth
-                            // `behind == true` render-skip cycle while in-game FPS still reads 24/30!
-                            let til_next = p.time_til_next_frame();
-                            next_frame = now + til_next;
-
-                            let low_resource = tab.bot.options.is_low_resource_mode();
-                            if !low_resource
-                                && ((ran_frames > 0 && p.needs_render()) || needs_game_render)
-                            {
-                                // `Player::time_til_next_frame()` returns `min(frame_remaining, time_til_next_timer)`.
-                                // When an AQW AS3 `Timer` is due within half a frame, `til_next` is small even
-                                // though `frame_accumulator == 0`! Guard against false-positive behind skips.
-                                let clamped_by_timer = p.time_til_next_timer().is_some_and(|ms| {
-                                    ms >= 0.0 && ms <= til_next.as_secs_f64() * 1000.0 + 0.5
-                                });
-                                let behind = p.is_playing()
-                                    && !needs_game_render
-                                    && last_picture.elapsed() < MAX_DRAW_GAP
-                                    && if clamped_by_timer {
-                                        dt.as_millis() >= frame_dur.as_secs_f64() * 1500.0
-                                    } else {
-                                        til_next * 2 < frame_dur
-                                    };
-                                if behind {
-                                    perf.skipped_behind += 1;
-                                    skipped_this_tick = true;
-                                } else if surface.is_some() {
-                                    let render_started = Instant::now();
-                                    p.render();
-                                    perf.record_render(render_started.elapsed(), &mobile_perf);
-                                    last_picture = Instant::now();
-                                    needs_game_render = false;
-                                    should_present = true;
-                                }
-                            }
-                        }
-                    } else {
-                        let busy = !tab.bot.is_game_loaded()
-                            || tab.bot.runner.is_running()
-                            || tab.bot.auto_attack.is_running()
-                            || tab.bot.maid.is_running();
-                        let target_ms = if busy { 100.0 } else { 250.0 };
-                        tab.bg_accum_ms += dt.as_millis();
-                        if tab.bg_accum_ms >= target_ms {
-                            let step_ms = tab.bg_accum_ms.min(250.0);
-                            tab.bg_accum_ms = 0.0;
-                            if let Some(mut p) =
+                if can_interpolate {
+                    let interp_due = needs_game_render
+                        || ui_dirty
+                        || next_interp_draw.is_none_or(|due| now >= due);
+                    if interp_due {
+                        let new_picture_due = needs_game_render || pacing.new_picture_due(now);
+                        if new_picture_due
+                            && let Some(tab) = tabs.get(active_idx)
+                            && let Some(mut p) =
                                 TabPlayerGuard::try_lock(&tab.player, &tab.segments)
+                        {
+                            let render_started = Instant::now();
+                            p.render();
+                            let took = render_started.elapsed();
+                            perf.record_render(took, &mobile_perf);
+                            pacing.record_draw(took.as_secs_f64() * 1000.0);
+                            if let Some(us) =
+                                ruffle_render_wgpu::render_thread::picture_micros::<
+                                    GpuTextureTarget,
+                                >(p.renderer())
                             {
-                                if p.mouse_in_stage() {
-                                    p.set_mouse_in_stage(false);
-                                    p.handle_event(PlayerEvent::MouseLeave);
+                                pacing.record_thread(us as f64 / 1000.0);
+                            }
+                            last_picture = Instant::now();
+                            needs_game_render = false;
+                            rendered_picture_dur = Some(took);
+                        }
+                        should_present = true;
+                        next_interp_draw = Some(now + pacing.refresh_interval() / 2);
+                    }
+                } else {
+                    next_interp_draw = None;
+                    if let Some((
+                        low_resource,
+                        playing,
+                        frame_rate,
+                        needs_render,
+                        til_next,
+                        timer_ms,
+                    )) = active_info
+                        && !low_resource
+                        && ((tick_ran_frames > 0 && needs_render) || needs_game_render)
+                    {
+                        let refresh = pacing.refresh_interval();
+                        let too_soon =
+                            !needs_game_render && last_picture.elapsed() < refresh.mul_f32(0.75);
+                        if !too_soon {
+                            let frame_dur = Duration::from_secs_f64(1.0 / frame_rate);
+                            let clamped_by_timer = timer_ms.is_some_and(|ms| {
+                                ms >= 0.0 && ms <= til_next.as_secs_f64() * 1000.0 + 0.5
+                            });
+                            let behind = playing
+                                && !needs_game_render
+                                && last_picture.elapsed() < MAX_DRAW_GAP
+                                && if clamped_by_timer {
+                                    tick_due && tick_dt_ms >= frame_dur.as_secs_f64() * 1250.0
+                                } else {
+                                    til_next < smooth_draw_cost
+                                };
+                            if behind {
+                                perf.skipped_behind += 1;
+                                skipped_this_tick = true;
+                            } else if surface.is_some()
+                                && let Some(tab) = tabs.get(active_idx)
+                                && let Some(mut p) =
+                                    TabPlayerGuard::try_lock(&tab.player, &tab.segments)
+                            {
+                                let render_started = Instant::now();
+                                p.render();
+                                let took = render_started.elapsed();
+                                perf.record_render(took, &mobile_perf);
+                                pacing.record_draw(took.as_secs_f64() * 1000.0);
+                                if let Some(us) =
+                                    ruffle_render_wgpu::render_thread::picture_micros::<
+                                        GpuTextureTarget,
+                                    >(p.renderer())
+                                {
+                                    pacing.record_thread(us as f64 / 1000.0);
                                 }
-                                p.tick(FloatDuration::from_millis(step_ms));
+                                last_picture = Instant::now();
+                                needs_game_render = false;
+                                should_present = true;
+                                rendered_picture_dur = Some(took);
                             }
                         }
+                    } else if (needs_game_render || ui_dirty) && surface.is_some() {
+                        should_present = true;
+                        needs_game_render = false;
                     }
                 }
 
@@ -2450,12 +2880,13 @@ mod runtime {
                         blit_pipeline.as_ref(),
                         surface.as_ref(),
                         surface_config.as_ref(),
-                        egui_renderer.as_mut(),
+                        egui_renderer.as_ref(),
                     )
                 {
                     let active_before = active_idx;
                     ui_dirty = false;
                     last_draw = Instant::now();
+                    let handoff_started = last_draw;
                     draw_screen(
                         &app,
                         &data_dir,
@@ -2471,6 +2902,11 @@ mod runtime {
                         surf,
                         cfg,
                         renderer,
+                        &pending_paints,
+                        &surface_lost,
+                        &mut surface_configured,
+                        &mut retry_configure,
+                        &mut cached_movie,
                         &mut tabs,
                         &mut tab_descriptors,
                         &mut active_idx,
@@ -2483,7 +2919,12 @@ mod runtime {
                         &mut needs_game_render,
                         &mobile_perf,
                         &mut perf,
+                        &async_stats,
                     );
+                    if let Some(pic_dur) = rendered_picture_dur {
+                        let cost = pic_dur + handoff_started.elapsed();
+                        smooth_draw_cost = (smooth_draw_cost * 3 + cost) / 4;
+                    }
                     if active_idx != active_before {
                         pending_game_move = None;
                     }
@@ -2529,7 +2970,7 @@ mod runtime {
                         }
                     }
                 }
-                next_frame = now
+                next_tick = now
                     + if any_botting {
                         Duration::from_millis(100)
                     } else {
@@ -2537,20 +2978,27 @@ mod runtime {
                     };
             }
 
-            // Inner loop: drains async tasks, FlashCalls, and touch/key events UNTIL `next_frame`
-            // without running premature SWF ticks or stealing a due game frame's vsync slot!
+            // Inner loop: drains async tasks, FlashCalls, and touch/key events UNTIL the next tick
+            // or interpolated draw without running premature SWF ticks.
             loop {
                 let now = Instant::now();
-                if now >= next_frame {
+                if now >= next_tick || next_interp_draw.is_some_and(|due| now >= due) {
                     break;
                 }
-                let ui_wake = if !paused && (ui_dirty || ui_due.is_some()) {
+                let interp_active = next_interp_draw.is_some();
+                let ui_wake = if !paused && !interp_active && (ui_dirty || ui_due.is_some()) {
                     let earliest = last_draw + UI_FRAME;
                     Some(ui_due.map_or(earliest, |d| d.max(earliest)))
                 } else {
                     None
                 };
-                let wake = ui_wake.map_or(next_frame, |u| u.min(next_frame));
+                let mut wake = next_tick;
+                if let Some(d) = next_interp_draw {
+                    wake = wake.min(d);
+                }
+                if let Some(u) = ui_wake {
+                    wake = wake.min(u);
+                }
                 let wait = wake.saturating_duration_since(now);
 
                 let prev_tabs_len = tabs.len();
@@ -2576,6 +3024,11 @@ mod runtime {
                             &mut surface_config,
                             &mut egui_renderer,
                             &mut held_window,
+                            &pending_paints,
+                            &surface_lost,
+                            &mut surface_configured,
+                            &mut retry_configure,
+                            &mut cached_movie,
                             &mut tabs,
                             &mut active_idx,
                             &mut next_tab_id,
@@ -2609,6 +3062,11 @@ mod runtime {
                                 &mut surface_config,
                                 &mut egui_renderer,
                                 &mut held_window,
+                                &pending_paints,
+                                &surface_lost,
+                                &mut surface_configured,
+                                &mut retry_configure,
+                                &mut cached_movie,
                                 &mut tabs,
                                 &mut active_idx,
                                 &mut next_tab_id,
@@ -2624,24 +3082,32 @@ mod runtime {
                                 return;
                             }
                         }
-                        if tabs.len() != prev_tabs_len || active_idx != prev_active || needs_game_render {
+                        if tabs.len() != prev_tabs_len
+                            || active_idx != prev_active
+                            || needs_game_render
+                            || (interp_active && ui_dirty)
+                        {
                             break;
                         }
                     }
-                    Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                    Err(mpsc::RecvTimeoutError::Disconnected) => {
+                        wait_for_paints(&pending_paints);
+                        return;
+                    }
                     Err(mpsc::RecvTimeoutError::Timeout) => {}
                 }
 
                 let now = Instant::now();
-                if now >= next_frame {
+                if now >= next_tick || next_interp_draw.is_some_and(|due| now >= due) {
                     break;
                 }
 
-                // Standalone UI-only draw between game frames (only when >=16ms away from next
-                // SWF frame so it never steals the game frame's vsync slot!).
-                let ui_ready = (ui_dirty || ui_due.is_some_and(|d| now >= d))
+                // Standalone UI-only draw between game frames when not interpolating (only when
+                // >=16ms away from next SWF frame so it never steals the game frame's vsync slot).
+                let ui_ready = next_interp_draw.is_none()
+                    && (ui_dirty || ui_due.is_some_and(|d| now >= d))
                     && last_draw.elapsed() >= UI_FRAME
-                    && next_frame.saturating_duration_since(now) >= Duration::from_millis(16);
+                    && next_tick.saturating_duration_since(now) >= Duration::from_millis(16);
                 if !paused
                     && ui_ready
                     && let (
@@ -2657,7 +3123,7 @@ mod runtime {
                         blit_pipeline.as_ref(),
                         surface.as_ref(),
                         surface_config.as_ref(),
-                        egui_renderer.as_mut(),
+                        egui_renderer.as_ref(),
                     )
                 {
                     let active_before = active_idx;
@@ -2678,6 +3144,11 @@ mod runtime {
                         surf,
                         cfg,
                         renderer,
+                        &pending_paints,
+                        &surface_lost,
+                        &mut surface_configured,
+                        &mut retry_configure,
+                        &mut cached_movie,
                         &mut tabs,
                         &mut tab_descriptors,
                         &mut active_idx,
@@ -2690,6 +3161,7 @@ mod runtime {
                         &mut needs_game_render,
                         &mobile_perf,
                         &mut perf,
+                        &async_stats,
                     );
                     if active_idx != active_before {
                         pending_game_move = None;
@@ -3011,4 +3483,19 @@ pub extern "C" fn Java_com_grimlite_ri_MainActivity_nativeSetSafeLeftInset(
 ) {
     runtime::SAFE_LEFT_PX.store(left_px.max(0), std::sync::atomic::Ordering::Relaxed);
     runtime::send_global_engine_msg(runtime::EngineMsg::SafeLeftInset(left_px));
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_com_grimlite_ri_MainActivity_nativeSetRefreshMillihertz(
+    _env: jni::EnvUnowned<'_>,
+    _class: jni::objects::JClass<'_>,
+    millihertz: jni::sys::jint,
+) {
+    if millihertz > 0 {
+        runtime::REFRESH_MILLIHERTZ.store(
+            millihertz as u32,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+    }
 }

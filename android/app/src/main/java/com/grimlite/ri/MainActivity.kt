@@ -7,6 +7,7 @@ import android.content.ActivityNotFoundException
 import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.hardware.display.DisplayManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -19,12 +20,14 @@ import android.view.MotionEvent
 import android.view.WindowManager
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.google.androidgamesdk.GameActivity
 import java.io.File
 import kotlin.concurrent.thread
+import kotlin.math.roundToInt
 
 class MainActivity : GameActivity() {
     @Volatile
@@ -121,6 +124,25 @@ class MainActivity : GameActivity() {
             }
         }
 
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) {}
+
+        override fun onDisplayRemoved(displayId: Int) {}
+
+        override fun onDisplayChanged(displayId: Int) = reportRefreshRate()
+    }
+
+    private fun reportRefreshRate() {
+        val hz = try {
+            ContextCompat.getDisplayOrDefault(this).refreshRate
+        } catch (_: Exception) {
+            60f
+        }
+        if (hz.isFinite() && hz > 0f) {
+            nativeSetRefreshMillihertz((hz * 1000f).roundToInt())
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         instance = this
@@ -156,10 +178,18 @@ class MainActivity : GameActivity() {
         )
 
         logAndroidGameMode()
+        reportRefreshRate()
+        (getSystemService(DISPLAY_SERVICE) as? DisplayManager)?.registerDisplayListener(
+            displayListener,
+            null,
+        )
         askPermissionsAndBatteryOnce()
     }
 
     override fun onDestroy() {
+        (getSystemService(DISPLAY_SERVICE) as? DisplayManager)?.unregisterDisplayListener(
+            displayListener,
+        )
         if (instance === this) {
             instance = null
         }
@@ -478,5 +508,8 @@ class MainActivity : GameActivity() {
 
         @JvmStatic
         external fun nativeSetSafeLeftInset(leftPx: Int)
+
+        @JvmStatic
+        external fun nativeSetRefreshMillihertz(millihertz: Int)
     }
 }
