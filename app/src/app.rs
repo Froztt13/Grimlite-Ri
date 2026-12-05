@@ -1691,7 +1691,7 @@ impl MainWindow {
     fn pace_interpolation(&mut self) {
         self.next_draw_time = None;
         self.uncapped = false;
-        if self.minimized || self.occluded {
+        if self.minimized || self.occluded || self.gui.is_active_tab_low_resource() {
             // (A step on trial cannot be judged while nothing is shown: it stands.)
             self.limit_trial = None;
             return;
