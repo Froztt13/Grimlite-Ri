@@ -4,6 +4,7 @@ pub mod capture;
 pub mod external;
 #[cfg(feature = "wgpu")]
 pub mod gpu;
+pub mod pacing;
 pub mod ruffle_host;
 
 use std::path::Path;
