@@ -2,7 +2,9 @@
 
 use parking_lot::Mutex;
 use serde::Deserialize;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -446,30 +448,14 @@ fn install_extracted_platform(
 
     let script_path = stage_dir.join("apply_update.cmd");
     let pid = std::process::id();
-    let bots_copy = if extract_dir.join("bots").is_dir() {
-        format!(
-            "xcopy /E /I /Y \"{}\" \"{}\"\r\n",
-            extract_dir.join("bots").display(),
-            target_dir.join("bots").display()
-        )
-    } else {
-        String::new()
-    };
-    let script = format!(
-        "@echo off\r\n\
-         :wait\r\n\
-         tasklist /FI \"PID eq {pid}\" 2>NUL | find \"{pid}\" >NUL\r\n\
-         if not errorlevel 1 (\r\n\
-           timeout /t 1 /nobreak >NUL\r\n\
-           goto wait\r\n\
-         )\r\n\
-         copy /Y \"{src}\" \"{dst}\"\r\n\
-         {bots_copy}\
-         start \"\" \"{dst}\"\r\n\
-         rmdir /S /Q \"{stage}\"\r\n",
-        src = new_exe.display(),
-        dst = current_exe.display(),
-        stage = stage_dir.display(),
+    let bots_src = extract_dir.join("bots");
+    let script = build_windows_update_script(
+        pid,
+        &new_exe,
+        &current_exe,
+        stage_dir,
+        bots_src.is_dir().then_some(bots_src.as_path()),
+        &target_dir.join("bots"),
     );
     std::fs::write(&script_path, script)
         .map_err(|e| format!("Write updater script failed: {e}"))?;
@@ -481,6 +467,60 @@ fn install_extracted_platform(
         .map_err(|e| format!("Failed to launch updater script: {e}"))?;
 
     Ok(())
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn build_windows_update_script(
+    pid: u32,
+    new_exe: &Path,
+    current_exe: &Path,
+    stage_dir: &Path,
+    bots_src: Option<&Path>,
+    bots_dst: &Path,
+) -> String {
+    let bots_copy = match bots_src {
+        Some(src) => format!(
+            "xcopy /E /I /Y \"{}\" \"{}\"\r\n",
+            src.display(),
+            bots_dst.display()
+        ),
+        None => String::new(),
+    };
+    format!(
+        "@echo off\r\n\
+         :wait\r\n\
+         tasklist /FI \"PID eq {pid}\" /FO CSV /NH 2>NUL | find \"\\\"{pid}\\\"\" >NUL\r\n\
+         if not errorlevel 1 (\r\n\
+           ping -n 2 127.0.0.1 >NUL\r\n\
+           goto wait\r\n\
+         )\r\n\
+         set RETRIES=10\r\n\
+         :copy_loop\r\n\
+         copy /Y \"{src}\" \"{dst}\" >NUL\r\n\
+         if errorlevel 1 (\r\n\
+           set /a RETRIES-=1\r\n\
+           if not \"%RETRIES%\"==\"0\" (\r\n\
+             ping -n 2 127.0.0.1 >NUL\r\n\
+             goto copy_loop\r\n\
+           )\r\n\
+         )\r\n\
+         {bots_copy}\
+         start \"\" \"{dst}\"\r\n\
+         rmdir /S /Q \"{stage}\"\r\n",
+        src = new_exe.display(),
+        dst = current_exe.display(),
+        stage = stage_dir.display(),
+    )
+}
+
+#[cfg(target_os = "macos")]
+fn spawn_delayed_relaunch(command: &str, target: &Path) {
+    let _ = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(command)
+        .arg("_")
+        .arg(target)
+        .spawn();
 }
 
 #[cfg(target_os = "macos")]
@@ -527,12 +567,7 @@ fn install_extracted_platform(
             Ok(s) if s.success() => {
                 let _ = std::fs::remove_dir_all(&backup);
                 let _ = std::fs::remove_dir_all(stage_dir);
-                let _ = std::process::Command::new("sh")
-                    .args([
-                        "-c",
-                        &format!("sleep 1; open -n \"{}\"", bundle_dst.display()),
-                    ])
-                    .spawn();
+                spawn_delayed_relaunch("sleep 1; open -n \"$1\"", &bundle_dst);
                 Ok(())
             }
             other => {
@@ -560,12 +595,7 @@ fn install_extracted_platform(
         }
         let _ = std::fs::remove_file(&backup);
         let _ = std::fs::remove_dir_all(stage_dir);
-        let _ = std::process::Command::new("sh")
-            .args([
-                "-c",
-                &format!("sleep 1; \"{}\" &", current_exe.display()),
-            ])
-            .spawn();
+        spawn_delayed_relaunch("sleep 1; \"$1\" &", &current_exe);
         Ok(())
     }
 }
@@ -674,5 +704,22 @@ mod tests {
         assert!(should_auto_check_on_date(None, "2026-12-03"));
         assert!(should_auto_check_on_date(Some("2026-12-02"), "2026-12-03"));
         assert!(!should_auto_check_on_date(Some("2026-12-03\n"), "2026-12-03"));
+    }
+
+    #[test]
+    fn windows_update_script_avoids_timeout_and_retries_copy() {
+        let script = build_windows_update_script(
+            4242,
+            Path::new("C:\\Temp\\new.exe"),
+            Path::new("C:\\App\\grimlite-ri.exe"),
+            Path::new("C:\\Temp\\stage"),
+            Some(Path::new("C:\\Temp\\bots")),
+            Path::new("C:\\App\\bots"),
+        );
+        assert!(!script.contains("timeout "));
+        assert!(script.contains("ping -n 2 127.0.0.1"));
+        assert!(script.contains("/FO CSV /NH"));
+        assert!(script.contains(":copy_loop"));
+        assert!(script.contains("xcopy /E /I /Y"));
     }
 }
