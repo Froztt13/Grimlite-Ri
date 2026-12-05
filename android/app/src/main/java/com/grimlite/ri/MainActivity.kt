@@ -4,6 +4,8 @@ import android.Manifest
 import android.app.Activity
 import android.app.GameManager
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -400,6 +402,42 @@ class MainActivity : GameActivity() {
      */
     fun updateBotService(active: Boolean, title: String, text: String) {
         GrimliteService.update(applicationContext, active, title, text)
+    }
+
+    /**
+     * Opens an HTTP(S) URL in the system browser / download handler (`OutputCommand::OpenUrl`).
+     */
+    fun openUrl(url: String) {
+        val trimmed = url.trim()
+        if (!trimmed.startsWith("https://") && !trimmed.startsWith("http://")) {
+            Log.w(TAG, "Ignoring non-HTTP URL: $trimmed")
+            return
+        }
+        runOnUiThread {
+            try {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(trimmed)).apply {
+                    addCategory(Intent.CATEGORY_BROWSABLE)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(intent)
+            } catch (e: ActivityNotFoundException) {
+                Log.w(TAG, "No activity available to open URL '$trimmed': $e")
+            }
+        }
+    }
+
+    /**
+     * Copies text to the Android clipboard (`OutputCommand::CopyText`).
+     */
+    fun copyText(text: String) {
+        runOnUiThread {
+            try {
+                val cm = getSystemService(ClipboardManager::class.java)
+                cm?.setPrimaryClip(ClipData.newPlainText("Grimlite Ri", text))
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to copy text to clipboard: $e")
+            }
+        }
     }
 
     private fun sanitizeFileName(raw: String?): String? {

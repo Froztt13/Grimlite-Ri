@@ -1164,6 +1164,38 @@ mod runtime {
         }
     }
 
+    fn jni_call_string_method(
+        app: &AndroidApp,
+        method: &jni::strings::JNIStr,
+        label: &str,
+        arg: &str,
+    ) {
+        let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
+        let activity_raw = app.activity_as_ptr() as jni::sys::jobject;
+        let res = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
+            let activity = unsafe { env.as_cast_raw::<jni::objects::JObject>(&activity_raw) }?;
+            let jarg = jni::objects::JString::from_str(env, arg)?;
+            env.call_method(
+                &*activity,
+                method,
+                jni::jni_sig!("(Ljava/lang/String;)V"),
+                &[jni::objects::JValue::Object(&jarg)],
+            )?;
+            Ok(())
+        });
+        if let Err(e) = res {
+            log::warn!("JNI {label} call failed: {e}");
+        }
+    }
+
+    fn jni_open_url(app: &AndroidApp, url: &str) {
+        jni_call_string_method(app, jni::jni_str!("openUrl"), "openUrl", url);
+    }
+
+    fn jni_copy_text(app: &AndroidApp, text: &str) {
+        jni_call_string_method(app, jni::jni_str!("copyText"), "copyText", text);
+    }
+
     fn summarize_botting_status(tabs: &[AndroidTab]) -> (bool, String, String) {
         let mut lines: Vec<String> = Vec::new();
         for tab in tabs {
@@ -1895,12 +1927,23 @@ mod runtime {
             full_output.textures_delta.append(switched_output.textures_delta);
             full_output.shapes = switched_output.shapes;
             full_output.pixels_per_point = switched_output.pixels_per_point;
+            let mut prev_commands = std::mem::take(&mut full_output.platform_output.commands);
             full_output.platform_output = switched_output.platform_output;
+            prev_commands.append(&mut full_output.platform_output.commands);
+            full_output.platform_output.commands = prev_commands;
             full_output.viewport_output = switched_output.viewport_output;
             *ui_due = full_output
                 .viewport_output
                 .get(&egui::ViewportId::ROOT)
                 .and_then(|vp| Instant::now().checked_add(vp.repaint_delay));
+        }
+
+        for cmd in &full_output.platform_output.commands {
+            match cmd {
+                egui::OutputCommand::OpenUrl(open_url) => jni_open_url(app, &open_url.url),
+                egui::OutputCommand::CopyText(text) => jni_copy_text(app, text),
+                egui::OutputCommand::CopyImage(_) => {}
+            }
         }
 
         let clipped = egui_ctx.tessellate(full_output.shapes, full_output.pixels_per_point);
