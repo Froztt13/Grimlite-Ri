@@ -28,6 +28,10 @@ pub enum EditTarget {
         index: usize,
         draft: String,
     },
+    Item {
+        index: usize,
+        draft: String,
+    },
 }
 
 #[derive(Default)]
@@ -75,6 +79,11 @@ impl CommandEditorWindow {
         self.target = Some(EditTarget::Drop { index, draft: name });
     }
 
+    pub fn open_item(&mut self, index: usize, name: String) {
+        self.error.clear();
+        self.target = Some(EditTarget::Item { index, draft: name });
+    }
+
     pub fn close(&mut self) {
         self.target = None;
         self.error.clear();
@@ -91,6 +100,7 @@ impl CommandEditorWindow {
             EditTarget::Skill { index, .. } => format!("Skill Editor — #{index:02}"),
             EditTarget::Quest { index, .. } => format!("Quest Editor — #{index:02}"),
             EditTarget::Drop { index, .. } => format!("Drop Editor — #{index:02}"),
+            EditTarget::Item { index, .. } => format!("Item Editor — #{index:02}"),
         };
 
         let mut open = true;
@@ -155,6 +165,13 @@ impl CommandEditorWindow {
                                 } => render_quest_fields(ui, draft, item_id_text),
                                 EditTarget::Drop { draft, .. } => {
                                     ui.label("Drop Item Name:");
+                                    ui.add(
+                                        TextEdit::singleline(draft)
+                                            .desired_width(f32::INFINITY),
+                                    );
+                                }
+                                EditTarget::Item { draft, .. } => {
+                                    ui.label("Unbank / Bank Item Name:");
                                     ui.add(
                                         TextEdit::singleline(draft)
                                             .desired_width(f32::INFINITY),
@@ -237,6 +254,14 @@ fn apply_target(target: &mut EditTarget, cfg: &mut BotConfig) -> Result<(), Stri
                 Ok(())
             } else {
                 Err("Drop index out of range".into())
+            }
+        }
+        EditTarget::Item { index, draft } => {
+            if *index < cfg.items.len() {
+                cfg.items[*index] = draft.trim().to_string();
+                Ok(())
+            } else {
+                Err("Item index out of range".into())
             }
         }
     }

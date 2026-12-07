@@ -119,6 +119,8 @@ pub struct BotConfig {
     pub restart_upon_death: bool,
     #[serde(rename = "RestartOnAFK", alias = "RestartOnAfk")]
     pub restart_on_afk: bool,
+    #[serde(default = "default_true")]
+    pub invent_on_start: bool,
     pub bank_on_stop: bool,
     #[serde(default = "default_true")]
     pub exit_combat_before_rest: bool,
@@ -163,6 +165,7 @@ impl Default for BotConfig {
             follow_name: String::new(),
             restart_upon_death: false,
             restart_on_afk: false,
+            invent_on_start: true,
             bank_on_stop: false,
             exit_combat_before_rest: true,
             exit_combat_before_quest: false,
@@ -281,6 +284,7 @@ impl BotConfig {
             "FollowName": self.follow_name,
             "RestartUponDeath": self.restart_upon_death,
             "RestartOnAFK": self.restart_on_afk,
+            "InventOnStart": self.invent_on_start,
             "BankOnStop": self.bank_on_stop,
             "ExitCombatBeforeRest": true,
             "ExitCombatBeforeQuest": false,

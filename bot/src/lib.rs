@@ -527,6 +527,32 @@ impl Bot {
         }
     }
 
+    /// Runs `UnBankItems` on a background thread so the UI thread never blocks.
+    pub fn spawn_unbank_items(self: &Arc<Self>, items: Vec<String>) {
+        if items.is_empty() || !self.is_logged_in() {
+            return;
+        }
+        let bot = Arc::clone(self);
+        let _ = std::thread::Builder::new()
+            .name("grimlite-unbank-items".into())
+            .spawn(move || {
+                crate::commands::item::unbank_items(&bot, &items, None);
+            });
+    }
+
+    /// Runs `BankingItems` on a background thread so the UI thread never blocks.
+    pub fn spawn_banking_items(self: &Arc<Self>, items: Vec<String>) {
+        if items.is_empty() || !self.is_logged_in() {
+            return;
+        }
+        let bot = Arc::clone(self);
+        let _ = std::thread::Builder::new()
+            .name("grimlite-banking-items".into())
+            .spawn(move || {
+                crate::commands::item::banking_items(&bot, &items);
+            });
+    }
+
     pub fn is_logged_in(&self) -> bool {
         self.state.snapshot().logged_in
     }

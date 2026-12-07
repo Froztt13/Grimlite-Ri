@@ -137,12 +137,14 @@ impl BotManagerWindow {
                                     cfg.skills.clear();
                                     cfg.quests.clear();
                                     cfg.drops.clear();
+                                    cfg.items.clear();
                                 } else {
                                     match self.list_kind {
                                         ListKind::Commands => cfg.commands.clear(),
                                         ListKind::Skills => cfg.skills.clear(),
                                         ListKind::Quests => cfg.quests.clear(),
                                         ListKind::Drops => cfg.drops.clear(),
+                                        ListKind::Items => cfg.items.clear(),
                                     }
                                 }
                                 self.selected.clear();
@@ -390,6 +392,10 @@ impl BotManagerWindow {
                                                 self.command_editor
                                                     .open_drop(i, cfg.drops[i].clone());
                                             }
+                                            ListKind::Items => {
+                                                self.command_editor
+                                                    .open_item(i, cfg.items[i].clone());
+                                            }
                                         }
                                     } else if !cmds_locked && resp.clicked() {
                                         // Release focus from any TextEdit so Cmd/Ctrl+C/V/Up/Down work immediately
@@ -438,6 +444,7 @@ impl BotManagerWindow {
             ListKind::Skills => cfg.skills.len(),
             ListKind::Quests => cfg.quests.len(),
             ListKind::Drops => cfg.drops.len(),
+            ListKind::Items => cfg.items.len(),
         }
     }
 
@@ -455,6 +462,7 @@ impl BotManagerWindow {
             },
             ListKind::Quests => Color32::from_rgb(0xC9, 0xAB, 0xB0),
             ListKind::Drops => Color32::from_rgb(0xE1, 0x97, 0xCF),
+            ListKind::Items => Color32::from_rgb(0x9C, 0xD8, 0xF0),
         }
     }
 
@@ -482,6 +490,7 @@ impl BotManagerWindow {
                 }
             }
             ListKind::Drops => cfg.drops[idx].clone(),
+            ListKind::Items => cfg.items[idx].clone(),
         }
     }
 
@@ -491,6 +500,7 @@ impl BotManagerWindow {
             ListKind::Skills => cfg.skills.swap(a, b),
             ListKind::Quests => cfg.quests.swap(a, b),
             ListKind::Drops => cfg.drops.swap(a, b),
+            ListKind::Items => cfg.items.swap(a, b),
         }
     }
 
@@ -546,6 +556,9 @@ impl BotManagerWindow {
                 }
                 ListKind::Drops => {
                     cfg.drops.remove(i);
+                }
+                ListKind::Items => {
+                    cfg.items.remove(i);
                 }
             }
         }
@@ -609,6 +622,12 @@ impl BotManagerWindow {
                 partial.drops = items.clone();
                 ClipboardBuffer::Drops(items)
             }
+            ListKind::Items => {
+                let items: Vec<String> =
+                    indices.into_iter().map(|i| cfg.items[i].clone()).collect();
+                partial.items = items.clone();
+                ClipboardBuffer::Items(items)
+            }
         };
         // Mirror Grimlite-Li: also serialize selected items as .gbot JSON to the OS clipboard
         if let Ok(json) = partial.to_gbot_json() {
@@ -653,6 +672,12 @@ impl BotManagerWindow {
                     }
                     parsed.drops.len()
                 }
+                ListKind::Items if !parsed.items.is_empty() => {
+                    for (offset, item) in parsed.items.iter().cloned().enumerate() {
+                        cfg.items.insert(insert_at + offset, item);
+                    }
+                    parsed.items.len()
+                }
                 _ => 0,
             };
             if count > 0 {
@@ -688,6 +713,12 @@ impl BotManagerWindow {
             (ListKind::Drops, ClipboardBuffer::Drops(items)) if !items.is_empty() => {
                 for (offset, item) in items.iter().cloned().enumerate() {
                     cfg.drops.insert(insert_at + offset, item);
+                }
+                items.len()
+            }
+            (ListKind::Items, ClipboardBuffer::Items(items)) if !items.is_empty() => {
+                for (offset, item) in items.iter().cloned().enumerate() {
+                    cfg.items.insert(insert_at + offset, item);
                 }
                 items.len()
             }

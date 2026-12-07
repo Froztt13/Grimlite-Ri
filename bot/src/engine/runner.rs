@@ -425,6 +425,9 @@ impl BotRunner {
                     "[Bot] Started ({} commands)",
                     config.commands.len()
                 ));
+                if !config.items.is_empty() && config.invent_on_start {
+                    crate::commands::item::unbank_items(&bot, &config.items, Some(&running));
+                }
                 let mut vars = BotVars::default();
                 let mut skill_cursor = 0usize;
                 let mut active_skill_set = String::new();
@@ -584,6 +587,31 @@ impl BotRunner {
                     }
                 }
                 running.store(false, Ordering::Release);
+                let final_cfg = bot.runner.config();
+                if !final_cfg.items.is_empty() && final_cfg.bank_on_stop && bot.is_logged_in() {
+                    if let Some(flash) = bot.flash() {
+                        let snap = bot.player_snapshot();
+                        if snap.state == 2 {
+                            let _ = flash.call_bool("cancelTarget", &[]);
+                        }
+                        if !snap.cell.is_empty() {
+                            let pad = if snap.pad.is_empty() {
+                                "Spawn"
+                            } else {
+                                snap.pad.as_str()
+                            };
+                            let _ = flash.call_bool(
+                                "moveToCell",
+                                &[
+                                    crate::host::FlashArg::from(snap.cell.as_str()),
+                                    crate::host::FlashArg::from(pad),
+                                ],
+                            );
+                        }
+                    }
+                    std::thread::sleep(Duration::from_millis(2000));
+                    crate::commands::item::banking_items(&bot, &final_cfg.items);
+                }
                 bot.logs.push_debug("[Bot] Stopped");
             });
     }

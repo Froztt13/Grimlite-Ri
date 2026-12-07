@@ -95,6 +95,33 @@ impl BotManagerWindow {
                         }
                     }
                 });
+                ui.add_space(3.0);
+                ui.horizontal(|ui| {
+                    if theme::primary_button(ui, "+ Unbank List", [half, 22.0])
+                        .on_hover_text("Add item to the Unbank/Bank Items list")
+                        .clicked()
+                        && !trimmed.is_empty()
+                    {
+                        if !cfg.items.iter().any(|d| d.eq_ignore_ascii_case(&trimmed)) {
+                            cfg.items.push(trimmed.clone());
+                            dirty = true;
+                        }
+                    }
+                    if theme::primary_button(ui, "+ Both", [half, 22.0])
+                        .on_hover_text("Add item to both Drop Whitelist and Unbank/Bank Items list")
+                        .clicked()
+                        && !trimmed.is_empty()
+                    {
+                        if !cfg.drops.iter().any(|d| d.eq_ignore_ascii_case(&trimmed)) {
+                            cfg.drops.push(trimmed.clone());
+                            dirty = true;
+                        }
+                        if !cfg.items.iter().any(|d| d.eq_ignore_ascii_case(&trimmed)) {
+                            cfg.items.push(trimmed.clone());
+                            dirty = true;
+                        }
+                    }
+                });
             });
 
             cols[0].add_space(8.0);
@@ -221,7 +248,7 @@ impl BotManagerWindow {
             });
 
             cols[1].add_space(8.0);
-            group_box(&mut cols[1], "Drop Rules", |ui| {
+            group_box(&mut cols[1], "Drop & Bank Rules", |ui| {
                 dirty |=
                     crate::theme::checkbox(ui, &mut cfg.enable_pickup, "Enable Pickup").changed();
                 dirty |= crate::theme::checkbox(
@@ -235,6 +262,38 @@ impl BotManagerWindow {
                 dirty |=
                     crate::theme::checkbox(ui, &mut cfg.enable_rejection, "Reject Unlisted Drops")
                         .changed();
+                ui.separator();
+                dirty |= crate::theme::checkbox(
+                    ui,
+                    &mut cfg.invent_on_start,
+                    "Items to Invent on Start",
+                )
+                .on_hover_text("Automatically transfer listed Items from Bank to Inventory when the bot starts")
+                .changed();
+                dirty |= crate::theme::checkbox(
+                    ui,
+                    &mut cfg.bank_on_stop,
+                    "Items to Bank on Stop",
+                )
+                .on_hover_text("Automatically transfer listed AC Items (non-equipped, non-Class) to Bank when the bot stops")
+                .changed();
+                ui.add_space(5.0);
+                let half = ((ui.available_width() - 5.0) * 0.5).max(60.0);
+                let can_transfer = !cfg.items.is_empty() && self.bot.is_logged_in();
+                ui.horizontal(|ui| {
+                    if theme::primary_button_enabled(ui, can_transfer, "Unbank Items", [half, 22.0])
+                        .on_hover_text("Transfer all items in the Items list from Bank to Inventory now")
+                        .clicked()
+                    {
+                        self.bot.spawn_unbank_items(cfg.items.clone());
+                    }
+                    if theme::primary_button_enabled(ui, can_transfer, "Bank Items", [half, 22.0])
+                        .on_hover_text("Transfer eligible AC items in the Items list from Inventory to Bank now")
+                        .clicked()
+                    {
+                        self.bot.spawn_banking_items(cfg.items.clone());
+                    }
+                });
             });
         });
         dirty

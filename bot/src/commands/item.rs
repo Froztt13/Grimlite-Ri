@@ -434,10 +434,179 @@ pub fn equip_potion_by_name(flash: &crate::flash::Flash, item_name: &str) {
     }
 }
 
+fn json_bool_field(val: &serde_json::Value, key: &str) -> bool {
+    match val.get(key) {
+        Some(serde_json::Value::Bool(b)) => *b,
+        Some(serde_json::Value::Number(n)) => n.as_i64().unwrap_or(0) != 0,
+        Some(serde_json::Value::String(s)) => {
+            let trimmed = s.trim();
+            trimmed == "1" || trimmed.eq_ignore_ascii_case("true")
+        }
+        _ => false,
+    }
+}
+
+/// Filters `world.myAvatar.items` matching Grimlite-Li `BotManager.cs::BankingItems`:
+/// `!IsEquipped && IsAcItem && Category != "Class" && Name.ToLower() != "treasure potion" && lstItems.Contains(Name)`.
+pub fn filter_bankable_items(inv_items: &[serde_json::Value], wanted: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    for item in inv_items {
+        let name = item
+            .get("sName")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
+        if name.is_empty() || name.eq_ignore_ascii_case("treasure potion") {
+            continue;
+        }
+        let is_equipped = json_bool_field(item, "bEquip") || json_bool_field(item, "bEquipped");
+        let is_ac = json_bool_field(item, "bCoins");
+        let category = item
+            .get("sType")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
+        if is_equipped || !is_ac || category.eq_ignore_ascii_case("Class") {
+            continue;
+        }
+        if wanted.iter().any(|w| w.trim().eq_ignore_ascii_case(name)) {
+            out.push(name.to_string());
+        }
+    }
+    out
+}
+
+fn is_bank_cache_loaded(flash: &crate::flash::Flash) -> bool {
+    flash
+        .call_json::<Vec<serde_json::Value>>(
+            "getGameObject",
+            &[FlashArg::from("world.bankinfo.items")],
+        )
+        .is_ok_and(|items| !items.is_empty())
+}
+
+fn ensure_bank_loaded(
+    bot: &std::sync::Arc<crate::Bot>,
+    flash: &crate::flash::Flash,
+    running: Option<&std::sync::atomic::AtomicBool>,
+) {
+    if is_bank_cache_loaded(flash) {
+        return;
+    }
+    bot.logs.push_debug("[Bot] Loading bank items...");
+    bot.spawn_flash_action("openBank", vec![]);
+    for _ in 0..20 {
+        if let Some(flag) = running
+            && !flag.load(std::sync::atomic::Ordering::Acquire)
+        {
+            return;
+        }
+        if let Some(flag) = running {
+            super::sleep_interruptible(150, flag);
+        } else {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+        }
+        if is_bank_cache_loaded(flash) {
+            return;
+        }
+    }
+}
+
+/// Transfers every item in `items` that exists in bank to inventory (250ms spacing),
+/// loading the bank cache first if it is not yet populated.
+/// Mirrors Grimlite-Li `BotManager.cs::UnBankItems`.
+pub fn unbank_items(
+    bot: &std::sync::Arc<crate::Bot>,
+    items: &[String],
+    running: Option<&std::sync::atomic::AtomicBool>,
+) {
+    if items.is_empty() || !bot.is_logged_in() {
+        return;
+    }
+    let Some(flash) = bot.flash() else {
+        return;
+    };
+    ensure_bank_loaded(bot, &flash, running);
+    bot.logs.push_debug("[Bot] Unbanking items to inventory...");
+    for item in items {
+        if let Some(flag) = running
+            && !flag.load(std::sync::atomic::Ordering::Acquire)
+        {
+            break;
+        }
+        let trimmed = item.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let in_bank = flash
+            .call_bool("hasBankItem", &[FlashArg::from(trimmed), FlashArg::from(1)])
+            .unwrap_or(false);
+        if !in_bank {
+            continue;
+        }
+        let _ = flash.call_bool("transferToInv", &[FlashArg::from(trimmed)]);
+        if let Some(flag) = running {
+            super::sleep_interruptible(250, flag);
+        } else {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+    }
+    bot.logs.push_debug("[Bot] Unbanking done.");
+}
+
+/// Transfers eligible AC items listed in `items` from inventory to bank (100ms spacing),
+/// mirroring Grimlite-Li `BotManager.cs::BankingItems`.
+pub fn banking_items(bot: &crate::Bot, items: &[String]) {
+    if items.is_empty() || !bot.is_logged_in() {
+        return;
+    }
+    let Some(flash) = bot.flash() else {
+        return;
+    };
+    bot.logs.push_debug("[Bot] Banking items from inventory...");
+    let inv_items = flash
+        .call_json::<Vec<serde_json::Value>>(
+            "getGameObject",
+            &[FlashArg::from("world.myAvatar.items")],
+        )
+        .unwrap_or_default();
+    let to_bank = filter_bankable_items(&inv_items, items);
+    for name in to_bank {
+        let _ = flash.call_bool("transferToBank", &[FlashArg::from(name.as_str())]);
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    bot.logs.push_debug("[Bot] Banking done.");
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn filters_bankable_items_matching_grimlite_li_rules() {
+        let inv = vec![
+            json!({"sName": "Void Highlord", "sType": "Class", "bCoins": 1, "bEquip": 0}),
+            json!({"sName": "Treasure Potion", "sType": "Item", "bCoins": 1, "bEquip": 0}),
+            json!({"sName": "Equipped Sword", "sType": "Sword", "bCoins": 1, "bEquip": 1}),
+            json!({"sName": "Non-AC Helm", "sType": "Helm", "bCoins": 0, "bEquip": 0}),
+            json!({"sName": "Unlisted AC Armor", "sType": "Armor", "bCoins": 1, "bEquip": 0}),
+            json!({"sName": "Legion Token", "sType": "Item", "bCoins": 1, "bEquip": 0}),
+            json!({"sName": "Necrotic Sword of Doom", "sType": "Sword", "bCoins": true, "bEquip": false}),
+        ];
+        let wanted = vec![
+            "Void Highlord".to_string(),
+            "Treasure Potion".to_string(),
+            "Equipped Sword".to_string(),
+            "Non-AC Helm".to_string(),
+            "legion token".to_string(),
+            "Necrotic Sword of Doom".to_string(),
+        ];
+        assert_eq!(
+            filter_bankable_items(&inv, &wanted),
+            vec!["Legion Token".to_string(), "Necrotic Sword of Doom".to_string()]
+        );
+    }
 
     #[test]
     fn maps_boost_names_to_objdata_fields() {

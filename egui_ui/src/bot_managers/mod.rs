@@ -35,10 +35,17 @@ enum ListKind {
     Skills,
     Quests,
     Drops,
+    Items,
 }
 
 impl ListKind {
-    const ALL: &[Self] = &[Self::Commands, Self::Skills, Self::Quests, Self::Drops];
+    const ALL: &[Self] = &[
+        Self::Commands,
+        Self::Skills,
+        Self::Quests,
+        Self::Drops,
+        Self::Items,
+    ];
 
     fn label(self) -> &'static str {
         match self {
@@ -46,6 +53,7 @@ impl ListKind {
             Self::Skills => "Skills",
             Self::Quests => "Quests",
             Self::Drops => "Drops",
+            Self::Items => "Items",
         }
     }
 }
@@ -102,6 +110,7 @@ enum ClipboardBuffer {
     Skills(Vec<SkillEntry>),
     Quests(Vec<QuestEntry>),
     Drops(Vec<String>),
+    Items(Vec<String>),
 }
 
 pub struct BotManagerWindow {
