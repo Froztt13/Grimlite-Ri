@@ -47,6 +47,7 @@ pub struct AccountsWindow {
     selected_server: String,
     pending_launches: Vec<LaunchAccountSpec>,
     pending_delete: Option<(usize, String)>,
+    dragging_idx: Option<usize>,
 
     add_username: String,
     add_password: String,
@@ -70,6 +71,7 @@ impl AccountsWindow {
             selected_server: "Yorumi".to_string(),
             pending_launches: Vec::new(),
             pending_delete: None,
+            dragging_idx: None,
             add_username: String::new(),
             add_password: String::new(),
             show_add_password: false,
@@ -87,6 +89,7 @@ impl AccountsWindow {
         if !self.open {
             self.was_open = false;
             self.pending_delete = None;
+            self.dragging_idx = None;
             return;
         }
 
@@ -338,6 +341,7 @@ impl AccountsWindow {
                         let mut remove_idx: Option<usize> = None;
                         let mut fill_target: Option<SavedAccount> = None;
                         let mut login_target: Option<SavedAccount> = None;
+                        let mut drop_slot: Option<(usize, f32, f32, f32)> = None;
 
                         theme::list_box(ui, Some(list_h), |ui| {
                             ScrollArea::vertical()
@@ -346,6 +350,11 @@ impl AccountsWindow {
                                 .show(ui, |ui| {
                                     ui.spacing_mut().item_spacing.y = 2.0;
                                     let q = self.filter.trim().to_ascii_lowercase();
+                                    let can_reorder = q.is_empty() && self.accounts.len() > 1;
+                                    if !can_reorder {
+                                        self.dragging_idx = None;
+                                    }
+                                    let pointer_pos = ui.ctx().pointer_interact_pos();
 
                                     if self.accounts.is_empty() {
                                         ui.label(
@@ -357,6 +366,8 @@ impl AccountsWindow {
                                         );
                                     } else {
                                         let mut visible_idx = 0usize;
+                                        let mut first_row_rect: Option<egui::Rect> = None;
+                                        let mut last_row_rect: Option<egui::Rect> = None;
                                         for (idx, acc) in self.accounts.iter().enumerate() {
                                             if !q.is_empty()
                                                 && !acc.username.to_ascii_lowercase().contains(&q)
@@ -367,7 +378,8 @@ impl AccountsWindow {
                                             let revealed = self.revealed_rows.contains(&key);
                                             let mut checked =
                                                 self.selected_accounts.contains(&key);
-                                            theme::list_row(
+                                            let is_dragged = self.dragging_idx == Some(idx);
+                                            let row_resp = theme::list_row(
                                                 ui,
                                                 visible_idx,
                                                 checked,
@@ -375,6 +387,50 @@ impl AccountsWindow {
                                                 |ui| {
                                                     ui.horizontal(|ui| {
                                                         ui.spacing_mut().item_spacing.x = 4.0;
+
+                                                        let grip_sense = if can_reorder {
+                                                            egui::Sense::drag()
+                                                        } else {
+                                                            egui::Sense::hover()
+                                                        };
+                                                        let (grip_rect, grip_resp) = ui
+                                                            .allocate_exact_size(
+                                                                egui::vec2(14.0, 20.0),
+                                                                grip_sense,
+                                                            );
+                                                        let grip_color = if !can_reorder {
+                                                            Color32::from_rgba_unmultiplied(
+                                                                150, 155, 165, 65,
+                                                            )
+                                                        } else if is_dragged || grip_resp.hovered()
+                                                        {
+                                                            Palette::TEXT_PRIMARY
+                                                        } else {
+                                                            Palette::TEXT_MUTED
+                                                        };
+                                                        paint_drag_grip(
+                                                            ui.painter(),
+                                                            grip_rect,
+                                                            grip_color,
+                                                        );
+                                                        if can_reorder {
+                                                            if grip_resp.drag_started() {
+                                                                self.dragging_idx = Some(idx);
+                                                            }
+                                                            if grip_resp.hovered()
+                                                                && self.dragging_idx.is_none()
+                                                            {
+                                                                ui.ctx().set_cursor_icon(
+                                                                    egui::CursorIcon::Grab,
+                                                                );
+                                                            }
+                                                            grip_resp
+                                                                .on_hover_text("Drag to reorder");
+                                                        } else if !q.is_empty() {
+                                                            grip_resp.on_hover_text(
+                                                                "Clear search filter to reorder",
+                                                            );
+                                                        }
 
                                                         if ui
                                                             .checkbox(&mut checked, "")
@@ -392,9 +448,9 @@ impl AccountsWindow {
                                                         // Keep username/password on left and buttons pinned neatly on right.
                                                         let actions_w = 42.0 + 46.0 + 44.0 + 22.0 + 16.0;
                                                         let left_w =
-                                                            (ui.available_width() - actions_w).max(80.0);
-                                                        let user_w = (left_w * 0.56).max(52.0);
-                                                        let pass_w = (left_w - user_w - 4.0).max(32.0);
+                                                            (ui.available_width() - actions_w).max(64.0);
+                                                        let user_w = (left_w * 0.56).max(46.0);
+                                                        let pass_w = (left_w - user_w - 4.0).max(28.0);
 
                                                         ui.allocate_ui_with_layout(
                                                             egui::vec2(user_w, 20.0),
@@ -525,7 +581,71 @@ impl AccountsWindow {
                                                     });
                                                 },
                                             );
+                                            if first_row_rect.is_none() {
+                                                first_row_rect = Some(row_resp.rect);
+                                            }
+                                            last_row_rect = Some(row_resp.rect);
+
+                                            if is_dragged {
+                                                ui.painter().rect_stroke(
+                                                    row_resp.rect,
+                                                    egui::CornerRadius::same(4),
+                                                    Stroke::new(1.0, Palette::ACCENT_BRAND),
+                                                    egui::StrokeKind::Inside,
+                                                );
+                                            }
+
+                                            if self.dragging_idx.is_some()
+                                                && let Some(pos) = pointer_pos
+                                                && pos.y >= row_resp.rect.top()
+                                                && pos.y <= row_resp.rect.bottom()
+                                            {
+                                                let (slot, line_y) =
+                                                    if pos.y < row_resp.rect.center().y {
+                                                        (idx, row_resp.rect.top())
+                                                    } else {
+                                                        (idx + 1, row_resp.rect.bottom())
+                                                    };
+                                                drop_slot = Some((
+                                                    slot,
+                                                    row_resp.rect.left() + 2.0,
+                                                    row_resp.rect.right() - 2.0,
+                                                    line_y,
+                                                ));
+                                            }
                                             visible_idx += 1;
+                                        }
+
+                                        if self.dragging_idx.is_some()
+                                            && drop_slot.is_none()
+                                            && let Some(pos) = pointer_pos
+                                        {
+                                            if let Some(first) = first_row_rect
+                                                && pos.y < first.top()
+                                            {
+                                                drop_slot = Some((
+                                                    0,
+                                                    first.left() + 2.0,
+                                                    first.right() - 2.0,
+                                                    first.top(),
+                                                ));
+                                            } else if let Some(last) = last_row_rect
+                                                && pos.y > last.bottom()
+                                            {
+                                                drop_slot = Some((
+                                                    self.accounts.len(),
+                                                    last.left() + 2.0,
+                                                    last.right() - 2.0,
+                                                    last.bottom(),
+                                                ));
+                                            }
+                                        }
+
+                                        if let Some((_, x0, x1, y)) = drop_slot {
+                                            ui.painter().line_segment(
+                                                [egui::pos2(x0, y), egui::pos2(x1, y)],
+                                                Stroke::new(2.0, Palette::ACCENT_BRAND),
+                                            );
                                         }
 
                                         if visible_idx == 0 {
@@ -538,6 +658,50 @@ impl AccountsWindow {
                                     }
                                 });
                         });
+
+                        if let Some(from_idx) = self.dragging_idx {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                            if let (Some(pos), Some(acc)) =
+                                (ui.ctx().pointer_interact_pos(), self.accounts.get(from_idx))
+                            {
+                                egui::Area::new(egui::Id::new("grimlite_account_drag_ghost"))
+                                    .order(egui::Order::Tooltip)
+                                    .interactable(false)
+                                    .fixed_pos(pos + egui::vec2(12.0, -10.0))
+                                    .show(ui.ctx(), |ui| {
+                                        egui::Frame::new()
+                                            .fill(Palette::BG_SURFACE)
+                                            .stroke(Stroke::new(1.0, Palette::ACCENT_BRAND))
+                                            .corner_radius(egui::CornerRadius::same(4))
+                                            .inner_margin(egui::Margin::symmetric(8, 3))
+                                            .show(ui, |ui| {
+                                                ui.label(
+                                                    RichText::new(&acc.username)
+                                                        .small()
+                                                        .strong()
+                                                        .color(Color32::WHITE),
+                                                );
+                                            });
+                                    });
+                            }
+                            if !ui.ctx().input(|i| i.pointer.primary_down()) {
+                                if let Some((insert_before, _, _, _)) = drop_slot
+                                    && let Some(to_idx) = resolve_drop_index(
+                                        from_idx,
+                                        insert_before,
+                                        self.accounts.len(),
+                                    )
+                                    && reorder_account(&mut self.accounts, from_idx, to_idx)
+                                {
+                                    save_accounts(&self.accounts);
+                                    self.pending_delete = None;
+                                    if let Some(moved) = self.accounts.get(to_idx) {
+                                        self.status = format!("Moved '{}'", moved.username);
+                                    }
+                                }
+                                self.dragging_idx = None;
+                            }
+                        }
 
                         if let Some(idx) = remove_idx
                             && let Some(acc) = self.accounts.get(idx)
@@ -692,6 +856,37 @@ fn clean_flash_text(raw: &str) -> String {
         return String::new();
     }
     serde_json::from_str::<String>(trimmed).unwrap_or_else(|_| trimmed.to_string())
+}
+
+fn paint_drag_grip(painter: &egui::Painter, rect: egui::Rect, color: Color32) {
+    let cx = rect.center().x;
+    let cy = rect.center().y;
+    for dy in [-4.0, 0.0, 4.0] {
+        for dx in [-2.0, 2.0] {
+            painter.circle_filled(egui::pos2(cx + dx, cy + dy), 1.1, color);
+        }
+    }
+}
+
+fn resolve_drop_index(from: usize, insert_before: usize, len: usize) -> Option<usize> {
+    if len < 2 || from >= len || insert_before > len {
+        return None;
+    }
+    let to = if insert_before > from {
+        insert_before - 1
+    } else {
+        insert_before
+    };
+    (to != from && to < len).then_some(to)
+}
+
+fn reorder_account(accounts: &mut Vec<SavedAccount>, from: usize, to: usize) -> bool {
+    if from == to || from >= accounts.len() || to >= accounts.len() {
+        return false;
+    }
+    let item = accounts.remove(from);
+    accounts.insert(to, item);
+    true
 }
 
 fn upsert_account(accounts: &mut Vec<SavedAccount>, entry: SavedAccount) {
@@ -970,6 +1165,50 @@ mod tests {
         );
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].password, "new");
+    }
+
+    #[test]
+    fn reorder_account_and_drop_index_move_entries_accurately() {
+        let mut list = vec![
+            SavedAccount {
+                username: "alpha".into(),
+                password: "1".into(),
+            },
+            SavedAccount {
+                username: "beta".into(),
+                password: "2".into(),
+            },
+            SavedAccount {
+                username: "gamma".into(),
+                password: "3".into(),
+            },
+        ];
+
+        // Moving index 0 before slot 0 or 1 is a no-op.
+        assert_eq!(resolve_drop_index(0, 0, list.len()), None);
+        assert_eq!(resolve_drop_index(0, 1, list.len()), None);
+
+        // Dragging alpha (0) to bottom half of beta (slot 2) lands at index 1.
+        let to = resolve_drop_index(0, 2, list.len()).unwrap();
+        assert_eq!(to, 1);
+        assert!(reorder_account(&mut list, 0, to));
+        assert_eq!(
+            list.iter().map(|a| a.username.as_str()).collect::<Vec<_>>(),
+            vec!["beta", "alpha", "gamma"]
+        );
+
+        // Dragging gamma (2) to top half of beta (slot 0) lands at index 0.
+        let to = resolve_drop_index(2, 0, list.len()).unwrap();
+        assert_eq!(to, 0);
+        assert!(reorder_account(&mut list, 2, to));
+        assert_eq!(
+            list.iter().map(|a| a.username.as_str()).collect::<Vec<_>>(),
+            vec!["gamma", "beta", "alpha"]
+        );
+
+        // Out-of-bounds and same-index operations are rejected cleanly.
+        assert!(!reorder_account(&mut list, 1, 1));
+        assert!(!reorder_account(&mut list, 5, 0));
     }
 
     #[test]
