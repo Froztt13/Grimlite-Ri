@@ -122,13 +122,13 @@ impl Default for BotOptions {
 
 /// Unified single-source-of-truth Game Options engine shared by the standalone Game Options
 /// window, Bot Manager's Options tab, Hotkeys, and `BotRunner`.
+///
+/// Gameplay options are initialized once when a `.gbot` is loaded and remain live in whatever
+/// state the user leaves them checked across bot start/stop cycles.
 #[derive(Default)]
 pub struct OptionsStore {
     inner: RwLock<BotOptions>,
-    live_without_starting: AtomicBool,
     low_resource_mode: AtomicBool,
-    pre_bot_hide_players: AtomicBool,
-    bot_enabled_hide_players: AtomicBool,
 }
 
 impl OptionsStore {
@@ -144,14 +144,6 @@ impl OptionsStore {
         let mut guard = self.inner.write();
         f(&mut guard);
         guard.clone()
-    }
-
-    pub fn is_live_without_starting(&self) -> bool {
-        self.live_without_starting.load(Ordering::Acquire)
-    }
-
-    pub fn set_live_without_starting(&self, enabled: bool) {
-        self.live_without_starting.store(enabled, Ordering::Release);
     }
 
     /// Whether Flash rendering is suspended for this tab (headless-style low resource mode).
@@ -177,40 +169,9 @@ impl OptionsStore {
             || o.follow_enabled
     }
 
-    /// Activates all options configured in a `.gbot` when `BotRunner` starts.
-    /// Remembers whether `hide_players` was already enabled in-game before starting so stopping
-    /// the bot does not forcibly disable the user's pre-existing in-game Hide Players preference.
-    pub fn activate_for_bot(&self, cfg: &BotConfig) -> BotOptions {
-        let mut guard = self.inner.write();
-        let was_hidden = guard.hide_players;
-        self.pre_bot_hide_players
-            .store(was_hidden, Ordering::Release);
-        self.bot_enabled_hide_players
-            .store(cfg.hide_players, Ordering::Release);
-
-        guard.infinite_range |= cfg.infinite_attack_range;
-        guard.provoke_monsters |= cfg.provoke_monsters;
-        guard.enemy_magnet |= cfg.enemy_magnet;
-        guard.lag_killer |= cfg.lag_killer;
-        if cfg.hide_players {
-            guard.hide_players = true;
-        }
-        guard.skip_cutscenes |= cfg.skip_cutscenes;
-        guard.disable_animations |= cfg.disable_animations;
-        guard.anti_counter |= cfg.anti_counter;
-        if cfg.walk_speed_enabled {
-            guard.walk_speed_enabled = true;
-            guard.walk_speed = cfg.walk_speed.clamp(1, 99);
-        }
-        if cfg.follow_check && !cfg.follow_name.trim().is_empty() {
-            guard.follow_enabled = true;
-            guard.follow_player = cfg.follow_name.clone();
-        }
-        guard.clone()
-    }
-
-    /// Mirrors Bot Manager's Options tab directly into the live runtime options (used while the
-    /// bot is running or "Enable options without starting" is checked).
+    /// Applies gameplay options from a `BotConfig` into the live runtime options (used once when
+    /// a `.gbot` is loaded and on live edits from Bot Manager's Options tab).
+    /// Preserves persistent preferences (`fps`, `lag_killer_image`, `lag_killer_image_rev`).
     pub fn sync_from_bot_config(&self, cfg: &BotConfig) -> BotOptions {
         let mut guard = self.inner.write();
         guard.infinite_range = cfg.infinite_attack_range;
@@ -231,32 +192,6 @@ impl OptionsStore {
         guard.follow_player = cfg.follow_name.clone();
         guard.clone()
     }
-
-    /// Disables all active runtime gameplay options when the bot stops (or when live preview is
-    /// turned off). Preserves persistent preferences (`fps`, `lag_killer_image`, `anti_counter`)
-    /// and respects pre-existing in-game `hide_players` if the bot did not enable it.
-    pub fn stop_active_options(&self) -> BotOptions {
-        self.live_without_starting.store(false, Ordering::Release);
-        let pre_hide = self.pre_bot_hide_players.swap(false, Ordering::AcqRel);
-        let bot_hide = self.bot_enabled_hide_players.swap(false, Ordering::AcqRel);
-
-        let mut guard = self.inner.write();
-        guard.infinite_range = false;
-        guard.provoke_monsters = false;
-        guard.enemy_magnet = false;
-        guard.lag_killer = false;
-        guard.disable_animations = false;
-        guard.skip_cutscenes = false;
-        guard.walk_speed_enabled = false;
-        guard.walk_speed = 8;
-        guard.follow_enabled = false;
-        if bot_hide {
-            guard.hide_players = false;
-        } else {
-            guard.hide_players = pre_hide;
-        }
-        guard.clone()
-    }
 }
 
 #[cfg(test)]
@@ -264,11 +199,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn stop_active_options_turns_off_bot_toggles_and_preserves_fps() {
+    fn sync_from_bot_config_applies_options_once_and_preserves_persistent_prefs() {
         let store = OptionsStore::default();
         store.update(|o| {
             o.fps = 45;
-            o.hide_players = false;
+            o.lag_killer_image = Some("wallpaper.jpg".to_string());
+            o.lag_killer_image_rev = 3;
         });
 
         let mut cfg = BotConfig::default();
@@ -283,41 +219,46 @@ mod tests {
         cfg.walk_speed = 20;
         cfg.follow_check = true;
         cfg.follow_name = "Master".to_string();
+        cfg.anti_counter = false;
 
-        let active = store.activate_for_bot(&cfg);
-        assert!(active.lag_killer);
-        assert!(active.provoke_monsters);
-        assert!(active.hide_players);
-        assert_eq!(active.walk_speed, 20);
+        let applied = store.sync_from_bot_config(&cfg);
+        assert!(applied.infinite_range);
+        assert!(applied.provoke_monsters);
+        assert!(applied.enemy_magnet);
+        assert!(applied.lag_killer);
+        assert!(applied.hide_players);
+        assert!(applied.disable_animations);
+        assert!(applied.skip_cutscenes);
+        assert!(applied.walk_speed_enabled);
+        assert_eq!(applied.walk_speed, 20);
+        assert!(applied.follow_enabled);
+        assert_eq!(applied.follow_player, "Master");
+        assert!(!applied.anti_counter);
+        assert_eq!(applied.fps, 45);
+        assert_eq!(applied.lag_killer_image.as_deref(), Some("wallpaper.jpg"));
+        assert_eq!(applied.lag_killer_image_rev, 3);
         assert!(store.any_gameplay_active());
-
-        let stopped = store.stop_active_options();
-        assert!(!stopped.infinite_range);
-        assert!(!stopped.provoke_monsters);
-        assert!(!stopped.enemy_magnet);
-        assert!(!stopped.lag_killer);
-        assert!(!stopped.hide_players);
-        assert!(!stopped.disable_animations);
-        assert!(!stopped.skip_cutscenes);
-        assert!(!stopped.walk_speed_enabled);
-        assert_eq!(stopped.walk_speed, 8);
-        assert!(!stopped.follow_enabled);
-        assert_eq!(stopped.fps, 45);
-        assert!(!store.any_gameplay_active());
     }
 
     #[test]
-    fn stop_active_options_preserves_preexisting_ingame_hide_players_when_bot_did_not_enable_it() {
+    fn sync_from_bot_config_replaces_previous_bot_options_on_new_load() {
         let store = OptionsStore::default();
-        store.update(|o| o.hide_players = true);
 
-        let mut cfg = BotConfig::default();
-        cfg.lag_killer = true;
-        cfg.hide_players = false;
+        let mut first = BotConfig::default();
+        first.lag_killer = true;
+        first.provoke_monsters = true;
+        first.walk_speed_enabled = true;
+        first.walk_speed = 24;
+        store.sync_from_bot_config(&first);
 
-        store.activate_for_bot(&cfg);
-        let stopped = store.stop_active_options();
-        assert!(!stopped.lag_killer);
-        assert!(stopped.hide_players);
+        let mut second = BotConfig::default();
+        second.infinite_attack_range = true;
+        let updated = store.sync_from_bot_config(&second);
+
+        assert!(updated.infinite_range);
+        assert!(!updated.lag_killer);
+        assert!(!updated.provoke_monsters);
+        assert!(!updated.walk_speed_enabled);
+        assert_eq!(updated.walk_speed, 8);
     }
 }

@@ -431,8 +431,6 @@ impl BotRunner {
                 let mut call_stack: Vec<BotCallFrame> = Vec::new();
                 let mut current_bot_dir = bot.runner.loaded_dir();
 
-                bot.options.activate_for_bot(&config);
-
                 while running.load(Ordering::Acquire) {
                     if config.commands.is_empty() {
                         break;
@@ -586,7 +584,6 @@ impl BotRunner {
                     }
                 }
                 running.store(false, Ordering::Release);
-                bot.stop_active_options();
                 bot.logs.push_debug("[Bot] Stopped");
             });
     }

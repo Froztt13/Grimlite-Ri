@@ -420,6 +420,18 @@ impl Bot {
             cfg.commands.len(),
             cfg.drops.len()
         ));
+        let prev_hide = self.options.get().hide_players;
+        let applied = self.options.sync_from_bot_config(&cfg);
+        if applied.hide_players != prev_hide
+            && let Some(flash) = self.flash()
+        {
+            let hide = applied.hide_players;
+            let _ = std::thread::Builder::new()
+                .name("grimlite-load-hide-players".into())
+                .spawn(move || {
+                    let _ = flash.call_bool("setHidePlayers", &[FlashArg::Bool(hide)]);
+                });
+        }
         self.runner.set_loaded_path(None);
         self.runner.load_config(display_name, cfg);
         Ok(())
@@ -491,9 +503,6 @@ impl Bot {
     pub fn stop_bot(&self) {
         let was_running = self.runner.is_running();
         self.runner.stop();
-        if was_running {
-            self.stop_active_options();
-        }
         if was_running && self.is_logged_in() {
             let snap = self.state.snapshot();
             let cell = snap.cell;
@@ -562,34 +571,6 @@ impl Bot {
         self.options.set(opts);
     }
 
-    /// Disables all active runtime gameplay options and immediately pushes the off-state to Flash
-    /// (called on `stop_bot`, runner exit, or disabling live preview).
-    pub fn stop_active_options(&self) {
-        let prev_hide = self.options.get().hide_players;
-        let stopped = self.options.stop_active_options();
-        let hide_changed = prev_hide != stopped.hide_players;
-        if let Some(flash) = self.flash() {
-            let _ = std::thread::Builder::new()
-                .name("grimlite-options-stop".into())
-                .spawn(move || {
-                    let _ = flash.call_bool("setEnemyMagnet", &[FlashArg::Bool(false)]);
-                    let _ = flash.call_bool("setLagKiller", &[FlashArg::Bool(false)]);
-                    if hide_changed {
-                        let _ = flash.call_bool(
-                            "setHidePlayers",
-                            &[FlashArg::Bool(stopped.hide_players)],
-                        );
-                    }
-                    let _ = flash.call_bool("setDisableAnimations", &[FlashArg::Bool(false)]);
-                    let _ = flash.call_bool("setSkipCutscenes", &[FlashArg::Bool(false)]);
-                    let _ = flash.call_bool(
-                        "setWalkSpeedOpt",
-                        &[FlashArg::Bool(false), FlashArg::from(8)],
-                    );
-                });
-        }
-    }
-
     pub fn start_spammer(&self, packets: Vec<String>, delay_ms: u64) {
         self.spammer.set_packets(packets);
         self.spammer.set_delay_ms(delay_ms);
@@ -648,6 +629,7 @@ impl Bot {
                     if opts.hide_players != enabled {
                         opts.hide_players = enabled;
                         self.hide_players_from_game.store(true, Ordering::Release);
+                        self.runner.sync_game_options_from_live(&opts);
                         self.options.set(opts);
                     }
                 }
@@ -669,6 +651,7 @@ impl Bot {
             .name("grimlite-worker".into())
             .spawn(move || {
                 let mut applied: Option<BotOptions> = None;
+                let mut was_logged_in = false;
                 let mut tick: u64 = 0;
                 loop {
                     std::thread::sleep(Duration::from_millis(500));
@@ -676,14 +659,16 @@ impl Bot {
                     if !bot.is_game_loaded() {
                         continue;
                     }
+                    let logged_in = bot.state.snapshot().logged_in;
+                    let just_logged_in = logged_in && !was_logged_in;
+                    was_logged_in = logged_in;
+
                     let desired = bot.options.get();
-                    let options_changed = applied.as_ref() != Some(&desired);
-                    let need_provoke = desired.provoke_monsters
-                        && tick.is_multiple_of(2)
-                        && bot.state.snapshot().logged_in;
-                    let need_follow = desired.follow_enabled
-                        && tick.is_multiple_of(4)
-                        && bot.state.snapshot().logged_in;
+                    let options_changed = applied.as_ref() != Some(&desired) || just_logged_in;
+                    let need_provoke =
+                        desired.provoke_monsters && tick.is_multiple_of(2) && logged_in;
+                    let need_follow =
+                        desired.follow_enabled && tick.is_multiple_of(4) && logged_in;
 
                     // Fast path: player state and walk speed are maintained inside AS3 `onFrame`
                     // (`playerState` push-on-change + `optWalkSpeedEnabled`), so when no options
@@ -739,9 +724,10 @@ impl Bot {
                             flash.call_bool("setLagKiller", &[FlashArg::Bool(desired.lag_killer)]);
                         let hide_from_game =
                             bot.hide_players_from_game.swap(false, Ordering::AcqRel);
-                        let hide_changed = applied
-                            .as_ref()
-                            .is_some_and(|a| a.hide_players != desired.hide_players);
+                        let hide_changed = applied.as_ref().map_or(
+                            desired.hide_players,
+                            |a| a.hide_players != desired.hide_players,
+                        ) || (just_logged_in && desired.hide_players);
                         if hide_changed && !hide_from_game {
                             let _ = flash.call_bool(
                                 "setHidePlayers",
@@ -883,5 +869,48 @@ mod tests {
 
         pads.insert("spawn".into());
         assert_eq!(choose_fallback_pad(&pads), "Spawn");
+    }
+
+    #[test]
+    fn load_gbot_sets_options_once_and_stop_bot_keeps_checked_state() {
+        let bot = Bot::new();
+        let sample = r#"{
+            "InfiniteAttackRange": true,
+            "ProvokeMonsters": true,
+            "LagKiller": true,
+            "HidePlayers": true,
+            "DisableAnimations": true,
+            "SkipCutscenes": true,
+            "WalkSpeedEnabled": true,
+            "WalkSpeed": 18
+        }"#;
+
+        bot.load_gbot_str("farm.gbot", sample).expect("load sample gbot");
+        let after_load = bot.options.get();
+        assert!(after_load.infinite_range);
+        assert!(after_load.provoke_monsters);
+        assert!(after_load.lag_killer);
+        assert!(after_load.hide_players);
+        assert!(after_load.disable_animations);
+        assert!(after_load.skip_cutscenes);
+        assert!(after_load.walk_speed_enabled);
+        assert_eq!(after_load.walk_speed, 18);
+
+        // User manually toggles an option after loading.
+        let mut edited = after_load;
+        edited.lag_killer = false;
+        bot.apply_live_options(edited);
+
+        // Stopping the bot must not reset or restore options.
+        bot.stop_bot();
+        let after_stop = bot.options.get();
+        assert!(after_stop.infinite_range);
+        assert!(after_stop.provoke_monsters);
+        assert!(!after_stop.lag_killer);
+        assert!(after_stop.hide_players);
+        assert!(after_stop.disable_animations);
+        assert!(after_stop.skip_cutscenes);
+        assert!(after_stop.walk_speed_enabled);
+        assert_eq!(after_stop.walk_speed, 18);
     }
 }

@@ -15,8 +15,6 @@ impl BotManagerWindow {
         let mut dirty = false;
         let mut opt_changed = false;
         let mut hide_players_toggled = false;
-        let bot_running = self.bot.runner.is_running();
-        let mut live_enabled = self.bot.options.is_live_without_starting();
 
         if cfg.server.trim().is_empty() {
             cfg.server = AQW_SERVERS[0].to_string();
@@ -257,11 +255,11 @@ impl BotManagerWindow {
                     });
                 });
 
-                // Follow player (locked while live options are active, matching chkEnableSettings)
+                // Follow player (checkbox locks player name input while active)
                 let mut c9 = false;
                 ui.horizontal(|ui| {
-                    ui.add_enabled_ui(!live_enabled, |ui| {
-                        c9 |= crate::theme::checkbox(ui, &mut cfg.follow_check, "Follow").changed();
+                    c9 |= crate::theme::checkbox(ui, &mut cfg.follow_check, "Follow").changed();
+                    ui.add_enabled_ui(!cfg.follow_check, |ui| {
                         c9 |= ui
                             .add(
                                 TextEdit::singleline(&mut cfg.follow_name)
@@ -284,21 +282,7 @@ impl BotManagerWindow {
                 ui.add_space(3.0);
                 ui.separator();
                 ui.horizontal(|ui| {
-                    if crate::theme::checkbox(ui, &mut live_enabled, "Enable options without starting")
-                        .changed()
-                    {
-                        self.bot.options.set_live_without_starting(live_enabled);
-                        if live_enabled {
-                            self.bot.options.sync_from_bot_config(cfg);
-                            self.bot.spawn_flash_action(
-                                "setHidePlayers",
-                                vec![FlashArg::Bool(cfg.hide_players)],
-                            );
-                        } else if !bot_running {
-                            self.bot.stop_active_options();
-                        }
-                    }
-                    let active_now = bot_running || live_enabled;
+                    let active_now = self.bot.options.any_gameplay_active();
                     ui.label(
                         RichText::new(if active_now { "Active" } else { "Idle" })
                             .small()
@@ -308,11 +292,16 @@ impl BotManagerWindow {
                                 theme::Palette::TEXT_MUTED
                             }),
                     );
+                    ui.label(
+                        RichText::new("• Live & applied once on bot load")
+                            .small()
+                            .color(theme::Palette::TEXT_MUTED),
+                    );
                 });
             });
         });
 
-        if opt_changed && (bot_running || live_enabled) {
+        if opt_changed {
             self.bot.options.sync_from_bot_config(cfg);
             if hide_players_toggled {
                 self.bot.spawn_flash_action(

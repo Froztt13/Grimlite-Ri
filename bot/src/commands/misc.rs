@@ -68,7 +68,7 @@ pub fn execute(ctx: &mut CommandContext<'_>, cmd: &BotCommand) -> usize {
         BotCommand::Provoke { enabled } => {
             let mut opts = ctx.bot.options.get();
             opts.provoke_monsters = *enabled;
-            ctx.bot.apply_options(opts);
+            ctx.bot.apply_live_options(opts);
         }
         BotCommand::SetFPS { fps } => {
             let mut opts = ctx.bot.options.get();
@@ -200,7 +200,7 @@ pub fn execute(ctx: &mut CommandContext<'_>, cmd: &BotCommand) -> usize {
                         ctx.bot
                             .runner
                             .sync_active_sub_bot(display_name.clone(), ctx.config.clone());
-                        ctx.bot.options.activate_for_bot(ctx.config);
+                        ctx.bot.options.sync_from_bot_config(ctx.config);
                         ctx.bot.logs.push_debug(format!(
                             "[Bot] Loaded sub-bot `{display_name}` (stack depth {})",
                             ctx.call_stack.len()
@@ -231,7 +231,7 @@ pub fn execute(ctx: &mut CommandContext<'_>, cmd: &BotCommand) -> usize {
                 ctx.bot
                     .runner
                     .sync_active_sub_bot(restored_name.clone(), ctx.config.clone());
-                ctx.bot.options.activate_for_bot(ctx.config);
+                ctx.bot.options.sync_from_bot_config(ctx.config);
                 ctx.bot.logs.push_debug(format!(
                     "[Bot] Returned to `{restored_name}` at index {resume_idx} (stack depth {})",
                     ctx.call_stack.len()
