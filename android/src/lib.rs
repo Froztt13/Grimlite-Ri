@@ -985,12 +985,12 @@ mod runtime {
         let bot_gbot_save = bot.clone();
         let save_gbot: grimlite_egui::bot_managers::FileDialogFn = Box::new(move || {
             let cfg = bot_gbot_save.runner.config();
-            if let Ok(json) = serde_json::to_string_pretty(&cfg) {
+            if let Ok(json) = cfg.to_gbot_json() {
                 jni_save_document(
                     &app_gbot_save,
                     tab_id,
                     DOC_SAVE_GBOT,
-                    "application/json",
+                    "application/x-gbot",
                     "bot.gbot",
                     &json,
                 );

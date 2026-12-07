@@ -202,6 +202,17 @@ enum InventoryTab {
     Drops,
 }
 
+impl InventoryTab {
+    fn index(self) -> usize {
+        match self {
+            Self::Inventory => 0,
+            Self::Temp => 1,
+            Self::Bank => 2,
+            Self::Drops => 3,
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ItemTypeFilter {
     All,
@@ -293,6 +304,7 @@ struct Session {
     maid: MaidWindow,
     last_active_cmd_idx: Option<usize>,
     last_inv_sync: Instant,
+    inv_searches: [String; 4],
     // Next-packet filtered log (already-written packets are never retroactively filtered)
     last_pkt_ver: u64,
     last_pkt_seq: u64,
@@ -350,6 +362,7 @@ impl Session {
             maid,
             last_active_cmd_idx: None,
             last_inv_sync: Instant::now() - std::time::Duration::from_secs(10),
+            inv_searches: Default::default(),
             last_pkt_ver: 0,
             last_pkt_seq: 0,
             packet_log: VecDeque::with_capacity(256),
@@ -360,6 +373,14 @@ impl Session {
         self.engine
             .as_ref()
             .is_some_and(HeadlessEngine::is_running)
+    }
+
+    fn inv_search(&self, tab: InventoryTab) -> &str {
+        &self.inv_searches[tab.index()]
+    }
+
+    fn inv_search_mut(&mut self, tab: InventoryTab) -> &mut String {
+        &mut self.inv_searches[tab.index()]
     }
 
     fn stop(&mut self) {
@@ -465,8 +486,7 @@ struct HeadlessApp {
     show_server_packets: bool,
     show_client_packets: bool,
 
-    // Inventory & Quests filters
-    inv_search: String,
+    // Quests filter
     quest_search: String,
     quest_active_only: bool,
 
@@ -499,7 +519,6 @@ impl HeadlessApp {
             auto_scroll: true,
             show_server_packets: false,
             show_client_packets: false,
-            inv_search: String::new(),
             quest_search: String::new(),
             quest_active_only: false,
             show_about: false,
@@ -1221,8 +1240,10 @@ impl eframe::App for HeadlessApp {
                                 format!("Drops ({})", drops.len()),
                             );
                             ui.separator();
+                            let inv_tab_idx = self.inv_tab.index();
                             ui.add(
-                                TextEdit::singleline(&mut self.inv_search)
+                                TextEdit::singleline(sess.inv_search_mut(self.inv_tab))
+                                    .id(egui::Id::new(("inv_search", &id, inv_tab_idx)))
                                     .hint_text("Search items...")
                                     .desired_width(180.0),
                             );
@@ -1276,7 +1297,7 @@ impl eframe::App for HeadlessApp {
                             ui.separator();
 
                             let room_id = sess.bot.state.room_id();
-                            let q = self.inv_search.trim().to_lowercase();
+                            let q = sess.inv_search(self.inv_tab).trim().to_lowercase();
                             let filtered_drops: Vec<_> = drops
                                 .iter()
                                 .filter(|d| {
@@ -1383,7 +1404,7 @@ impl eframe::App for HeadlessApp {
                             }
                             ui.separator();
 
-                            let q = self.inv_search.trim().to_lowercase();
+                            let q = sess.inv_search(self.inv_tab).trim().to_lowercase();
                             let mut filtered: Vec<&SimpleItem> = items
                                 .iter()
                                 .filter(|it| {
