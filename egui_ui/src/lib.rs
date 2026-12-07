@@ -649,6 +649,31 @@ pub fn show_detached_window_sized(
     );
 }
 
+/// Expands `base_bounds` on the left, right, and bottom so detached windows can be dragged
+/// partially past the main window borders while keeping enough of the header visible to grab.
+fn detached_window_constrain_rect(
+    base_bounds: egui::Rect,
+    win_size: Option<egui::Vec2>,
+) -> egui::Rect {
+    const KEEP_VISIBLE_X: f32 = 80.0;
+    const KEEP_VISIBLE_Y: f32 = 32.0;
+
+    let Some(size) = win_size else {
+        return base_bounds;
+    };
+    let keep_x = KEEP_VISIBLE_X.min(size.x).min(base_bounds.width());
+    let keep_y = KEEP_VISIBLE_Y.min(size.y).min(base_bounds.height());
+    let extra_x = (size.x - keep_x).max(0.0);
+    let extra_bottom = (size.y - keep_y).max(0.0);
+    egui::Rect::from_min_max(
+        egui::pos2(base_bounds.min.x - extra_x, base_bounds.min.y),
+        egui::pos2(
+            base_bounds.max.x + extra_x,
+            base_bounds.max.y + extra_bottom,
+        ),
+    )
+}
+
 /// Detached window with optional `min_size`, `max_width`, and custom header controls.
 #[allow(clippy::too_many_arguments)]
 pub fn show_detached_window_sized_ex(
@@ -688,8 +713,10 @@ pub fn show_detached_window_sized_ex(
         .unwrap_or(false);
     let was_collapsed = collapsed;
 
+    let base_bounds = mobile_bounds.unwrap_or_else(|| ctx.content_rect());
+    let win_id = egui::Id::new(id);
     let mut win = egui::Window::new(title)
-        .id(egui::Id::new(id))
+        .id(win_id)
         .title_bar(false)
         .frame(theme::window_frame(ctx))
         .collapsible(false);
@@ -703,19 +730,21 @@ pub fn show_detached_window_sized_ex(
         if let Some(mw) = max_width {
             init_size.x = init_size.x.min(mw);
         }
-        win = win.default_size(init_size).resizable(true);
+        let eff_max_w = max_width
+            .map_or(base_bounds.width(), |mw| mw.min(base_bounds.width()))
+            .max(1.0);
+        let eff_max_h = base_bounds.height().max(1.0);
+        win = win
+            .default_size(init_size)
+            .resizable(true)
+            .max_width(eff_max_w)
+            .max_height(eff_max_h);
         if let Some(min) = eff_min {
             win = win.min_size(min);
         }
-        if let Some(mw) = max_width {
-            win = win.max_width(mw);
-        }
     }
-    if let Some(bounds) = mobile_bounds {
-        win = win.constrain_to(bounds);
-    } else {
-        win = win.constrain(true);
-    }
+    let current_size = ctx.memory(|m| m.area_rect(win_id)).map(|r| r.size());
+    win = win.constrain_to(detached_window_constrain_rect(base_bounds, current_size));
     win.show(ctx, |ui| {
         let prev_item_spacing = ui.spacing().item_spacing;
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -1530,5 +1559,30 @@ impl GrimliteUi {
                 );
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detached_window_constrain_rect_allows_partial_off_edge_while_keeping_header_grab() {
+        let base = egui::Rect::from_min_max(egui::pos2(58.0, 28.0), egui::pos2(800.0, 480.0));
+
+        // First frame (no recorded size): spawns strictly inside base bounds.
+        assert_eq!(detached_window_constrain_rect(base, None), base);
+
+        // Measured window (400x300): can extend past left, right, and bottom, but never top.
+        let expanded = detached_window_constrain_rect(base, Some(egui::vec2(400.0, 300.0)));
+        assert_eq!(expanded.min.x, 58.0 - 320.0);
+        assert_eq!(expanded.max.x, 800.0 + 320.0);
+        assert_eq!(expanded.min.y, 28.0);
+        assert_eq!(expanded.max.y, 480.0 + 268.0);
+
+        // Collapsed window (height <= 32px): bottom snaps inside base bounds so header stays visible.
+        let collapsed = detached_window_constrain_rect(base, Some(egui::vec2(300.0, 28.0)));
+        assert_eq!(collapsed.min.y, 28.0);
+        assert_eq!(collapsed.max.y, 480.0);
     }
 }
