@@ -8,7 +8,7 @@
 plugin = {
     name = "Message Taunter",
     author = "Grimlite-Ri",
-    version = "1.0.0",
+    version = "1.1.0",
     description = "Triggers skill 5 on Odd/Even special anims message counts; resets on cell change",
     tick_ms = 200,
 }
@@ -157,27 +157,70 @@ function ui()
     local mode = get_trigger_mode()
 
     return {
-        { type = "card", title = "Setup", items = {
-            { type = "label", text = "Scroll / Potion:", muted = true },
-            { type = "row", items = {
-                { type = "input", id = "potion_name", hint = "Scroll of Enrage", default = "Scroll of Enrage", width = 186 },
-                { type = "button", label = "Equip", primary = true, on_click = "on_equip_potion", width = 62 },
-            }},
-            { type = "label", text = "Catch Text (comma-separated):", muted = true },
-            { type = "input", id = "trigger_text", hint = "e.g. prepares, truth, listen", default = "" },
-            { type = "segmented", id = "trigger_mode", options = { "All", "Odd", "Even" }, default = "All", on_change = "on_mode_changed" },
-        }},
-        { type = "card", title = "Control", items = {
-            { type = "row", items = {
-                { type = "toggle", id = "enabled", label_off = "Start Taunter", label_on = "Taunter: ON", default = false, on_change = "on_toggle_enabled", full_width = false },
-                { type = "button", label = "Reset", danger = true, on_click = "on_reset", width = 68 },
-            }},
-            { type = "separator" },
-            { type = "label", text = "Count: " .. tostring(msg_count) .. " (" .. mode .. " mode)", strong = true },
-            { type = "label", text = "Cell: " .. (last_cell ~= "" and last_cell or "-"), muted = true },
-            { type = "label", text = "Last Match: " .. last_match, muted = true },
-            { type = "label", text = "Status: " .. status_text, muted = true },
-        }},
+        {
+            type = "card",
+            title = "Setup",
+            items = {
+                { type = "label", text = "Scroll / Potion:", muted = true },
+                {
+                    type = "row",
+                    items = {
+                        {
+                            type = "input",
+                            id = "potion_name",
+                            hint = "Scroll of Enrage",
+                            default = "Scroll of Enrage",
+                            width = 186
+                        },
+                        { type = "button", label = "Equip", primary = true, on_click = "on_equip_potion", width = 62 },
+                    }
+                },
+                { type = "label", text = "Catch Text (comma-separated):", muted = true },
+                { type = "input", id = "trigger_text", hint = "e.g. prepares, truth, listen", default = "" },
+                {
+                    type = "segmented",
+                    id = "trigger_mode",
+                    options = { "All", "Odd", "Even" },
+                    default = "All",
+                    on_change = "on_mode_changed"
+                },
+            }
+        },
+        {
+            type = "card",
+            title = "Control",
+            items = {
+                {
+                    type = "row",
+                    items = {
+                        {
+                            type = "toggle",
+                            id = "enabled",
+                            label_off = "Start Taunter",
+                            label_on = "Taunter: ON",
+                            default = false,
+                            on_change = "on_toggle_enabled",
+                            full_width = false
+                        },
+                        {
+                            type = "toggle",
+                            id = "auto_attack",
+                            label_off = "Auto Attack",
+                            label_on = "Auto Attack: ON",
+                            default = false,
+                            on_change = "on_toggle_auto_attack",
+                            full_width = false
+                        },
+                    }
+                },
+                { type = "separator" },
+                { type = "label", text = "Count: " .. tostring(msg_count) .. " (" .. mode .. " mode)", strong = true },
+                { type = "label", text = "Cell: " .. (last_cell ~= "" and last_cell or "-"), muted = true },
+                { type = "label", text = "Last Match: " .. last_match, muted = true },
+                { type = "label", text = "Status: " .. status_text, muted = true },
+                { type = "button", label = "Reset", danger = true, on_click = "on_reset", width = 40 },
+            }
+        },
     }
 end
 
@@ -213,6 +256,19 @@ function on_mode_changed(mode)
     status_text = "Switched to " .. tostring(mode) .. " mode"
 end
 
+function on_toggle_auto_attack(enabled)
+    if enabled and not player.is_logged_in() then
+        ui_state.set("auto_attack", false)
+        status_text = "Not logged in"
+        return
+    end
+    player.set_auto_attack(enabled)
+    local active = player.is_auto_attack()
+    ui_state.set("auto_attack", active)
+    status_text = active and "Auto Attack enabled" or "Auto Attack disabled"
+    log(status_text)
+end
+
 function on_reset()
     msg_count = 0
     last_match = "(none)"
@@ -225,6 +281,10 @@ function on_reset()
 end
 
 function on_tick()
+    local aa_active = player.is_auto_attack()
+    if ui_state.get("auto_attack") ~= aa_active then
+        ui_state.set("auto_attack", aa_active)
+    end
     if not ui_state.get("enabled") then
         return
     end

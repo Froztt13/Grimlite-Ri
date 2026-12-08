@@ -286,6 +286,27 @@ pub(super) fn register_api(
     {
         let b = bot.clone();
         player.set(
+            "set_auto_attack",
+            lua.create_function(move |_, enabled: bool| {
+                if enabled {
+                    b.auto_attack.start(b.clone());
+                } else {
+                    b.auto_attack.stop(b.clone());
+                }
+                Ok(())
+            })?,
+        )?;
+    }
+    {
+        let b = bot.clone();
+        player.set(
+            "is_auto_attack",
+            lua.create_function(move |_, ()| Ok(b.auto_attack.is_running()))?,
+        )?;
+    }
+    {
+        let b = bot.clone();
+        player.set(
             "use_skill",
             lua.create_function(move |_, idx: String| {
                 if let Some(f) = b.flash() {
@@ -589,4 +610,38 @@ fn register_option_setter(
             Ok(())
         })?,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registers_auto_attack_api_and_loads_message_taunter_example() {
+        let bot = Bot::new();
+        let lua = Lua::new();
+        let alive = Arc::new(AtomicBool::new(true));
+        let state = Arc::new(RwLock::new(PluginSharedState::default()));
+        register_api(&lua, bot, "test".into(), alive, state).expect("register lua api");
+
+        let src = include_str!("../../../plugins/examples/message_taunter.lua");
+        lua.load(src).exec().expect("load message_taunter.lua");
+        let ui_fn: mlua::Function = lua.globals().get("ui").expect("ui() function");
+        let _nodes: mlua::Table = ui_fn.call(()).expect("call ui()");
+
+        let silencer_src = include_str!("../../../plugins/examples/silencer.lua");
+        lua.load(silencer_src).exec().expect("load silencer.lua");
+        let silencer_ui: mlua::Function = lua.globals().get("ui").expect("silencer ui() function");
+        let _silencer_nodes: mlua::Table = silencer_ui.call(()).expect("call silencer ui()");
+
+        let is_aa: bool = lua
+            .load("return player.is_auto_attack()")
+            .eval()
+            .expect("eval player.is_auto_attack");
+        assert!(!is_aa);
+
+        lua.load("player.set_auto_attack(false)")
+            .exec()
+            .expect("call player.set_auto_attack");
+    }
 }

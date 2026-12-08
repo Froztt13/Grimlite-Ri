@@ -175,6 +175,8 @@ Horizontal divider line.
   - `player.set_spawn_point()`
 - **Combat & Auras**:
   - `player.attack(target?: string)` (default `"*"`)
+  - `player.set_auto_attack(enabled: bool)`
+  - `player.is_auto_attack() -> bool`
   - `player.use_skill(index: string)` (`"1"`..`"5"`)
   - `player.force_use_skill(index: string)`
   - `player.skill_available(index: string) -> int` (`0` = ready, `> 0` = cooldown ms)
