@@ -1,12 +1,11 @@
-//! Standalone Game Options window & Low Resource Mode canvas overlay.
+//! Standalone Game Options window.
 
 use crate::bot_managers::FileDialogFn;
 use crate::{MobileGraphicsApi, MobilePerfState, MobileRenderPreset, show_detached_window_sized, theme};
-use egui::{Align2, Area, Color32, Context, CornerRadius, Frame, Id, Margin, Order, RichText, ScrollArea, Slider, Stroke};
+use egui::{Context, RichText, ScrollArea, Slider};
 use grimlite_bot::Bot;
 use grimlite_bot::host::FlashArg;
 use std::sync::Arc;
-use std::time::Duration;
 
 /// Detached `Game Options` tool window (Gameplay toggles, Speed & FPS, Low Resource Mode,
 /// Android Graphics & Memory controls, and Lag Killer Wallpaper).
@@ -439,121 +438,5 @@ impl GameOptionsWindow {
             self.bot.apply_live_options(opts);
         }
         self.open = open;
-    }
-
-    /// Renders a lightweight centered status card over the dark canvas while Low Resource Mode is active.
-    /// Placed on `Order::Background` so all tool windows and dialogs float cleanly on top.
-    pub fn show_low_resource_overlay(&self, ctx: &Context) {
-        if !self.bot.options.is_low_resource_mode() {
-            return;
-        }
-
-        // Gentle 1 Hz refresh so live telemetry stays current at near-zero CPU/GPU cost.
-        ctx.request_repaint_after(Duration::from_secs(1));
-
-        let snap = self.bot.player_snapshot();
-        let bot_on = self.bot.runner.is_running();
-        let maid_on = self.bot.maid.is_running();
-        let aa_on = self.bot.auto_attack.is_running();
-
-        Area::new(Id::new("grimlite_low_resource_overlay"))
-            .order(Order::Middle)
-            .interactable(true)
-            .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 14.0))
-            .show(ctx, |ui| {
-                Frame::new()
-                    .fill(theme::Palette::BG_SURFACE)
-                    .stroke(Stroke::new(1.0, theme::Palette::BORDER_CONTROL))
-                    .corner_radius(CornerRadius::same(10))
-                    .inner_margin(Margin::symmetric(22, 16))
-                    .show(ui, |ui| {
-                        ui.set_width(290.0);
-                        ui.vertical_centered(|ui| {
-                            ui.horizontal(|ui| {
-                                let (bar, _) = ui.allocate_exact_size(
-                                    egui::vec2(3.0, 16.0),
-                                    egui::Sense::hover(),
-                                );
-                                ui.painter().rect_filled(
-                                    bar,
-                                    CornerRadius::same(1),
-                                    theme::Palette::ACCENT_BRAND,
-                                );
-                                ui.label(
-                                    RichText::new("Low Resource Mode")
-                                        .size(15.0)
-                                        .strong()
-                                        .color(Color32::WHITE),
-                                );
-                            });
-                            ui.add_space(2.0);
-                            ui.label(
-                                RichText::new(
-                                    "Flash rendering paused — bot & network remain active",
-                                )
-                                .small()
-                                .color(theme::Palette::TEXT_MUTED),
-                            );
-                        });
-
-                        ui.add_space(10.0);
-
-                        Frame::new()
-                            .fill(theme::Palette::BG_INPUT)
-                            .stroke(Stroke::new(1.0, theme::Palette::BORDER_SUBTLE))
-                            .corner_radius(CornerRadius::same(6))
-                            .inner_margin(Margin::symmetric(10, 8))
-                            .show(ui, |ui| {
-                                ui.set_min_width(ui.available_width());
-                                theme::player_telemetry(ui, &snap);
-                                if !snap.map.is_empty() {
-                                    ui.add_space(4.0);
-                                    let loc = if snap.cell.is_empty() {
-                                        snap.map.clone()
-                                    } else {
-                                        format!("{} ({})", snap.map, snap.cell)
-                                    };
-                                    ui.label(
-                                        RichText::new(format!("Map: {loc}"))
-                                            .small()
-                                            .color(theme::Palette::TEXT_MUTED),
-                                    );
-                                }
-                            });
-
-                        ui.add_space(8.0);
-
-                        ui.horizontal(|ui| {
-                            let badge = |ui: &mut egui::Ui, label: &str, active: bool| {
-                                let (bg, fg) = if active {
-                                    (theme::Palette::SUCCESS_BG, theme::Palette::SUCCESS)
-                                } else {
-                                    (theme::Palette::BG_BUTTON, theme::Palette::TEXT_MUTED)
-                                };
-                                Frame::new()
-                                    .fill(bg)
-                                    .corner_radius(CornerRadius::same(4))
-                                    .inner_margin(Margin::symmetric(7, 2))
-                                    .show(ui, |ui| {
-                                        ui.label(RichText::new(label).small().strong().color(fg));
-                                    });
-                            };
-                            badge(ui, if bot_on { "Bot: ON" } else { "Bot: OFF" }, bot_on);
-                            badge(ui, if maid_on { "Maid: ON" } else { "Maid: OFF" }, maid_on);
-                            badge(ui, if aa_on { "AA: ON" } else { "AA: OFF" }, aa_on);
-                        });
-
-                        ui.add_space(12.0);
-
-                        ui.vertical_centered(|ui| {
-                            if theme::primary_button(ui, "Restore Flash Rendering", [190.0, 26.0])
-                                .clicked()
-                            {
-                                self.bot.options.set_low_resource_mode(false);
-                                ctx.request_repaint();
-                            }
-                        });
-                    });
-            });
     }
 }

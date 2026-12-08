@@ -145,7 +145,7 @@ impl GrimliteUi {
             self.show_bot_manager = !self.show_bot_manager;
         }
 
-        self.game_options.show_low_resource_overlay(ctx);
+        self.low_resource.show(ctx);
         if self.show_about {
             self.show_about_window(ctx);
         }

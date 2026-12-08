@@ -3,6 +3,7 @@
 pub mod bot_managers;
 pub mod command_editor;
 pub mod game_options;
+pub mod low_resource;
 pub mod maid;
 pub mod mobile;
 pub mod system;
@@ -13,6 +14,7 @@ pub mod updater;
 
 use crate::bot_managers::{BotManagerWindow, FileDialogFn};
 use crate::game_options::GameOptionsWindow;
+use crate::low_resource::LowResourceOverlay;
 use crate::tools::ToolsWindows;
 use egui::{Color32, Context, Panel, RichText, ScrollArea, Ui};
 use grimlite_bot::Bot;
@@ -820,6 +822,7 @@ pub struct GrimliteUi {
     bot: Arc<Bot>,
     bot_manager: BotManagerWindow,
     pub(crate) game_options: GameOptionsWindow,
+    pub(crate) low_resource: LowResourceOverlay,
     tools: ToolsWindows,
 
     show_about: bool,
@@ -850,6 +853,7 @@ impl GrimliteUi {
     ) -> Self {
         let bot_manager = BotManagerWindow::new(bot.clone(), pick_gbot, save_gbot);
         let game_options = GameOptionsWindow::new(bot.clone());
+        let low_resource = LowResourceOverlay::new(bot.clone());
         let tools = ToolsWindows::new(bot.clone());
         let updater = grimlite_bot::updater::AppUpdater::new(grimlite_bot::updater::AppFlavor::Desktop);
         updater.check_now(false);
@@ -857,6 +861,7 @@ impl GrimliteUi {
             bot,
             bot_manager,
             game_options,
+            low_resource,
             tools,
             show_about: false,
             show_bot_manager: false,
@@ -1064,7 +1069,7 @@ impl GrimliteUi {
             self.show_bot_manager = !self.show_bot_manager;
         }
 
-        self.game_options.show_low_resource_overlay(ctx);
+        self.low_resource.show(ctx);
 
         if self.show_about {
             self.show_about_window(ctx);
