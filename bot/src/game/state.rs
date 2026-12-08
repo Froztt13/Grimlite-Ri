@@ -88,6 +88,7 @@ pub struct GameState {
     pub player: RwLock<PlayerSnapshot>,
     pub user_id: RwLock<i32>,
     pub room_id: RwLock<i32>,
+    pub room_number: RwLock<String>,
     pub drops: RwLock<HashMap<i32, DropItem>>,
     pub inventory: RwLock<Vec<SimpleItem>>,
     pub equipped_ids: RwLock<HashSet<i32>>,
@@ -133,6 +134,10 @@ impl GameState {
         *self.room_id.read()
     }
 
+    pub fn room_number(&self) -> String {
+        self.room_number.read().clone()
+    }
+
     pub fn drop_list(&self) -> Vec<DropItem> {
         self.drops.read().values().cloned().collect()
     }
@@ -163,7 +168,10 @@ impl GameState {
         let mut cells = Vec::new();
         let mut push_unique = |c: &str| {
             let trimmed = c.trim();
-            if !trimmed.is_empty() && !cells.iter().any(|x: &String| x.eq_ignore_ascii_case(trimmed))
+            if !trimmed.is_empty()
+                && !cells
+                    .iter()
+                    .any(|x: &String| x.eq_ignore_ascii_case(trimmed))
             {
                 cells.push(trimmed.to_string());
             }
@@ -238,9 +246,7 @@ impl GameState {
             .find(|m| {
                 m.hp > 0
                     && (cell.is_empty() || m.cell.eq_ignore_ascii_case(&cell))
-                    && (lower == "*"
-                        || lower.is_empty()
-                        || m.name.to_lowercase().contains(&lower))
+                    && (lower == "*" || lower.is_empty() || m.name.to_lowercase().contains(&lower))
             })
             .cloned()
     }
@@ -267,6 +273,7 @@ impl GameState {
         *self.player.write() = PlayerSnapshot::default();
         *self.user_id.write() = 0;
         *self.room_id.write() = 0;
+        self.room_number.write().clear();
         self.drops.write().clear();
         self.inventory.write().clear();
         self.temp_inventory.write().clear();
@@ -326,6 +333,13 @@ impl StatePacketInterceptor {
             "moveToArea" => {
                 if let Some(area) = json_i64(o.get("areaId")) {
                     *self.state.room_id.write() = area as i32;
+                }
+                if let Some(area_name) = o.get("areaName").and_then(|a| a.as_str()) {
+                    let room_num = area_name
+                        .rsplit_once('-')
+                        .map(|(_, num)| num.trim())
+                        .unwrap_or("");
+                    *self.state.room_number.write() = room_num.to_string();
                 }
                 let my_user = self.state.player.read().username.clone();
                 if let Some(map) = o.get("strMapName").and_then(|m| m.as_str()) {
@@ -672,8 +686,7 @@ impl StatePacketInterceptor {
                             continue;
                         };
                         let is_temp = json_bool(item.get("bTemp"))
-                            || (!inv.iter().any(|x| x.id == id)
-                                && temp.iter().any(|x| x.id == id));
+                            || (!inv.iter().any(|x| x.id == id) && temp.iter().any(|x| x.id == id));
                         let qty_now = json_i64(item.get("iQtyNow")).map(|v| v as i32);
                         let delta_qty = json_i64(item.get("iQty")).unwrap_or(1) as i32;
                         let target = if is_temp { &mut *temp } else { &mut *inv };
@@ -853,10 +866,7 @@ impl StatePacketInterceptor {
                         let mut quests = self.state.quests.write();
                         if let Some(q) = quests.get_mut(&qid) {
                             q.accepted = false;
-                            (
-                                q.name.clone(),
-                                if ok { q.reqs.clone() } else { Vec::new() },
-                            )
+                            (q.name.clone(), if ok { q.reqs.clone() } else { Vec::new() })
                         } else {
                             (String::new(), Vec::new())
                         }
@@ -1081,13 +1091,10 @@ impl StatePacketInterceptor {
                         {
                             for aura in auras_arr {
                                 if let Some(nam) = aura.get("nam").and_then(|n| n.as_str()) {
-                                    let dur_s = aura
-                                        .get("dur")
-                                        .and_then(|d| d.as_f64())
-                                        .unwrap_or(0.0);
+                                    let dur_s =
+                                        aura.get("dur").and_then(|d| d.as_f64()).unwrap_or(0.0);
                                     if dur_s > 0.0 {
-                                        let exp = now
-                                            + std::time::Duration::from_secs_f64(dur_s);
+                                        let exp = now + std::time::Duration::from_secs_f64(dur_s);
                                         map.insert((mid, nam.to_lowercase()), exp);
                                     }
                                 }
@@ -1152,7 +1159,8 @@ impl StatePacketInterceptor {
                 self.logs.push_chat(parts[4]);
             }
             "warning" if parts.len() >= 5 => {
-                self.logs.push_debug(format!("[Server Warning] {}", parts[4]));
+                self.logs
+                    .push_debug(format!("[Server Warning] {}", parts[4]));
                 self.logs.push_chat(format!("[Warning] {}", parts[4]));
             }
             "server" if parts.len() >= 5 => {
@@ -1173,8 +1181,8 @@ fn json_i64(v: Option<&serde_json::Value>) -> Option<i64> {
 
 fn equip_slot_group(category: &str) -> &'static str {
     match category.trim().to_lowercase().as_str() {
-        "sword" | "axe" | "dagger" | "gun" | "handgun" | "rifle" | "bow" | "mace"
-        | "gauntlet" | "polearm" | "staff" | "wand" | "whip" | "weapon" => "weapon",
+        "sword" | "axe" | "dagger" | "gun" | "handgun" | "rifle" | "bow" | "mace" | "gauntlet"
+        | "polearm" | "staff" | "wand" | "whip" | "weapon" => "weapon",
         "class" => "class",
         "armor" => "armor",
         "helm" => "helm",
@@ -1190,9 +1198,7 @@ fn json_bool(v: Option<&serde_json::Value>) -> bool {
     match v {
         Some(serde_json::Value::Bool(b)) => *b,
         Some(serde_json::Value::Number(n)) => n.as_i64().unwrap_or(0) != 0,
-        Some(serde_json::Value::String(s)) => {
-            s == "1" || s.eq_ignore_ascii_case("true")
-        }
+        Some(serde_json::Value::String(s)) => s == "1" || s.eq_ignore_ascii_case("true"),
         _ => false,
     }
 }
@@ -1231,10 +1237,11 @@ mod tests {
         let interceptor = StatePacketInterceptor::new(state.clone(), logs);
 
         let mut msg = MessageInfo::new(
-            r#"{"t":"xt","b":{"r":-1,"o":{"cmd":"moveToArea","areaId":12345,"strMapName":"yulgar"}}}"#,
+            r#"{"t":"xt","b":{"r":-1,"o":{"cmd":"moveToArea","areaId":12345,"areaName":"yulgar-9099","strMapName":"yulgar"}}}"#,
         );
         interceptor.intercept(&mut msg, false);
         assert_eq!(state.room_id(), 12345);
+        assert_eq!(state.room_number(), "9099");
         assert_eq!(state.snapshot().map, "yulgar");
 
         let mut drop_msg = MessageInfo::new(

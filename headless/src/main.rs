@@ -370,9 +370,7 @@ impl Session {
     }
 
     fn is_running(&self) -> bool {
-        self.engine
-            .as_ref()
-            .is_some_and(HeadlessEngine::is_running)
+        self.engine.as_ref().is_some_and(HeadlessEngine::is_running)
     }
 
     fn inv_search(&self, tab: InventoryTab) -> &str {
@@ -632,7 +630,8 @@ impl eframe::App for HeadlessApp {
                                     } else {
                                         Color32::from_rgb(107, 114, 128)
                                     };
-                                    ui.painter().circle_filled(dot_rect.center(), 3.5, dot_color);
+                                    ui.painter()
+                                        .circle_filled(dot_rect.center(), 3.5, dot_color);
 
                                     let label_text = format!("{} @ {}", sess.user, sess.server);
                                     let label_resp = ui.add(
@@ -803,20 +802,17 @@ impl eframe::App for HeadlessApp {
                                         let script_label = if loaded.is_empty() {
                                             "No .gbot loaded".to_string()
                                         } else {
-                                            format!(
-                                                "{loaded} ({} cmds)",
-                                                cfg.commands.len()
-                                            )
+                                            format!("{loaded} ({} cmds)", cfg.commands.len())
                                         };
                                         ui.add(
                                             egui::Label::new(
-                                                RichText::new(script_label)
-                                                    .small()
-                                                    .color(if loaded.is_empty() {
+                                                RichText::new(script_label).small().color(
+                                                    if loaded.is_empty() {
                                                         grimlite_egui::theme::Palette::TEXT_MUTED
                                                     } else {
                                                         grimlite_egui::theme::Palette::TEXT_PRIMARY
-                                                    }),
+                                                    },
+                                                ),
                                             )
                                             .truncate(),
                                         );
@@ -838,7 +834,10 @@ impl eframe::App for HeadlessApp {
                                                     )
                                                 };
                                                 ui.label(
-                                                    RichText::new(badge).small().strong().color(col),
+                                                    RichText::new(badge)
+                                                        .small()
+                                                        .strong()
+                                                        .color(col),
                                                 );
                                             },
                                         );
@@ -919,13 +918,13 @@ impl eframe::App for HeadlessApp {
                                         };
                                         ui.add(
                                             egui::Label::new(
-                                                RichText::new(target_label)
-                                                    .small()
-                                                    .color(if target.is_empty() {
+                                                RichText::new(target_label).small().color(
+                                                    if target.is_empty() {
                                                         grimlite_egui::theme::Palette::TEXT_MUTED
                                                     } else {
                                                         grimlite_egui::theme::Palette::TEXT_PRIMARY
-                                                    }),
+                                                    },
+                                                ),
                                             )
                                             .truncate(),
                                         );
@@ -944,7 +943,10 @@ impl eframe::App for HeadlessApp {
                                                     )
                                                 };
                                                 ui.label(
-                                                    RichText::new(badge).small().strong().color(col),
+                                                    RichText::new(badge)
+                                                        .small()
+                                                        .strong()
+                                                        .color(col),
                                                 );
                                             },
                                         );
@@ -1077,8 +1079,8 @@ impl eframe::App for HeadlessApp {
                                     };
                                     ui.label(RichText::new(hint).weak());
                                 } else {
-                                    let should_scroll_to_active = bot_running
-                                        && sess.last_active_cmd_idx != Some(active_idx);
+                                    let should_scroll_to_active =
+                                        bot_running && sess.last_active_cmd_idx != Some(active_idx);
                                     if !bot_running {
                                         sess.last_active_cmd_idx = None;
                                     }
@@ -1104,8 +1106,10 @@ impl eframe::App for HeadlessApp {
                                                     .inner_margin(egui::Margin::symmetric(6, 2))
                                                     .show(ui, |ui| {
                                                         ui.set_min_width(ui.available_width());
-                                                        let prefix = if is_cur { "> " } else { "  " };
-                                                        let text = format!("{prefix}[{i:02}] {cmd}");
+                                                        let prefix =
+                                                            if is_cur { "> " } else { "  " };
+                                                        let text =
+                                                            format!("{prefix}[{i:02}] {cmd}");
                                                         let rt = if is_cur {
                                                             RichText::new(text)
                                                                 .monospace()
@@ -1120,7 +1124,8 @@ impl eframe::App for HeadlessApp {
                                                     })
                                                     .response;
                                                 if is_cur && should_scroll_to_active {
-                                                    row_resp.scroll_to_me(Some(egui::Align::Center));
+                                                    row_resp
+                                                        .scroll_to_me(Some(egui::Align::Center));
                                                     sess.last_active_cmd_idx = Some(active_idx);
                                                 }
                                             }
@@ -2025,7 +2030,7 @@ fn render_telemetry_card(
                 let map_str = if snap.map.is_empty() {
                     "-".to_string()
                 } else {
-                    format!("{}-{}", snap.map, sess.bot.state.room_id())
+                    format!("{}-{}", snap.map, sess.bot.state.room_number())
                 };
                 ui.label(RichText::new(map_str).monospace());
                 ui.end_row();
