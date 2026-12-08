@@ -1,6 +1,40 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
 }
+
+val keystoreProps = Properties().apply {
+    val file = rootProject.file("keystore.properties")
+    if (file.isFile) {
+        file.inputStream().use { load(it) }
+    }
+}
+
+val resolvedStoreFile = System.getenv("ANDROID_KEYSTORE_PATH")
+    ?.takeIf { it.isNotBlank() }
+    ?.let { rootProject.file(it) }
+    ?: keystoreProps.getProperty("storeFile")
+        ?.takeIf { it.isNotBlank() }
+        ?.let { rootProject.file(it) }
+
+val resolvedStorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+    ?.takeIf { it.isNotBlank() }
+    ?: keystoreProps.getProperty("storePassword")?.takeIf { it.isNotBlank() }
+
+val resolvedKeyAlias = System.getenv("ANDROID_KEY_ALIAS")
+    ?.takeIf { it.isNotBlank() }
+    ?: keystoreProps.getProperty("keyAlias")?.takeIf { it.isNotBlank() }
+
+val resolvedKeyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+    ?.takeIf { it.isNotBlank() }
+    ?: keystoreProps.getProperty("keyPassword")?.takeIf { it.isNotBlank() }
+
+val hasSharedKeystore = resolvedStoreFile != null
+    && resolvedStoreFile.isFile
+    && resolvedStorePassword != null
+    && resolvedKeyAlias != null
+    && resolvedKeyPassword != null
 
 android {
     namespace = "com.grimlite.ri"
@@ -18,7 +52,27 @@ android {
         }
     }
 
+    signingConfigs {
+        if (hasSharedKeystore) {
+            create("shared") {
+                storeFile = resolvedStoreFile
+                storePassword = resolvedStorePassword
+                keyAlias = resolvedKeyAlias
+                keyPassword = resolvedKeyPassword
+            }
+        }
+    }
+
+    val activeSigning = if (hasSharedKeystore) {
+        signingConfigs.getByName("shared")
+    } else {
+        signingConfigs.getByName("debug")
+    }
+
     buildTypes {
+        debug {
+            signingConfig = activeSigning
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -26,7 +80,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = activeSigning
         }
     }
 

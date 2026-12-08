@@ -203,7 +203,20 @@ jobs:
       - name: Run grimlite_bot tests
         run: cargo test -p grimlite_bot
 
+      - name: Decode Android signing keystore
+        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          mkdir -p android/keystore
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/keystore/grimlite-release.jks
+          echo "ANDROID_KEYSTORE_PATH=keystore/grimlite-release.jks" >> "$GITHUB_ENV"
+
       - name: Build Android APK (arm64-v8a release)
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x scripts/build-android-apk.sh android/gradlew
           ./scripts/build-android-apk.sh --release --abi=arm64-v8a
