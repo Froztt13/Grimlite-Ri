@@ -4,11 +4,11 @@
 use crate::Bot;
 use crate::commands::{CommandContext, execute_command, handle_drops, sleep_interruptible};
 use crate::gbot::BotConfig;
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 #[derive(Default)]
@@ -173,6 +173,8 @@ pub struct BotRunner {
     loaded_dir: RwLock<Option<PathBuf>>,
     bundled_lookup: RwLock<Option<BundledBotLookup>>,
     running: Arc<AtomicBool>,
+    run_id: Arc<AtomicU64>,
+    active_run: Mutex<Option<Arc<AtomicBool>>>,
     paused: Arc<AtomicBool>,
     index: Arc<AtomicUsize>,
 }
@@ -185,6 +187,8 @@ impl Default for BotRunner {
             loaded_dir: RwLock::new(None),
             bundled_lookup: RwLock::new(None),
             running: Arc::new(AtomicBool::new(false)),
+            run_id: Arc::new(AtomicU64::new(0)),
+            active_run: Mutex::new(None),
             paused: Arc::new(AtomicBool::new(false)),
             index: Arc::new(AtomicUsize::new(0)),
         }
@@ -282,6 +286,9 @@ impl BotRunner {
     pub fn stop(&self) {
         self.running.store(false, Ordering::Release);
         self.paused.store(false, Ordering::Release);
+        if let Some(flag) = self.active_run.lock().take() {
+            flag.store(false, Ordering::Release);
+        }
     }
 
     /// Disables auto-relogin in the runner configuration (e.g. when Anti-Mod detects Game Staff).
@@ -298,92 +305,21 @@ impl BotRunner {
         self.paused.store(false, Ordering::Release);
         self.index.store(0, Ordering::Release);
 
-        let running = self.running.clone();
+        let my_run_id = self.run_id.fetch_add(1, Ordering::AcqRel) + 1;
+        let run_flag = Arc::new(AtomicBool::new(true));
+        *self.active_run.lock() = Some(run_flag.clone());
+
+        let runner_running = self.running.clone();
+        let runner_run_id = self.run_id.clone();
         let paused = self.paused.clone();
         let index = self.index.clone();
         let mut config = self.config.read().clone();
-
-        // Spawn dedicated background Auto Quest List thread (mirrors Grimlite-Li `StartQuestList`).
-        // Keeps accepting/completing quests in `config.quests` concurrently even while the main
-        // runner thread is blocked inside long commands such as `Kill for items`.
-        {
-            let q_bot = Arc::clone(&bot);
-            let q_running = running.clone();
-            let q_paused = paused.clone();
-            let _ = std::thread::Builder::new()
-                .name("grimlite-quest-list".into())
-                .spawn(move || {
-                    while q_running.load(Ordering::Acquire) {
-                        if q_paused.load(Ordering::Acquire) || !q_bot.is_logged_in() {
-                            sleep_interruptible(300, &q_running);
-                            continue;
-                        }
-                        let (quests, exit_combat, bot_delay) = {
-                            let cfg = q_bot.runner.config.read();
-                            (
-                                cfg.quests.clone(),
-                                cfg.exit_combat_before_quest,
-                                cfg.bot_delay,
-                            )
-                        };
-                        if quests.is_empty() {
-                            sleep_interruptible(800, &q_running);
-                            continue;
-                        }
-                        let Some(flash) = q_bot.flash() else {
-                            sleep_interruptible(400, &q_running);
-                            continue;
-                        };
-
-                        for q in &quests {
-                            if !q_running.load(Ordering::Acquire)
-                                || q_paused.load(Ordering::Acquire)
-                                || !q_bot.is_logged_in()
-                            {
-                                break;
-                            }
-                            if !flash
-                                .call_bool("isQuestInProgress", &[crate::host::FlashArg::from(q.id)])
-                                .unwrap_or(false)
-                            {
-                                crate::commands::quest::accept_quest_direct(
-                                    &q_bot, &flash, &q_running, q.id,
-                                );
-                            } else if flash
-                                .call_bool("canCompleteQuest", &[crate::host::FlashArg::from(q.id)])
-                                .unwrap_or(false)
-                            {
-                                let item_id = q
-                                    .item_id
-                                    .as_deref()
-                                    .and_then(|s| s.trim().parse::<i32>().ok())
-                                    .unwrap_or(-1);
-                                crate::commands::quest::complete_quest_direct(
-                                    &q_bot,
-                                    &flash,
-                                    &q_running,
-                                    q.id,
-                                    item_id,
-                                    1,
-                                    exit_combat,
-                                    bot_delay,
-                                );
-                                crate::commands::quest::accept_quest_direct(
-                                    &q_bot, &flash, &q_running, q.id,
-                                );
-                            }
-                        }
-
-                        sleep_interruptible(1000, &q_running);
-                    }
-                });
-        }
 
         // Spawn dedicated background Auto Pickup / Reject Drops thread so drops are collected
         // immediately even while the main runner is mid-fight inside `Kill for items` or `Delay`.
         {
             let d_bot = Arc::clone(&bot);
-            let d_running = running.clone();
+            let d_running = run_flag.clone();
             let d_paused = paused.clone();
             let _ = std::thread::Builder::new()
                 .name("grimlite-drops".into())
@@ -401,7 +337,7 @@ impl BotRunner {
         // Spawn dedicated background Boost checker (checks on start and every 10s, matching Grimlite-Li).
         {
             let b_bot = Arc::clone(&bot);
-            let b_running = running.clone();
+            let b_running = run_flag.clone();
             let b_paused = paused.clone();
             let _ = std::thread::Builder::new()
                 .name("grimlite-boosts".into())
@@ -426,15 +362,77 @@ impl BotRunner {
                     config.commands.len()
                 ));
                 if !config.items.is_empty() && config.invent_on_start {
-                    crate::commands::item::unbank_items(&bot, &config.items, Some(&running));
+                    crate::commands::item::unbank_items(&bot, &config.items, Some(&run_flag));
                 }
+
+                // Prioritize accepting all configured quests BEFORE spawning the background
+                // auto-quest turn-in loop or executing the first bot command (mirrors Grimlite-Li
+                // `initQuestList` startup barrier).
+                if run_flag.load(Ordering::Acquire) && !config.quests.is_empty() {
+                    if let Some(flash) = bot.flash() {
+                        crate::commands::quest::accept_all_quests_first(
+                            &bot,
+                            &flash,
+                            &run_flag,
+                            &config.quests,
+                        );
+                    }
+                }
+
+                // Spawn dedicated background Auto Quest List thread (mirrors Grimlite-Li `StartQuestList`).
+                // Uses `QuestCoordinator` so accepts always take priority over turn-ins and never
+                // collide with bot commands or Maid party quest commands.
+                if run_flag.load(Ordering::Acquire) {
+                    let q_bot = Arc::clone(&bot);
+                    let q_running = run_flag.clone();
+                    let q_paused = paused.clone();
+                    let _ = std::thread::Builder::new()
+                        .name("grimlite-quest-list".into())
+                        .spawn(move || {
+                            while q_running.load(Ordering::Acquire) {
+                                if q_paused.load(Ordering::Acquire) || !q_bot.is_logged_in() {
+                                    sleep_interruptible(300, &q_running);
+                                    continue;
+                                }
+                                let (quests, exit_combat, bot_delay) = {
+                                    let cfg = q_bot.runner.config.read();
+                                    (
+                                        cfg.quests.clone(),
+                                        cfg.exit_combat_before_quest,
+                                        cfg.bot_delay,
+                                    )
+                                };
+                                if quests.is_empty() {
+                                    sleep_interruptible(800, &q_running);
+                                    continue;
+                                }
+                                let Some(flash) = q_bot.flash() else {
+                                    sleep_interruptible(400, &q_running);
+                                    continue;
+                                };
+
+                                crate::commands::quest::run_auto_quest_cycle(
+                                    &q_bot,
+                                    &flash,
+                                    &q_running,
+                                    &q_paused,
+                                    &quests,
+                                    exit_combat,
+                                    bot_delay,
+                                );
+
+                                sleep_interruptible(1000, &q_running);
+                            }
+                        });
+                }
+
                 let mut vars = BotVars::default();
                 let mut skill_cursor = 0usize;
                 let mut active_skill_set = String::new();
                 let mut call_stack: Vec<BotCallFrame> = Vec::new();
                 let mut current_bot_dir = bot.runner.loaded_dir();
 
-                while running.load(Ordering::Acquire) {
+                while run_flag.load(Ordering::Acquire) {
                     if config.commands.is_empty() {
                         break;
                     }
@@ -452,10 +450,10 @@ impl BotRunner {
                         config.anti_counter = live.anti_counter;
                         config.skip_delay_index_if = live.skip_delay_index_if;
                     }
-                    while paused.load(Ordering::Acquire) && running.load(Ordering::Acquire) {
+                    while paused.load(Ordering::Acquire) && run_flag.load(Ordering::Acquire) {
                         std::thread::sleep(Duration::from_millis(100));
                     }
-                    if !running.load(Ordering::Acquire) {
+                    if !run_flag.load(Ordering::Acquire) {
                         break;
                     }
 
@@ -463,13 +461,25 @@ impl BotRunner {
                         if !config.auto_relogin {
                             bot.logs
                                 .push_debug("[Bot] Stopped (logged out, auto-relogin disabled)");
-                            running.store(false, Ordering::Release);
+                            run_flag.store(false, Ordering::Release);
                             break;
                         }
-                        if perform_auto_relogin(&bot, &config, &running) {
+                        if perform_auto_relogin(&bot, &config, &run_flag) {
+                            // Re-accept configured quests before resuming command #0 after relogin.
+                            let live_quests = bot.runner.config.read().quests.clone();
+                            if !live_quests.is_empty()
+                                && let Some(flash) = bot.flash()
+                            {
+                                crate::commands::quest::accept_all_quests_first(
+                                    &bot,
+                                    &flash,
+                                    &run_flag,
+                                    &live_quests,
+                                );
+                            }
                             index.store(0, Ordering::Release);
                         } else {
-                            sleep_interruptible(1000, &running);
+                            sleep_interruptible(1000, &run_flag);
                         }
                         continue;
                     }
@@ -478,27 +488,30 @@ impl BotRunner {
                     let snap = bot.player_snapshot();
                     if snap.max_hp > 0 && (!snap.alive || snap.hp <= 0) {
                         bot.logs.push_debug("[Bot] Player died — waiting to respawn...");
-                        let prev_opts = bot.options.get();
-                        if prev_opts.provoke_monsters {
-                            let mut tmp = prev_opts.clone();
-                            tmp.provoke_monsters = false;
-                            bot.apply_options(tmp);
-                        }
+                        let mut paused_provoke = false;
+                        bot.options.update(|o| {
+                            if o.provoke_monsters {
+                                o.provoke_monsters = false;
+                                paused_provoke = true;
+                            }
+                        });
                         if let Some(flash) = bot.flash() {
                             let _ = flash.call_bool("setSpawnPoint", &[]);
                         }
                         for _ in 0..20 {
-                            if !running.load(Ordering::Acquire) || !bot.is_logged_in() {
+                            if !run_flag.load(Ordering::Acquire) || !bot.is_logged_in() {
                                 break;
                             }
-                            sleep_interruptible(500, &running);
+                            sleep_interruptible(500, &run_flag);
                             let s = bot.player_snapshot();
                             if s.alive && s.hp > 0 {
                                 break;
                             }
                         }
-                        sleep_interruptible(1000, &running);
-                        bot.apply_options(prev_opts);
+                        sleep_interruptible(1000, &run_flag);
+                        if paused_provoke {
+                            bot.options.update(|o| o.provoke_monsters = true);
+                        }
                         if config.restart_upon_death {
                             bot.logs.push_debug("[Bot] Respawned — restarting bot");
                             index.store(0, Ordering::Release);
@@ -529,7 +542,7 @@ impl BotRunner {
                             if config.auto_relogin && config.auto_relogin_any {
                                 bot.logs.push_debug("[Bot] Player AFK — logging out for auto-relogin");
                                 let _ = flash.call_bool("logout", &[]);
-                                sleep_interruptible(1500, &running);
+                                sleep_interruptible(1500, &run_flag);
                                 continue;
                             } else if config.restart_on_afk {
                                 bot.logs.push_debug("[Bot] Player AFK — restarting bot");
@@ -544,7 +557,7 @@ impl BotRunner {
                                     );
                                 }
                                 index.store(0, Ordering::Release);
-                                sleep_interruptible(600, &running);
+                                sleep_interruptible(600, &run_flag);
                                 continue;
                             }
                         }
@@ -564,7 +577,7 @@ impl BotRunner {
                             active_skill_set: &mut active_skill_set,
                             call_stack: &mut call_stack,
                             current_bot_dir: &mut current_bot_dir,
-                            running: &running,
+                            running: &run_flag,
                             username: bot.player_snapshot().username,
                         };
                         execute_command(&mut ctx, &cmd)
@@ -583,10 +596,13 @@ impl BotRunner {
                         );
                     if !skip_delay {
                         let delay = config.bot_delay.max(50);
-                        sleep_interruptible(delay, &running);
+                        sleep_interruptible(delay, &run_flag);
                     }
                 }
-                running.store(false, Ordering::Release);
+                run_flag.store(false, Ordering::Release);
+                if runner_run_id.load(Ordering::Acquire) == my_run_id {
+                    runner_running.store(false, Ordering::Release);
+                }
                 let final_cfg = bot.runner.config();
                 if !final_cfg.items.is_empty() && final_cfg.bank_on_stop && bot.is_logged_in() {
                     if let Some(flash) = bot.flash() {

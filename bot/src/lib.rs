@@ -16,6 +16,7 @@ pub use network::{capture, handlers, spammer, tamper};
 
 use crate::auto_attack::AutoAttack;
 use crate::capture::CaptureProxy;
+use crate::commands::quest::QuestCoordinator;
 use crate::flash::Flash;
 use crate::gbot::BotConfig;
 use crate::handlers::{AntiCounterHandler, AntiModHandler, MaidPacketRouter, SpecialHandlerManager, StaffAlert};
@@ -46,6 +47,7 @@ pub struct Bot {
     pub tamper: Arc<TamperEngine>,
     pub spammer: Arc<PacketSpammer>,
     pub runner: Arc<BotRunner>,
+    pub quest_coordinator: Arc<QuestCoordinator>,
     pub auto_attack: Arc<AutoAttack>,
     pub maid: Arc<MaidEngine>,
     pub plugins: Arc<PluginManager>,
@@ -94,6 +96,7 @@ impl Bot {
             tamper,
             spammer: Arc::new(PacketSpammer::default()),
             runner: Arc::new(BotRunner::default()),
+            quest_coordinator: Arc::new(QuestCoordinator::default()),
             auto_attack: Arc::new(AutoAttack::default()),
             maid: Arc::new(MaidEngine::default()),
             plugins,

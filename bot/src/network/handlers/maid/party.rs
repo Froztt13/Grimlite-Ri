@@ -5,6 +5,7 @@ use crate::Bot;
 use crate::host::FlashArg;
 use serde_json::Value;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 /// Auto-accepts incoming party invitations (`{"t":"xt","b":{"o":{"cmd":"pi","pid":...}}}`).
@@ -91,24 +92,19 @@ pub fn handle_party_chat(bot: &Arc<Bot>, raw: &str) {
             let _ = std::thread::Builder::new()
                 .name("maid-party-acc".into())
                 .spawn(move || {
-                    let ids: Vec<String> = arg
+                    let Some(flash) = bot.flash() else {
+                        return;
+                    };
+                    let ids: Vec<i32> = arg
                         .split(',')
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(ToString::to_string)
+                        .filter_map(|s| s.trim().parse::<i32>().ok())
+                        .filter(|&id| id > 0)
                         .collect();
-                    for q in &ids {
-                        if let Ok(id) = q.parse::<i32>() {
-                            bot.spawn_flash_action("loadQuest", vec![FlashArg::from(id)]);
-                        }
+                    if ids.is_empty() {
+                        return;
                     }
-                    std::thread::sleep(Duration::from_millis(1000));
-                    for q in &ids {
-                        if let Ok(id) = q.parse::<i32>() {
-                            bot.spawn_flash_action("acceptQuest", vec![FlashArg::from(id)]);
-                            std::thread::sleep(Duration::from_millis(1000));
-                        }
-                    }
+                    let active = AtomicBool::new(true);
+                    crate::commands::quest::accept_quest_ids_first(&bot, &flash, &active, &ids);
                 });
         }
         ".turnin" if !arg.is_empty() => {
@@ -116,17 +112,22 @@ pub fn handle_party_chat(bot: &Arc<Bot>, raw: &str) {
             let _ = std::thread::Builder::new()
                 .name("maid-party-turnin".into())
                 .spawn(move || {
-                    let ids: Vec<String> = arg
+                    let Some(flash) = bot.flash() else {
+                        return;
+                    };
+                    let ids: Vec<i32> = arg
                         .split(',')
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(ToString::to_string)
+                        .filter_map(|s| s.trim().parse::<i32>().ok())
+                        .filter(|&id| id > 0)
                         .collect();
-                    for q in &ids {
-                        if let Ok(id) = q.parse::<i32>() {
-                            bot.spawn_flash_action("completeQuest", vec![FlashArg::from(id)]);
-                            std::thread::sleep(Duration::from_millis(1000));
+                    let active = AtomicBool::new(true);
+                    for id in ids {
+                        if !bot.is_logged_in() {
+                            break;
                         }
+                        crate::commands::quest::complete_quest_direct(
+                            &bot, &flash, &active, id, -1, 1, false, 0,
+                        );
                     }
                 });
         }
