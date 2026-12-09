@@ -4,8 +4,8 @@ use crate::{show_detached_window_sized, theme};
 use egui::{ComboBox, Context, DragValue, RichText, ScrollArea, TextEdit, Ui};
 use grimlite_bot::Bot;
 use grimlite_bot::smart_combat::{
-    CompareOp, ConditionKind, CounterAction, RotationMode, SmartClassProfile, SmartCondition,
-    SmartGuard, SmartRule, default_class_profiles, find_matching_profile,
+    CompareOp, ConditionKind, CounterAction, MAX_SKILL_IDX, RotationMode, SmartClassProfile,
+    SmartCondition, SmartGuard, SmartRule, default_class_profiles, find_matching_profile,
 };
 use std::sync::Arc;
 
@@ -445,12 +445,12 @@ fn skill_combo(
     skill_idx: &mut usize,
 ) -> bool {
     let mut changed = false;
-    let label = format!("Skill {}", (*skill_idx).min(4) + 1);
+    let label = format!("Skill {}", (*skill_idx).min(MAX_SKILL_IDX) + 1);
     ComboBox::from_id_salt(id_salt)
         .selected_text(label)
         .width(72.0)
         .show_ui(ui, |ui| {
-            for idx in 0..=4 {
+            for idx in 0..=MAX_SKILL_IDX {
                 if ui
                     .selectable_value(skill_idx, idx, format!("Skill {}", idx + 1))
                     .changed()
@@ -714,9 +714,10 @@ fn edit_conditions_list(
                 });
 
             if cond.kind == ConditionKind::SkillReady {
-                cond.value = cond.value.clamp(1, 5);
+                let max_skill = MAX_SKILL_IDX as i32 + 1;
+                cond.value = cond.value.clamp(1, max_skill);
                 changed |= ui
-                    .add(DragValue::new(&mut cond.value).range(1..=5))
+                    .add(DragValue::new(&mut cond.value).range(1..=max_skill))
                     .changed();
             } else {
                 changed |= ui.add(DragValue::new(&mut cond.value).speed(1)).changed();

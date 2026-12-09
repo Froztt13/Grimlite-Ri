@@ -100,7 +100,7 @@ package grimlite.host {
                     mp: 0,
                     hasTarget: false,
                     counterAttack: false,
-                    ready: [false, false, false, false, false],
+                    ready: [false, false, false, false, false, false],
                     selfAuras: {},
                     targetAuras: {}
                 };
@@ -146,7 +146,7 @@ package grimlite.host {
                     }
                     var active:Array = (game.world.actions != null) ? (game.world.actions.active as Array) : null;
                     if (active != null) {
-                        for (var i:int = 0; i < 5; i++) {
+                        for (var i:int = 0; i < 6; i++) {
                             var sk:Object = active[i];
                             if (sk == null) {
                                 continue;

@@ -38,7 +38,7 @@ pub fn execute(ctx: &mut CommandContext<'_>, cmd: &BotCommand) -> usize {
                 }
                 find_target(ctx, &target);
             }
-            let fn_name = if *force { "forceUseSkill" } else { "useSkill" };
+            let fn_name = skill_call_name(index, *force);
             let _ = ctx
                 .flash
                 .call_bool(fn_name, &[FlashArg::from(index.as_str())]);
@@ -251,6 +251,16 @@ pub fn execute(ctx: &mut CommandContext<'_>, cmd: &BotCommand) -> usize {
     ctx.idx + 1
 }
 
+/// Skill 6 (`"5"`) is the potion/scroll slot and uses `forceUseSkill` (matching Grimlite-Li)
+/// so consumables/scrolls trigger `testAction` directly without `approachTarget`.
+fn skill_call_name(index: &str, force: bool) -> &'static str {
+    if force || index.trim() == "5" {
+        "forceUseSkill"
+    } else {
+        "useSkill"
+    }
+}
+
 /// Jumps to the cell with an alive matching monster (or its spawn cell) if not already there.
 /// Returns `true` when a cell jump was performed.
 fn hunt_monster_cell_if_needed(ctx: &CommandContext<'_>, monster: &str, pad: &str) -> bool {
@@ -431,9 +441,10 @@ pub fn kill_once(ctx: &mut CommandContext<'_>, monster: &str) {
             let skill = ctx.config.skills[range_start + offset].clone();
             if skill.skill_type != 2 && !skill.index.is_empty() && should_execute_skill(ctx, &skill)
             {
+                let fn_name = skill_call_name(&skill.index, false);
                 let _ = ctx
                     .flash
-                    .call_bool("useSkill", &[FlashArg::from(skill.index.as_str())]);
+                    .call_bool(fn_name, &[FlashArg::from(skill.index.as_str())]);
             }
         } else {
             cast_smart_skill(ctx.flash, &ctx.bot.smart_combat, &ctx.bot.smart_combat_store);
@@ -465,7 +476,9 @@ pub fn cast_smart_skill(
                 guard.choose_skill_with(&state, profile.as_ref())
             };
             if let Some(idx) = chosen {
-                let _ = flash.call_bool("useSkill", &[FlashArg::from(idx.to_string())]);
+                let idx_str = idx.to_string();
+                let fn_name = skill_call_name(&idx_str, false);
+                let _ = flash.call_bool(fn_name, &[FlashArg::from(idx_str)]);
                 return true;
             }
             false
@@ -702,5 +715,41 @@ mod tests {
 
         s.hp = 2000;
         assert_eq!(smart.choose_skill_with(&s, Some(&prof)), Some(2));
+    }
+
+    #[test]
+    fn skill_6_potion_scroll_rule_and_force_call() {
+        use crate::engine::smart_combat::ConditionKind;
+
+        assert_eq!(skill_call_name("5", false), "forceUseSkill");
+        assert_eq!(skill_call_name("1", false), "useSkill");
+        assert_eq!(skill_call_name("1", true), "forceUseSkill");
+
+        let prof = SmartClassProfile {
+            name: "Test Class".into(),
+            aliases: vec![],
+            mode: RotationMode::Rotating,
+            rules: vec![SmartRule {
+                skill_idx: 5,
+                match_any: false,
+                conditions: vec![SmartCondition {
+                    kind: ConditionKind::SkillReady,
+                    key: String::new(),
+                    op: CompareOp::Eq,
+                    value: 6,
+                }],
+                stop_if_unready: false,
+                counter_action: CounterAction::None,
+            }],
+            guards: vec![],
+        };
+
+        let mut smart = SmartCombatState::default();
+        let mut s = ready_state("Test Class");
+        s.ready = vec![true, true, true, true, true, true];
+        assert_eq!(smart.choose_skill_with(&s, Some(&prof)), Some(5));
+
+        s.ready = vec![true, true, true, true, true, false];
+        assert_ne!(smart.choose_skill_with(&s, Some(&prof)), Some(5));
     }
 }

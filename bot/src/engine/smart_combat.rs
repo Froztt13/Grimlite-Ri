@@ -9,6 +9,9 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use parking_lot::RwLock;
 
+/// Maximum 0-based skill slot index supported by Smart Combat (`0..=5` for Skills 1-6).
+pub const MAX_SKILL_IDX: usize = 5;
+
 /// Live combat snapshot returned in a single JSON call from Flash (`getCombatState`).
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -141,7 +144,7 @@ impl ConditionKind {
             Self::SelfAura => "Self Aura",
             Self::TargetAura => "Target Aura",
             Self::Counter => "Counter",
-            Self::SkillReady => "Skill Ready (1-5)",
+            Self::SkillReady => "Skill Ready (1-6)",
         }
     }
 
@@ -254,7 +257,7 @@ impl RotationMode {
     }
 }
 
-/// Priority rule: when conditions match, attempt to cast `skill_idx` (`0..=4`).
+/// Priority rule: when conditions match, attempt to cast `skill_idx` (`0..=5`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SmartRule {
     pub skill_idx: usize,
@@ -268,7 +271,7 @@ pub struct SmartRule {
     pub counter_action: CounterAction,
 }
 
-/// Safety guard: blocks `skill_idx` (`0..=4`) whenever its conditions evaluate to `true`.
+/// Safety guard: blocks `skill_idx` (`0..=5`) whenever its conditions evaluate to `true`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SmartGuard {
     pub skill_idx: usize,
@@ -408,7 +411,7 @@ impl SmartCombatState {
         self.choose_skill_with(state, profile)
     }
 
-    /// Picks the next skill index (`0..=4`) using an optional customizable `SmartClassProfile`.
+    /// Picks the next skill index (`0..=5`) using an optional customizable `SmartClassProfile`.
     pub fn choose_skill_with(
         &mut self,
         state: &CombatState,
