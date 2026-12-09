@@ -1,8 +1,11 @@
 # Grimlite Ri
 
-**Grimlite Ri** is a modern, cross-platform AdventureQuest Worlds (AQW) client and bot built in Rust on top of **Ruffle (`ruffle-aqw`)** and **egui** — no Adobe Flash Player required.
+**Grimlite Ri** is a full **Rust** and **Ruffle (`ruffle-aqw`)** revamp of **Grimlite-Li** with **egui**, rebuilt from the ground up for cross-platform support — no Adobe Flash Player required.
 
-Inspired by **Grimlite-Li**, it runs your existing **`.gbot` scripts** and classic bot features on **Windows**, **macOS**, **Linux**, and **Android**, plus an ultra-lightweight **Headless** mode for multi-account AFK farming.
+It brings your existing **`.gbot` scripts** and Grimlite-Li bot features to **Windows**, **macOS**, **Linux**, and **Android**, plus an ultra-lightweight **Headless** mode for multi-account AFK farming.
+
+> [!NOTE]
+> **Beta Status**: Grimlite Ri is currently in **beta** and under active development. Expect frequent development updates, feature additions, and bug fixes—check **Releases** or use the built-in **Software Updater** in **About** to stay up to date.
 
 ---
 
@@ -43,15 +46,16 @@ Inspired by **Grimlite-Li**, it runs your existing **`.gbot` scripts** and class
 
 ## Highlights
 
-- **Grimlite-Li & `.gbot` Compatibility**: Supports `$type` + `$values` `.gbot` files and command execution (`Combat`, `SkillSet` + Safe Skill, `Map`, `Item`, `Quest`, `Misc`, `Misc 2` including nested `LoadBot` / `Return` call stacks, `Boosts` auto-activation, conditional statements, `Beep` sound alerts, Anti-Counter Attack, Anti-Mod staff alert, Ultra/boss special handlers, and Auto-Relogin).
+- **Grimlite-Li & `.gbot` Compatibility**: Supports `$type` + `$values` `.gbot` files and command execution (`Combat`, `SkillSet` + Safe Skill, `Map`, `Item` including `UnBankItems` / `BankingItems`, `Quest` with accept-first Auto Quest coordination, `Misc`, `Misc 2` including nested `LoadBot` / `Return` call stacks, `Boosts` auto-activation, conditional statements, `Beep` sound alerts, Anti-Counter Attack, Anti-Mod staff alert, Ultra/boss special handlers, and Auto-Relogin).
+- **Smart Combat**: Aura-aware class rotation profiles with custom rule editing and Skill 6 (potion/scroll) support.
 - **No Adobe Flash Required**: Powered by `ruffle-aqw`, with built-in disk SWF caching (`HttpCache`), socket packet capture/injection (`CaptureNavigator`), and multi-tab support.
-- **Maid Remake**: Built-in support/follower engine with party coordination, cell jumping, copy-walk, and boss-specific packet handlers.
-- **Cross-Platform Lua 5.4 Plugins**: Single-file `.lua` addons powered by `mlua` with dedicated worker threads, packet hooks, Flash calls, hot-reload, and declarative `egui` UIs.
+- **Maid Remake**: Built-in support/follower engine with party coordination (`.tp`, `.join`, `.acc`, `.turnin`, `.target`), cell jumping, copy-walk, and boss-specific packet handlers.
+- **Cross-Platform Lua 5.4 Plugins**: Single-file `.lua` addons powered by `mlua` with dedicated worker threads, packet hooks, Flash calls, auto-attack API, hot-reload, and declarative `egui` UIs.
 - **Built-In Software Updater**: Checks GitHub Releases once daily (or on demand in **About**), with in-place auto-update on Windows & macOS and direct browser APK download on Android.
 - **Desktop, Android & Headless**:
-  - **Desktop**: Responsive top navigation bar, detached tool windows, frame interpolation pacing, and Low Resource Mode.
-  - **Android**: Touch-friendly collapsible left icon rail with flyout menus, floating keys, native IME text bar above the soft keyboard, threaded rendering + async present, display-synced frame interpolation (`60–120 Hz`), render scale presets (`540p` / `660p` / `Native`), hardware `GpuBlit`, background foreground-service botting, and mobile memory management.
-  - **Headless**: Multi-account dashboard using Ruffle `NullRenderer` (0% GPU, 2 FPS in-game).
+  - **Desktop**: Responsive top navigation bar, detached tool windows, frame interpolation pacing, and **Low Resource Mode** with live player telemetry & active quest progress.
+  - **Android**: Touch-friendly collapsible left icon rail with flyout menus, floating keys, native IME text bar above the soft keyboard, SAF folder/file pickers, threaded rendering + async present, display-synced frame interpolation (`60–120 Hz`), render scale presets (`540p` / `660p` / `Native`), hardware `GpuBlit`, background foreground-service botting with automatic headless transition, and mobile memory management.
+  - **Headless**: Multi-account dashboard using Ruffle `NullRenderer` (0% GPU, 2 FPS in-game) with room number tracking and per-tab inventory search.
 
 ---
 
@@ -134,6 +138,10 @@ Grimlite Ri builds upon and draws reference from the following open-source proje
 - **[ruffle-aqw](https://github.com/muktiarafi/ruffle-aqw)** (`aqw` branch, incorporating **Mugetsu** and **Turu** patches) — AQW-compatible Ruffle runtime and socket capture/injection hooks.
 - **[Ruffle](https://github.com/ruffle-rs/ruffle)** — Open-source Flash Player emulator written in Rust (Copyright © Ruffle LLC and Ruffle contributors, dual-licensed under MIT / Apache-2.0).
 - **[egui](https://github.com/emilk/egui)** & **[wgpu](https://github.com/gfx-rs/wgpu)** — Cross-platform immediate-mode GUI and GPU rendering stack (MIT / Apache-2.0).
+
+## Contact
+
+- **Discord**: `@froztt13`
 
 ## License & Copyright
 
