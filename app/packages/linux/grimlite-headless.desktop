@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Grimlite Ri Headless
+GenericName=AQW Headless Bot Client
+Comment=Low-resource multi-account AQW headless bot client powered by Ruffle
+Exec=grimlite-headless
+Icon=grimlite-ri
+Terminal=false
+Categories=Game;Utility;
+Keywords=aqw;bot;headless;ruffle;grimlite;
+StartupWMClass=grimlite-headless

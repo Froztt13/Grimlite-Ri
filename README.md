@@ -22,6 +22,7 @@ It brings your existing **`.gbot` scripts** and Grimlite-Li bot features to **Wi
 1. **Download**: Grab the latest build for your device from **Releases** (or run the [GitHub Actions build workflow](.github/workflows/build.yml)):
    - **Windows (x64)**: `grimlite-ri-*-windows-x64.zip` (or `grimlite-headless-*-windows-x64.zip` for low-CPU farming)
    - **macOS (Apple Silicon)**: `grimlite-ri-*-macos-arm64.zip` (or `grimlite-headless-*-macos-arm64.zip` for headless farming)
+   - **Linux (x64)**: `grimlite-ri-*-linux-x64.tar.gz` (or `grimlite-headless-*-linux-x64.tar.gz` for headless farming — extract and optionally run `./install-desktop.sh` to add to your app menu)
    - **Android (`arm64-v8a`)**: `grimlite-ri-*-android-arm64-v8a.apk`
 2. **Log In**: Launch Grimlite Ri and log in to your AQW account.
    - Use the **Accounts** menu to save accounts for one-click login, or click **`+`** in the top tab bar to run multiple accounts at once.
@@ -51,7 +52,7 @@ It brings your existing **`.gbot` scripts** and Grimlite-Li bot features to **Wi
 - **No Adobe Flash Required**: Powered by `ruffle-aqw`, with built-in disk SWF caching (`HttpCache`), socket packet capture/injection (`CaptureNavigator`), and multi-tab support.
 - **Maid Remake**: Built-in support/follower engine with party coordination (`.tp`, `.join`, `.acc`, `.turnin`, `.target`), cell jumping, copy-walk, and boss-specific packet handlers.
 - **Cross-Platform Lua 5.4 Plugins**: Single-file `.lua` addons powered by `mlua` with dedicated worker threads, packet hooks, Flash calls, auto-attack API, hot-reload, and declarative `egui` UIs.
-- **Built-In Software Updater**: Checks GitHub Releases once daily (or on demand in **About**), with in-place auto-update on Windows & macOS and direct browser APK download on Android.
+- **Built-In Software Updater**: Checks GitHub Releases once daily (or on demand in **About**), with in-place auto-update on Windows, macOS & Linux and direct browser APK download on Android.
 - **Desktop, Android & Headless**:
   - **Desktop**: Responsive top navigation bar, detached tool windows, frame interpolation pacing, and **Low Resource Mode** with live player telemetry & active quest progress.
   - **Android**: Touch-friendly collapsible left icon rail with flyout menus, floating keys, native IME text bar above the soft keyboard, SAF folder/file pickers, threaded rendering + async present, display-synced frame interpolation (`60–120 Hz`), render scale presets (`540p` / `660p` / `Native`), hardware `GpuBlit`, background foreground-service botting with automatic headless transition, and mobile memory management.
@@ -110,6 +111,35 @@ Requires Android SDK/NDK (`ANDROID_HOME` / `ANDROID_NDK_HOME`) and [`cargo-ndk`]
 # Install debug APK onto a connected device/emulator via adb
 adb install -r android/app/build/outputs/apk/debug/app-debug.apk
 ```
+
+### Linux (x64 / arm64)
+
+Install system development libraries first (Debian/Ubuntu example — see [`.github/linux-dependencies.txt`](.github/linux-dependencies.txt)):
+
+```bash
+sudo apt-get update
+sudo apt-get install -y $(cat .github/linux-dependencies.txt)
+```
+
+Then build and stage (or package `.tar.gz` archives):
+
+```bash
+# Build & stage both desktop and headless release binaries (or add --archive / --run)
+./scripts/build-linux.sh --release --target all
+
+# Build desktop only in debug mode and launch
+./scripts/build-linux.sh --debug --target app --run
+
+# Add extracted/staged Grimlite Ri to your desktop application menu (no root required)
+./dist/linux-x64/release/grimlite-ri/install-desktop.sh
+
+# Or build directly with cargo:
+cargo build --release -p grimlite-ri --no-default-features --features software_video,external_video,lzma,jpegxr,fontconfig-dlopen
+cargo build --release -p grimlite-headless
+```
+
+> [!TIP]
+> On Linux Wayland/X11, `grimlite-ri` defaults to **Vulkan** (and falls back to **OpenGL** automatically; you can also switch in the right-click menu). For `grimlite-headless` on older OpenGL-only GPUs or VMs, launch with `GRIMLITE_RENDERER=glow ./grimlite-headless`.
 
 ### Windows (x64)
 

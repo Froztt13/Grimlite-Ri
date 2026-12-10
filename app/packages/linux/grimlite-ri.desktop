@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Grimlite Ri
+GenericName=AQW Bot & Client
+Comment=Cross-platform AdventureQuest Worlds bot & client powered by Ruffle
+Exec=grimlite-ri %u
+Icon=grimlite-ri
+Terminal=false
+Categories=Game;
+Keywords=aqw;bot;flash;ruffle;grimlite;
+StartupWMClass=grimlite-ri

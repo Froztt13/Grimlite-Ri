@@ -1591,18 +1591,20 @@ pub fn load_saved_bots_folder() -> Option<PathBuf> {
     path.is_dir().then_some(path)
 }
 
-/// Detects bundled/adjacent `bots/` folders across Windows, macOS (`.app`), and Android.
+/// Detects bundled/adjacent `bots/` folders across Windows, macOS (`.app`), Linux, and Android.
 pub fn detect_default_bots_folder() -> Option<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Ok(exe) = std::env::current_exe()
         && let Some(exe_dir) = exe.parent()
     {
-        // Windows / Linux release zip: bots/ next to executable
+        // Windows / Linux release archive: bots/ next to executable
         candidates.push(exe_dir.join("bots"));
-        // macOS .app bundle: Contents/Resources/bots and bots/ next to Grimlite Ri.app
-        if let Some(contents_dir) = exe_dir.parent() {
-            candidates.push(contents_dir.join("Resources").join("bots"));
-            if let Some(app_dir) = contents_dir.parent()
+        if let Some(parent_dir) = exe_dir.parent() {
+            // Linux FHS / AppImage / `~/.local` layout: `<prefix>/share/grimlite-ri/bots`
+            candidates.push(parent_dir.join("share").join("grimlite-ri").join("bots"));
+            // macOS .app bundle: Contents/Resources/bots and bots/ next to Grimlite Ri.app
+            candidates.push(parent_dir.join("Resources").join("bots"));
+            if let Some(app_dir) = parent_dir.parent()
                 && let Some(bundle_parent) = app_dir.parent()
             {
                 candidates.push(bundle_parent.join("bots"));

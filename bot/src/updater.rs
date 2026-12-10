@@ -3,7 +3,7 @@
 use parking_lot::Mutex;
 use serde::Deserialize;
 use std::path::Path;
-#[cfg(any(target_os = "windows", target_os = "macos"))]
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -164,7 +164,8 @@ impl AppUpdater {
         let _ = std::thread::Builder::new()
             .name("grimlite-update-check".into())
             .spawn(move || {
-                let result = fetch_latest_release(flavor, current_target_os());
+                let result =
+                    fetch_latest_release(flavor, current_target_os(), std::env::consts::ARCH);
                 match result {
                     Ok(release) => {
                         record_auto_check_today();
@@ -201,7 +202,7 @@ impl AppUpdater {
             });
     }
 
-    /// Downloads and installs the given release artifact on Desktop (Windows/macOS).
+    /// Downloads and installs the given release artifact on Desktop (Windows/macOS/Linux).
     pub fn install_update(&self, release: ReleaseInfo) {
         let Some(asset_url) = release.asset_url.clone() else {
             *self.status.lock() = UpdateStatus::Failed {
@@ -290,7 +291,11 @@ fn build_http_client(timeout_secs: u64) -> Result<reqwest::blocking::Client, Str
         .map_err(|e| format!("HTTP client error: {e}"))
 }
 
-fn fetch_latest_release(flavor: AppFlavor, target_os: &str) -> Result<ReleaseInfo, String> {
+fn fetch_latest_release(
+    flavor: AppFlavor,
+    target_os: &str,
+    target_arch: &str,
+) -> Result<ReleaseInfo, String> {
     let client = build_http_client(15)?;
     let resp = client
         .get(GITHUB_RELEASES_API)
@@ -311,7 +316,7 @@ fn fetch_latest_release(flavor: AppFlavor, target_os: &str) -> Result<ReleaseInf
         .html_url
         .filter(|u| !u.is_empty())
         .unwrap_or_else(|| GITHUB_RELEASES_PAGE.to_string());
-    let matched = select_asset(&rel.assets, flavor, target_os);
+    let matched = select_asset(&rel.assets, flavor, target_os, target_arch);
 
     Ok(ReleaseInfo {
         version,
@@ -328,17 +333,29 @@ fn select_asset<'a>(
     assets: &'a [GitHubAsset],
     flavor: AppFlavor,
     target_os: &str,
+    target_arch: &str,
 ) -> Option<&'a GitHubAsset> {
     let prefix = flavor.asset_prefix();
-    let suffix = match (flavor, target_os) {
-        (_, "windows") => "-windows-x64.zip",
-        (_, "macos") => "-macos-arm64.zip",
-        (AppFlavor::Desktop, "android") => "-android-arm64-v8a.apk",
+    let suffix = match (flavor, target_os, target_arch) {
+        (_, "windows", _) => "-windows-x64.zip",
+        (_, "macos", _) => "-macos-arm64.zip",
+        (_, "linux", "x86_64") => "-linux-x64.tar.gz",
+        (_, "linux", "aarch64") => "-linux-arm64.tar.gz",
+        (AppFlavor::Desktop, "android", _) => "-android-arm64-v8a.apk",
         _ => return None,
     };
     assets
         .iter()
         .find(|a| a.name.starts_with(prefix) && a.name.ends_with(suffix))
+}
+
+fn archive_filename_for_url(asset_url: &str) -> &'static str {
+    let path = asset_url.split('?').next().unwrap_or(asset_url);
+    if path.ends_with(".tar.gz") || path.ends_with(".tgz") {
+        "update.tar.gz"
+    } else {
+        "update.zip"
+    }
 }
 
 /// Parses `MAJOR.MINOR.PATCH` (ignoring any `v` prefix or `-prerelease`/`+build` suffix).
@@ -374,7 +391,7 @@ fn download_and_install(
     let _ = std::fs::remove_dir_all(&stage_dir);
     std::fs::create_dir_all(&stage_dir).map_err(|e| format!("Create temp dir failed: {e}"))?;
 
-    let archive_path = stage_dir.join("update.zip");
+    let archive_path = stage_dir.join(archive_filename_for_url(asset_url));
     let client = build_http_client(300)?;
     let mut resp = client
         .get(asset_url)
@@ -513,7 +530,7 @@ fn build_windows_update_script(
     )
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn spawn_delayed_relaunch(command: &str, target: &Path) {
     let _ = std::process::Command::new("sh")
         .arg("-c")
@@ -600,7 +617,92 @@ fn install_extracted_platform(
     }
 }
 
-#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+#[cfg(target_os = "linux")]
+fn install_extracted_platform(
+    flavor: AppFlavor,
+    archive_path: &Path,
+    extract_dir: &Path,
+    stage_dir: &Path,
+) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let out = std::process::Command::new("tar")
+        .arg("-xzf")
+        .arg(archive_path)
+        .arg("-C")
+        .arg(extract_dir)
+        .output()
+        .map_err(|e| format!("Failed to run tar: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "tar extract failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        ));
+    }
+
+    let bin_name = match flavor {
+        AppFlavor::Desktop => "grimlite-ri",
+        AppFlavor::Headless => "grimlite-headless",
+    };
+    let new_bin = find_entry_named(extract_dir, bin_name)
+        .ok_or_else(|| format!("Updated binary `{bin_name}` not found in archive"))?;
+
+    let current_exe =
+        std::env::current_exe().map_err(|e| format!("Cannot resolve current_exe: {e}"))?;
+    let target_dir = current_exe
+        .parent()
+        .ok_or_else(|| "Invalid executable directory".to_string())?;
+
+    // Stage into the same directory as `current_exe` so the final `rename` stays on the same
+    // filesystem (avoiding EXDEV when `/tmp` is a separate tmpfs) and remains atomic.
+    let staged_bin = target_dir.join(format!(".{bin_name}.update-{}.tmp", std::process::id()));
+    if let Err(e) = std::fs::copy(&new_bin, &staged_bin) {
+        let _ = std::fs::remove_dir_all(stage_dir);
+        return Err(format!(
+            "Failed to stage updated binary in {} (is the install directory writable?): {e}",
+            target_dir.display()
+        ));
+    }
+    if let Err(e) = std::fs::set_permissions(&staged_bin, std::fs::Permissions::from_mode(0o755)) {
+        let _ = std::fs::remove_file(&staged_bin);
+        let _ = std::fs::remove_dir_all(stage_dir);
+        return Err(format!("Failed to mark updated binary executable: {e}"));
+    }
+    if let Err(e) = std::fs::rename(&staged_bin, &current_exe) {
+        let _ = std::fs::remove_file(&staged_bin);
+        let _ = std::fs::remove_dir_all(stage_dir);
+        return Err(format!("Failed to replace running binary: {e}"));
+    }
+
+    if flavor == AppFlavor::Desktop {
+        let bots_src = extract_dir.join("bots");
+        if bots_src.is_dir() {
+            let _ = copy_dir_recursive(&bots_src, &target_dir.join("bots"));
+        }
+    }
+
+    let _ = std::fs::remove_dir_all(stage_dir);
+    spawn_delayed_relaunch("sleep 1; \"$1\" >/dev/null 2>&1 &", &current_exe);
+    Ok(())
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let src_path = entry.path();
+        let dst_path = dst.join(entry.file_name());
+        if src_path.is_dir() {
+            copy_dir_recursive(&src_path, &dst_path)?;
+        } else {
+            std::fs::copy(&src_path, &dst_path)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
 fn install_extracted_platform(
     _flavor: AppFlavor,
     _archive_path: &Path,
@@ -608,10 +710,11 @@ fn install_extracted_platform(
     stage_dir: &Path,
 ) -> Result<(), String> {
     let _ = std::fs::remove_dir_all(stage_dir);
-    Err("Automatic in-place install is only supported on Windows and macOS.".into())
+    Err("Automatic in-place install is only supported on desktop platforms (Windows, macOS, Linux)."
+        .into())
 }
 
-#[cfg(any(target_os = "windows", target_os = "macos"))]
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 fn find_entry_named(root: &Path, target_name: &str) -> Option<PathBuf> {
     let entries = std::fs::read_dir(root).ok()?;
     let mut subdirs = Vec::new();
@@ -670,6 +773,21 @@ mod tests {
                 size: 40,
             },
             GitHubAsset {
+                name: "grimlite-ri-v0.2.1-linux-x64.tar.gz".into(),
+                browser_download_url: "https://example/ri-linux-x64.tar.gz".into(),
+                size: 42,
+            },
+            GitHubAsset {
+                name: "grimlite-headless-v0.2.1-linux-x64.tar.gz".into(),
+                browser_download_url: "https://example/hl-linux-x64.tar.gz".into(),
+                size: 44,
+            },
+            GitHubAsset {
+                name: "grimlite-ri-v0.2.1-linux-arm64.tar.gz".into(),
+                browser_download_url: "https://example/ri-linux-arm64.tar.gz".into(),
+                size: 46,
+            },
+            GitHubAsset {
                 name: "grimlite-ri-v0.2.1-android-arm64-v8a.apk".into(),
                 browser_download_url: "https://example/ri.apk".into(),
                 size: 50,
@@ -677,26 +795,84 @@ mod tests {
         ];
 
         assert_eq!(
-            select_asset(&assets, AppFlavor::Desktop, "macos").map(|a| a.name.as_str()),
+            select_asset(&assets, AppFlavor::Desktop, "macos", "aarch64").map(|a| a.name.as_str()),
             Some("grimlite-ri-v0.2.1-macos-arm64.zip")
         );
         assert_eq!(
-            select_asset(&assets, AppFlavor::Headless, "macos").map(|a| a.name.as_str()),
+            select_asset(&assets, AppFlavor::Headless, "macos", "aarch64")
+                .map(|a| a.name.as_str()),
             Some("grimlite-headless-v0.2.1-macos-arm64.zip")
         );
         assert_eq!(
-            select_asset(&assets, AppFlavor::Desktop, "windows").map(|a| a.name.as_str()),
+            select_asset(&assets, AppFlavor::Desktop, "windows", "x86_64")
+                .map(|a| a.name.as_str()),
             Some("grimlite-ri-v0.2.1-windows-x64.zip")
         );
         assert_eq!(
-            select_asset(&assets, AppFlavor::Headless, "windows").map(|a| a.name.as_str()),
+            select_asset(&assets, AppFlavor::Headless, "windows", "x86_64")
+                .map(|a| a.name.as_str()),
             Some("grimlite-headless-v0.2.1-windows-x64.zip")
         );
         assert_eq!(
-            select_asset(&assets, AppFlavor::Desktop, "android").map(|a| a.name.as_str()),
+            select_asset(&assets, AppFlavor::Desktop, "linux", "x86_64").map(|a| a.name.as_str()),
+            Some("grimlite-ri-v0.2.1-linux-x64.tar.gz")
+        );
+        assert_eq!(
+            select_asset(&assets, AppFlavor::Headless, "linux", "x86_64").map(|a| a.name.as_str()),
+            Some("grimlite-headless-v0.2.1-linux-x64.tar.gz")
+        );
+        assert_eq!(
+            select_asset(&assets, AppFlavor::Desktop, "linux", "aarch64").map(|a| a.name.as_str()),
+            Some("grimlite-ri-v0.2.1-linux-arm64.tar.gz")
+        );
+        assert!(select_asset(&assets, AppFlavor::Headless, "linux", "riscv64").is_none());
+        assert_eq!(
+            select_asset(&assets, AppFlavor::Desktop, "android", "aarch64")
+                .map(|a| a.name.as_str()),
             Some("grimlite-ri-v0.2.1-android-arm64-v8a.apk")
         );
-        assert!(select_asset(&assets, AppFlavor::Headless, "android").is_none());
+        assert!(select_asset(&assets, AppFlavor::Headless, "android", "aarch64").is_none());
+    }
+
+    #[test]
+    fn archive_filename_matches_extension() {
+        assert_eq!(
+            archive_filename_for_url(
+                "https://github.com/Froztt13/Grimlite-Ri/releases/download/v0.5.2/grimlite-ri-v0.5.2-linux-x64.tar.gz"
+            ),
+            "update.tar.gz"
+        );
+        assert_eq!(
+            archive_filename_for_url("https://example/file.tar.gz?token=abc"),
+            "update.tar.gz"
+        );
+        assert_eq!(
+            archive_filename_for_url("https://example/grimlite-ri-v0.5.2-windows-x64.zip"),
+            "update.zip"
+        );
+    }
+
+    #[test]
+    fn copy_dir_recursive_copies_nested_files() {
+        let base = std::env::temp_dir().join(format!(
+            "grimlite-updater-copy-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        let src = base.join("src");
+        let dst = base.join("dst");
+        std::fs::create_dir_all(src.join("nested")).unwrap();
+        std::fs::write(src.join("a.gbot"), b"root").unwrap();
+        std::fs::write(src.join("nested").join("b.gbot"), b"leaf").unwrap();
+
+        copy_dir_recursive(&src, &dst).unwrap();
+
+        assert_eq!(std::fs::read(dst.join("a.gbot")).unwrap(), b"root");
+        assert_eq!(
+            std::fs::read(dst.join("nested").join("b.gbot")).unwrap(),
+            b"leaf"
+        );
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

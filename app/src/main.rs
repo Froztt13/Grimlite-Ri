@@ -327,10 +327,10 @@ fn mugetsu_args() -> Vec<std::ffi::OsString> {
         ("--tcp-connections", None, Some("allow")),
         ("--player-version", None, Some("9")),
     ];
-    // `--width`/`--height` are physical pixels. On a Retina display 960x580 would make the
-    // window half the apparent size of the 960x550 game, so let the loader SWF's stage size
-    // decide there instead.
-    #[cfg(not(target_os = "macos"))]
+    // `--width`/`--height` are physical pixels. On Retina/HiDPI displays (macOS and scaled
+    // Linux Wayland/X11 sessions) 960x580 would make the window a fraction of the 960x550 game,
+    // so let the loader SWF's logical stage size decide there instead.
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     defaults.extend([
         ("--width", None, Some("960")),
         ("--height", None, Some("580")),

@@ -190,7 +190,7 @@ const GRAPHICS_CHOICE_FILE: &str = "mugetsu-graphics.txt";
 pub enum Graphics {
     #[cfg(not(target_os = "macos"))]
     Vulkan,
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
     Dx12,
     #[cfg(target_os = "linux")]
     Gl,
@@ -203,7 +203,7 @@ impl Graphics {
         match self {
             #[cfg(not(target_os = "macos"))]
             Graphics::Vulkan => "vulkan",
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(windows)]
             Graphics::Dx12 => "dx12",
             #[cfg(target_os = "linux")]
             Graphics::Gl => "gl",
@@ -216,7 +216,7 @@ impl Graphics {
         match self {
             #[cfg(not(target_os = "macos"))]
             Graphics::Vulkan => "Vulkan",
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(windows)]
             Graphics::Dx12 => "DirectX 12",
             #[cfg(target_os = "linux")]
             Graphics::Gl => "OpenGL",
@@ -243,7 +243,7 @@ pub fn saved_graphics() -> Option<Graphics> {
     match text.trim() {
         #[cfg(not(target_os = "macos"))]
         "vulkan" => Some(Graphics::Vulkan),
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(windows)]
         "dx12" => Some(Graphics::Dx12),
         #[cfg(target_os = "linux")]
         "gl" => Some(Graphics::Gl),

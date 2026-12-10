@@ -35,6 +35,7 @@ const SERVERS: &[&str] = &[
 ];
 
 const PACKET_LOG_CAPACITY: usize = 500;
+#[cfg(not(target_os = "macos"))]
 const APP_ICON_RGBA: &[u8] = include_bytes!("../../app/assets/grimlite-icon-64.rgba");
 
 fn append_crash_log(entry: &str) {
@@ -113,20 +114,20 @@ fn dx12_device_available() -> bool {
 }
 
 fn configure_native_options(native_options: &mut eframe::NativeOptions) {
+    if let Ok(pref) = std::env::var("GRIMLITE_RENDERER") {
+        if pref.eq_ignore_ascii_case("glow") {
+            native_options.renderer = eframe::Renderer::Glow;
+            return;
+        }
+        if pref.eq_ignore_ascii_case("wgpu") {
+            native_options.renderer = eframe::Renderer::Wgpu;
+            return;
+        }
+    }
+
     #[cfg(target_os = "windows")]
     {
         use eframe::egui_wgpu::{WgpuSetup, wgpu};
-
-        if let Ok(pref) = std::env::var("GRIMLITE_RENDERER") {
-            if pref.eq_ignore_ascii_case("glow") {
-                native_options.renderer = eframe::Renderer::Glow;
-                return;
-            }
-            if pref.eq_ignore_ascii_case("wgpu") {
-                native_options.renderer = eframe::Renderer::Wgpu;
-                return;
-            }
-        }
 
         // Respect explicit WGPU_BACKEND overrides, otherwise avoid Vulkan on Windows
         // (Intel/Adreno Vulkan drivers frequently crash or hang at startup) and fall back
@@ -145,12 +146,17 @@ fn configure_native_options(native_options: &mut eframe::NativeOptions) {
             }
         }
     }
-    #[cfg(not(target_os = "windows"))]
-    let _ = native_options;
 }
 
 fn main() -> eframe::Result {
     install_crash_logger();
+    // On macOS, passing `None` makes `eframe` fall back to the built-in egui logo, while passing
+    // a 64x64 bitmap overwrites the crisp `.app` bundle `GrimliteRi.icns` Dock icon. Passing
+    // `IconData::default()` is `eframe`'s sentinel to skip `setApplicationIconImage:` and keep the
+    // native `.icns` bundle icon (matching `grimlite-ri`). Windows/Linux use the 64x64 RGBA icon.
+    #[cfg(target_os = "macos")]
+    let icon = egui::IconData::default();
+    #[cfg(not(target_os = "macos"))]
     let icon = egui::IconData {
         rgba: APP_ICON_RGBA.to_vec(),
         width: 64,
@@ -159,6 +165,7 @@ fn main() -> eframe::Result {
     let mut native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Grimlite Ri — Headless")
+            .with_app_id("grimlite-headless")
             .with_inner_size([1080.0, 680.0])
             .with_icon(Arc::new(icon)),
         ..Default::default()

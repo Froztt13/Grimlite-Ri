@@ -2148,7 +2148,9 @@ impl ApplicationHandler<RuffleEvent> for App {
                     self, EventLoopExtStartupNotify, WindowAttributesExtStartupNotify,
                 };
                 use winit::platform::wayland::WindowAttributesExtWayland;
-                window_attributes = window_attributes.with_name("rs.ruffle.Ruffle", "main");
+                // Match `grimlite-ri.desktop` (`StartupWMClass=grimlite-ri`) so Wayland & X11
+                // taskbars/docks associate the window with its launcher entry and icon.
+                window_attributes = window_attributes.with_name("grimlite-ri", "grimlite-ri");
                 if let Some(token) = event_loop.read_token_from_env() {
                     startup_notify::reset_activation_token_env();
                     window_attributes = window_attributes.with_activation_token(token);

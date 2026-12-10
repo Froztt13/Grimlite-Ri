@@ -1,0 +1,8 @@
+pkg-config
+libasound2-dev
+libudev-dev
+libfontconfig-dev
+libfreetype6-dev
+libssl-dev
+libxkbcommon-dev
+mesa-vulkan-drivers
