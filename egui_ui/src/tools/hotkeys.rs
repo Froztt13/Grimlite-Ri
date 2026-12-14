@@ -210,7 +210,7 @@ impl HotkeysWindow {
                     }
                     HotkeyAction::ToggleLowResource => {
                         let low_res = self.bot.options.is_low_resource_mode();
-                        self.bot.options.set_low_resource_mode(!low_res);
+                        self.bot.set_low_resource_mode(!low_res);
                     }
                     HotkeyAction::ShowBotManager => effects.toggle_bot_manager = true,
                     HotkeyAction::ShowMaid => effects.toggle_maid = true,

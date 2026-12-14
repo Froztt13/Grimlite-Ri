@@ -597,7 +597,7 @@ pub(super) fn register_api(
         options.set(
             "set_low_resource",
             lua.create_function(move |_, enabled: bool| {
-                b.options.set_low_resource_mode(enabled);
+                b.set_low_resource_mode(enabled);
                 Ok(())
             })?,
         )?;

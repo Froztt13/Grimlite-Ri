@@ -155,6 +155,12 @@ impl OptionsStore {
         self.low_resource_mode.store(enabled, Ordering::Release);
     }
 
+    /// Returns whether Lag Killer should be active in Flash: either explicitly toggled by the
+    /// user or forced on while Low Resource Mode is active and the player is logged in.
+    pub fn effective_lag_killer(&self, logged_in: bool) -> bool {
+        self.inner.read().lag_killer || (self.is_low_resource_mode() && logged_in)
+    }
+
     /// Returns `true` if any active runtime gameplay toggle is enabled (for UI badge dot).
     pub fn any_gameplay_active(&self) -> bool {
         let o = self.inner.read();
@@ -260,5 +266,25 @@ mod tests {
         assert!(!updated.provoke_monsters);
         assert!(!updated.walk_speed_enabled);
         assert_eq!(updated.walk_speed, 8);
+    }
+
+    #[test]
+    fn effective_lag_killer_enables_during_low_resource_and_restores_user_pref() {
+        let store = OptionsStore::default();
+        assert!(!store.effective_lag_killer(true));
+
+        store.set_low_resource_mode(true);
+        assert!(store.effective_lag_killer(true));
+        // Keep login/relogin screens visible while logged out.
+        assert!(!store.effective_lag_killer(false));
+
+        // Disabling Low Resource restores the user's explicit Lag Killer toggle.
+        store.set_low_resource_mode(false);
+        assert!(!store.effective_lag_killer(true));
+
+        // Explicit Lag Killer remains active even when Low Resource is off.
+        store.update(|o| o.lag_killer = true);
+        assert!(store.effective_lag_killer(true));
+        assert!(store.effective_lag_killer(false));
     }
 }

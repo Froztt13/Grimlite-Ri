@@ -600,6 +600,21 @@ impl Bot {
         self.options.set(opts);
     }
 
+    /// Toggles Low Resource Mode (pauses Flash GPU rendering) and immediately syncs Flash's
+    /// Lag Killer state so the world display tree is hidden while Low Resource Mode is active
+    /// and restored immediately when disabled.
+    pub fn set_low_resource_mode(&self, enabled: bool) {
+        self.options.set_low_resource_mode(enabled);
+        let effective = self.options.effective_lag_killer(self.is_logged_in());
+        if let Some(flash) = self.flash() {
+            let _ = std::thread::Builder::new()
+                .name("grimlite-low-res-lag-killer".into())
+                .spawn(move || {
+                    let _ = flash.call_bool("setLagKiller", &[FlashArg::Bool(effective)]);
+                });
+        }
+    }
+
     pub fn start_spammer(&self, packets: Vec<String>, delay_ms: u64) {
         self.spammer.set_packets(packets);
         self.spammer.set_delay_ms(delay_ms);
@@ -680,6 +695,7 @@ impl Bot {
             .name("grimlite-worker".into())
             .spawn(move || {
                 let mut applied: Option<BotOptions> = None;
+                let mut applied_lag_killer: Option<bool> = None;
                 let mut was_logged_in = false;
                 let mut tick: u64 = 0;
                 loop {
@@ -693,7 +709,10 @@ impl Bot {
                     was_logged_in = logged_in;
 
                     let desired = bot.options.get();
-                    let options_changed = applied.as_ref() != Some(&desired) || just_logged_in;
+                    let effective_lag_killer = bot.options.effective_lag_killer(logged_in);
+                    let options_changed = applied.as_ref() != Some(&desired)
+                        || applied_lag_killer != Some(effective_lag_killer)
+                        || just_logged_in;
                     let need_provoke =
                         desired.provoke_monsters && tick.is_multiple_of(2) && logged_in;
                     let need_follow =
@@ -749,8 +768,11 @@ impl Bot {
                         }
                         let _ = flash
                             .call_bool("setEnemyMagnet", &[FlashArg::Bool(desired.enemy_magnet)]);
-                        let _ =
-                            flash.call_bool("setLagKiller", &[FlashArg::Bool(desired.lag_killer)]);
+                        let _ = flash.call_bool(
+                            "setLagKiller",
+                            &[FlashArg::Bool(effective_lag_killer)],
+                        );
+                        applied_lag_killer = Some(effective_lag_killer);
                         let hide_from_game =
                             bot.hide_players_from_game.swap(false, Ordering::AcqRel);
                         let hide_changed = applied.as_ref().map_or(

@@ -179,7 +179,7 @@ impl GameOptionsWindow {
                                         )
                                         .clicked()
                                         {
-                                            self.bot.options.set_low_resource_mode(!low_res);
+                                            self.bot.set_low_resource_mode(!low_res);
                                         }
                                     },
                                 );

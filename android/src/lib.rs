@@ -1812,7 +1812,7 @@ mod runtime {
             TabBarAction::ToggleLowResource(id) => {
                 if let Some(tab) = tabs.iter().find(|t| t.id == id) {
                     let cur = tab.bot.options.is_low_resource_mode();
-                    tab.bot.options.set_low_resource_mode(!cur);
+                    tab.bot.set_low_resource_mode(!cur);
                     if cur {
                         *needs_game_render = true;
                     }
@@ -2713,7 +2713,7 @@ mod runtime {
                     let mut changed = false;
                     for tab in tabs.iter() {
                         if !tab.bot.options.is_low_resource_mode() {
-                            tab.bot.options.set_low_resource_mode(true);
+                            tab.bot.set_low_resource_mode(true);
                             changed = true;
                         }
                     }

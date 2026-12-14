@@ -360,7 +360,7 @@ impl RuffleGui {
     pub fn toggle_tab_low_resource(&mut self, tab_id: u64) {
         if let Some((_, bot)) = self.tab_bots.iter().find(|(id, _)| *id == tab_id) {
             let cur = bot.options.is_low_resource_mode();
-            bot.options.set_low_resource_mode(!cur);
+            bot.set_low_resource_mode(!cur);
         }
     }
 

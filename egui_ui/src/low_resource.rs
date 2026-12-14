@@ -84,7 +84,7 @@ impl LowResourceOverlay {
                             ui.add_space(2.0);
                             ui.label(
                                 RichText::new(
-                                    "Flash rendering paused — bot & network remain active",
+                                    "Flash rendering paused | Bot & network remain active",
                                 )
                                 .small()
                                 .color(theme::Palette::TEXT_MUTED),
@@ -143,7 +143,7 @@ impl LowResourceOverlay {
                             if theme::primary_button(ui, "Restore Flash Rendering", [190.0, 26.0])
                                 .clicked()
                             {
-                                self.bot.options.set_low_resource_mode(false);
+                                self.bot.set_low_resource_mode(false);
                                 ctx.request_repaint();
                             }
                         });
