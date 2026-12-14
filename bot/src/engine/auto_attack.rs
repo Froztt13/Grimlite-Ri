@@ -57,6 +57,7 @@ impl AutoAttack {
             return;
         }
         bot.anti_counter.reset();
+        bot.spawn_flash_action("setInfiniteRange", vec![FlashArg::from(true)]);
         let running = self.running.clone();
         let pause_count = self.pause_count.clone();
         let _ = std::thread::Builder::new()
