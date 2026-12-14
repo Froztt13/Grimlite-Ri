@@ -145,6 +145,12 @@ Horizontal divider line.
 { type = "separator" }
 ```
 
+#### `list`
+Scrollable framed list container (`theme::list_box`) with optional `id`, `height`, and `on_reorder(from_index, to_index)` callback (1-based indices for drag-to-reorder).
+```lua
+{ type = "list", id = "items_list", height = 96, on_reorder = "on_reorder_items", items = { ... } }
+```
+
 ---
 
 ## Lua API Reference
@@ -155,6 +161,13 @@ Horizontal divider line.
 - `ui_state.get(id: string)` — Reads a UI widget value.
 - `ui_state.set(id: string, value)` — Updates a UI widget value.
 
+### `storage` (Persistent Key-Value Store)
+Persists plugin data to `<app_data_dir>/plugins/data/<plugin_id>.json` across app restarts on all platforms (macOS, Windows, Linux, Android). Supports strings, numbers, booleans, arrays, and nested tables.
+- `storage.get(key: string) -> any | nil` — Reads a persisted value for `key`.
+- `storage.set(key: string, value: any)` — Persists `value` under `key` (passing `nil` removes `key`).
+- `storage.remove(key: string)` — Removes `key` and saves.
+- `storage.clear()` — Clears all persisted data for this plugin.
+
 ### `player`
 - **State**:
   - `player.is_logged_in() -> bool`
@@ -162,6 +175,7 @@ Horizontal divider line.
   - `player.map() -> string`
   - `player.cell() -> string`
   - `player.pad() -> string`
+  - `player.room_id() -> int`
   - `player.hp() -> int`, `player.max_hp() -> int`
   - `player.mp() -> int`, `player.max_mp() -> int`
   - `player.level() -> int`
@@ -216,3 +230,4 @@ Horizontal divider line.
 See the ready-to-use examples in [`plugins/examples/`](../plugins/examples/):
 - [`silencer.lua`](../plugins/examples/silencer.lua) — Full Ultra Speaker preparation & auto-taunt combat loop.
 - [`packet_watcher.lua`](../plugins/examples/packet_watcher.lua) — Live filtered packet watcher using `on_packet(dir, raw)`.
+- [`welcomer.lua`](../plugins/examples/welcomer.lua) — Listens for incoming `initUserData` packets and sends a welcome zone chat packet (`%xt%zm%message%...%zone%`).

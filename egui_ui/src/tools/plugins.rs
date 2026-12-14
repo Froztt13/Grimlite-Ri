@@ -390,6 +390,14 @@ fn render_nodes(
                     render_nodes(ui, bot, plugin_id, items, values);
                 });
             }
+            UiNode::List {
+                id,
+                height,
+                on_reorder,
+                items,
+            } => {
+                render_list_node(ui, bot, plugin_id, id, *height, on_reorder.as_deref(), items, values);
+            }
             UiNode::Label {
                 text,
                 muted,
@@ -532,5 +540,65 @@ fn render_nodes(
                 ui.separator();
             }
         }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_list_node(
+    ui: &mut Ui,
+    bot: &Arc<Bot>,
+    plugin_id: &str,
+    list_id: &str,
+    height: Option<f32>,
+    on_reorder: Option<&str>,
+    items: &[UiNode],
+    values: &mut HashMap<String, UiValue>,
+) {
+    let Some(cb) = on_reorder.filter(|s| !s.trim().is_empty()) else {
+        theme::list_box(ui, height, |ui| {
+            ScrollArea::vertical()
+                .id_salt(format!("lua_plugin_list_{plugin_id}_{list_id}"))
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    render_nodes(ui, bot, plugin_id, items, values);
+                });
+        });
+        return;
+    };
+
+    let indices: Vec<usize> = (0..items.len()).collect();
+    let can_reorder = items.len() > 1;
+    let reordered = theme::reorderable_list_box(
+        ui,
+        ("lua_plugin_list", plugin_id, list_id),
+        height,
+        items.len(),
+        &indices,
+        can_reorder,
+        None,
+        "",
+        |_| false,
+        |idx| items.get(idx).and_then(extract_node_preview),
+        |ui, idx| match &items[idx] {
+            UiNode::Row { items: inner } => {
+                render_nodes(ui, bot, plugin_id, inner, values);
+            }
+            other => {
+                render_nodes(ui, bot, plugin_id, std::slice::from_ref(other), values);
+            }
+        },
+    );
+
+    if let Some(evt) = reordered {
+        bot.plugins
+            .send_reorder(plugin_id, cb.to_string(), evt.from + 1, evt.to + 1);
+    }
+}
+
+fn extract_node_preview(node: &UiNode) -> Option<String> {
+    match node {
+        UiNode::Label { text, .. } if !text.trim().is_empty() => Some(text.clone()),
+        UiNode::Row { items } => items.iter().find_map(extract_node_preview),
+        _ => None,
     }
 }

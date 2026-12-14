@@ -1,10 +1,12 @@
-//! Lua API bindings exposed to every Grimlite-Ri plugin (`player`, `options`, `packet`, `flash`, `ui`, `log`, `sleep`).
+//! Lua API bindings exposed to every Grimlite-Ri plugin (`player`, `options`, `packet`, `flash`, `ui_state`, `storage`, `log`, `sleep`).
 
 use crate::Bot;
 use crate::host::FlashArg;
 use crate::plugins::{PluginSharedState, UiValue};
 use mlua::{Lua, MultiValue, Result as LuaResult, Table, Value};
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
+use serde_json::{Map as JsonMap, Value as JsonValue};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
@@ -17,6 +19,7 @@ pub(super) fn register_api(
     plugin_name: String,
     alive: Arc<AtomicBool>,
     ui_state: Arc<RwLock<PluginSharedState>>,
+    storage_path: Option<PathBuf>,
 ) -> LuaResult<()> {
     let g = lua.globals();
 
@@ -93,6 +96,80 @@ pub(super) fn register_api(
             )?;
         }
         g.set("ui_state", ui_tbl)?;
+    }
+
+    // ---- storage table: persistent key-value JSON store across app restarts ----
+    {
+        let initial_map = storage_path
+            .as_deref()
+            .map(load_storage_map)
+            .unwrap_or_default();
+        let store = Arc::new(Mutex::new(initial_map));
+        let storage_tbl = lua.create_table()?;
+        {
+            let store = store.clone();
+            storage_tbl.set(
+                "get",
+                lua.create_function(move |lua, key: String| {
+                    let guard = store.lock();
+                    match guard.get(&key) {
+                        Some(val) => json_to_lua(lua, val),
+                        None => Ok(Value::Nil),
+                    }
+                })?,
+            )?;
+        }
+        {
+            let store = store.clone();
+            let path = storage_path.clone();
+            storage_tbl.set(
+                "set",
+                lua.create_function(move |_, (key, val): (String, Value)| {
+                    let mut guard = store.lock();
+                    if matches!(val, Value::Nil) {
+                        guard.remove(&key);
+                    } else if let Some(json_val) = lua_to_json(val, 0)? {
+                        guard.insert(key, json_val);
+                    }
+                    if let Some(p) = path.as_deref() {
+                        save_storage_map(p, &guard);
+                    }
+                    Ok(())
+                })?,
+            )?;
+        }
+        {
+            let store = store.clone();
+            let path = storage_path.clone();
+            storage_tbl.set(
+                "remove",
+                lua.create_function(move |_, key: String| {
+                    let mut guard = store.lock();
+                    if guard.remove(&key).is_some()
+                        && let Some(p) = path.as_deref()
+                    {
+                        save_storage_map(p, &guard);
+                    }
+                    Ok(())
+                })?,
+            )?;
+        }
+        {
+            let store = store;
+            let path = storage_path;
+            storage_tbl.set(
+                "clear",
+                lua.create_function(move |_, ()| {
+                    let mut guard = store.lock();
+                    guard.clear();
+                    if let Some(p) = path.as_deref() {
+                        save_storage_map(p, &guard);
+                    }
+                    Ok(())
+                })?,
+            )?;
+        }
+        g.set("storage", storage_tbl)?;
     }
 
     // ---- player table ----
@@ -612,6 +689,123 @@ fn register_option_setter(
     )
 }
 
+fn load_storage_map(path: &Path) -> JsonMap<String, JsonValue> {
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return JsonMap::new();
+    };
+    match serde_json::from_str::<JsonValue>(&raw) {
+        Ok(JsonValue::Object(map)) => map,
+        _ => JsonMap::new(),
+    }
+}
+
+fn save_storage_map(path: &Path, map: &JsonMap<String, JsonValue>) {
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(json) = serde_json::to_string_pretty(&JsonValue::Object(map.clone())) {
+        let _ = std::fs::write(path, json);
+    }
+}
+
+fn lua_to_json(val: Value, depth: usize) -> LuaResult<Option<JsonValue>> {
+    const MAX_DEPTH: usize = 16;
+    if depth >= MAX_DEPTH {
+        return Ok(None);
+    }
+    match val {
+        Value::Nil => Ok(None),
+        Value::Boolean(b) => Ok(Some(JsonValue::Bool(b))),
+        Value::Integer(n) => Ok(Some(JsonValue::from(n))),
+        Value::Number(n) => Ok(serde_json::Number::from_f64(n).map(JsonValue::Number)),
+        Value::String(s) => Ok(Some(JsonValue::String(s.to_str()?.to_string()))),
+        Value::Table(tbl) => {
+            let mut int_entries: Vec<(i64, JsonValue)> = Vec::new();
+            let mut str_entries: JsonMap<String, JsonValue> = JsonMap::new();
+            let mut all_positive_ints = true;
+
+            for pair in tbl.pairs::<Value, Value>() {
+                let (k, v) = pair?;
+                let Some(jv) = lua_to_json(v, depth + 1)? else {
+                    continue;
+                };
+                match k {
+                    Value::Integer(i) if i >= 1 => {
+                        int_entries.push((i, jv));
+                    }
+                    Value::String(s) => {
+                        all_positive_ints = false;
+                        str_entries.insert(s.to_str()?.to_string(), jv);
+                    }
+                    Value::Integer(i) => {
+                        all_positive_ints = false;
+                        str_entries.insert(i.to_string(), jv);
+                    }
+                    Value::Number(n) => {
+                        all_positive_ints = false;
+                        str_entries.insert(n.to_string(), jv);
+                    }
+                    _ => {
+                        all_positive_ints = false;
+                    }
+                }
+            }
+
+            if int_entries.is_empty() && str_entries.is_empty() {
+                return Ok(Some(JsonValue::Array(Vec::new())));
+            }
+
+            if all_positive_ints && str_entries.is_empty() {
+                int_entries.sort_by_key(|(i, _)| *i);
+                let contiguous = int_entries
+                    .iter()
+                    .enumerate()
+                    .all(|(pos, (idx, _))| *idx == (pos as i64) + 1);
+                if contiguous {
+                    return Ok(Some(JsonValue::Array(
+                        int_entries.into_iter().map(|(_, v)| v).collect(),
+                    )));
+                }
+            }
+
+            for (i, v) in int_entries {
+                str_entries.insert(i.to_string(), v);
+            }
+            Ok(Some(JsonValue::Object(str_entries)))
+        }
+        _ => Ok(None),
+    }
+}
+
+fn json_to_lua(lua: &Lua, val: &JsonValue) -> LuaResult<Value> {
+    match val {
+        JsonValue::Null => Ok(Value::Nil),
+        JsonValue::Bool(b) => Ok(Value::Boolean(*b)),
+        JsonValue::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                Ok(Value::Integer(i))
+            } else {
+                Ok(Value::Number(n.as_f64().unwrap_or(0.0)))
+            }
+        }
+        JsonValue::String(s) => Ok(Value::String(lua.create_string(s)?)),
+        JsonValue::Array(arr) => {
+            let tbl = lua.create_table_with_capacity(arr.len(), 0)?;
+            for (i, item) in arr.iter().enumerate() {
+                tbl.set(i + 1, json_to_lua(lua, item)?)?;
+            }
+            Ok(Value::Table(tbl))
+        }
+        JsonValue::Object(map) => {
+            let tbl = lua.create_table_with_capacity(0, map.len())?;
+            for (k, v) in map {
+                tbl.set(k.as_str(), json_to_lua(lua, v)?)?;
+            }
+            Ok(Value::Table(tbl))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -622,7 +816,7 @@ mod tests {
         let lua = Lua::new();
         let alive = Arc::new(AtomicBool::new(true));
         let state = Arc::new(RwLock::new(PluginSharedState::default()));
-        register_api(&lua, bot, "test".into(), alive, state).expect("register lua api");
+        register_api(&lua, bot, "test".into(), alive, state, None).expect("register lua api");
 
         let src = include_str!("../../../plugins/examples/message_taunter.lua");
         lua.load(src).exec().expect("load message_taunter.lua");
@@ -643,5 +837,85 @@ mod tests {
         lua.load("player.set_auto_attack(false)")
             .exec()
             .expect("call player.set_auto_attack");
+    }
+
+    #[test]
+    fn storage_persists_welcomer_list_across_vm_restarts() {
+        let unique = format!(
+            "grimlite_welcomer_storage_test_{}_{}.json",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        );
+        let storage_path = std::env::temp_dir().join(unique);
+        let _ = std::fs::remove_file(&storage_path);
+        let src = include_str!("../../../plugins/examples/welcomer.lua");
+
+        // Session 1: add a custom message, reorder it to #1, switch mode to Random.
+        {
+            let bot = Bot::new();
+            let lua = Lua::new();
+            let alive = Arc::new(AtomicBool::new(true));
+            let state = Arc::new(RwLock::new(PluginSharedState::default()));
+            register_api(
+                &lua,
+                bot,
+                "welcomer".into(),
+                alive,
+                state,
+                Some(storage_path.clone()),
+            )
+            .expect("register lua api");
+            lua.load(src).exec().expect("load welcomer.lua");
+
+            lua.load(
+                r#"
+                ui_state.set("new_msg", "Hello {PLAYER} from disk!")
+                on_add_msg()
+                on_reorder_msgs(4, 1)
+                on_mode_changed("Random")
+                "#,
+            )
+            .exec()
+            .expect("mutate welcomer state");
+        }
+
+        // Session 2 (fresh VM, simulating app restart): verify saved list order & pick_mode.
+        {
+            let bot = Bot::new();
+            let lua = Lua::new();
+            let alive = Arc::new(AtomicBool::new(true));
+            let state = Arc::new(RwLock::new(PluginSharedState::default()));
+            register_api(
+                &lua,
+                bot,
+                "welcomer".into(),
+                alive,
+                state,
+                Some(storage_path.clone()),
+            )
+            .expect("register lua api");
+            lua.load(src).exec().expect("reload welcomer.lua");
+
+            let (count, first, mode): (usize, String, String) = lua
+                .load(
+                    r#"
+                    local saved = storage.get("messages")
+                    return #saved, saved[1], storage.get("pick_mode")
+                    "#,
+                )
+                .eval()
+                .expect("read persisted welcomer state");
+            assert_eq!(count, 4);
+            assert_eq!(first, "Hello {PLAYER} from disk!");
+            assert_eq!(mode, "Random");
+
+            let ui_fn: mlua::Function = lua.globals().get("ui").expect("ui() function");
+            let _nodes: mlua::Table = ui_fn.call(()).expect("call ui()");
+        }
+
+        let _ = std::fs::remove_file(&storage_path);
     }
 }

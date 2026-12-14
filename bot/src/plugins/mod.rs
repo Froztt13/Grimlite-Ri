@@ -59,6 +59,12 @@ pub enum UiNode {
     Row {
         items: Vec<UiNode>,
     },
+    List {
+        id: String,
+        height: Option<f32>,
+        on_reorder: Option<String>,
+        items: Vec<UiNode>,
+    },
     Label {
         text: String,
         muted: bool,
@@ -142,6 +148,11 @@ enum PluginMsg {
     Click {
         callback: String,
     },
+    Reorder {
+        callback: String,
+        from_index: usize,
+        to_index: usize,
+    },
     Change {
         id: String,
         value: UiValue,
@@ -186,6 +197,28 @@ impl PluginManager {
         let dir = crate::options::app_data_dir().join("plugins");
         let _ = std::fs::create_dir_all(&dir);
         dir
+    }
+
+    /// Persistent JSON storage path for a plugin (`<app_data_dir>/plugins/data/<id>.json`).
+    pub fn plugin_storage_path(id: &str) -> PathBuf {
+        let safe_id: String = id
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let file_stem = if safe_id.is_empty() {
+            "plugin"
+        } else {
+            safe_id.as_str()
+        };
+        Self::plugins_dir()
+            .join("data")
+            .join(format!("{file_stem}.json"))
     }
 
     /// Seeds built-in default plugins (`silencer.lua`, `message_taunter.lua`) once.
@@ -332,8 +365,15 @@ impl PluginManager {
             let probe = Lua::new();
             let dummy_alive = Arc::new(AtomicBool::new(true));
             let dummy_shared = Arc::new(RwLock::new(PluginSharedState::default()));
-            api::register_api(&probe, bot.clone(), id.clone(), dummy_alive, dummy_shared)
-                .map_err(|e| format!("API init error: {e}"))?;
+            api::register_api(
+                &probe,
+                bot.clone(),
+                id.clone(),
+                dummy_alive,
+                dummy_shared,
+                None,
+            )
+            .map_err(|e| format!("API init error: {e}"))?;
             probe
                 .load(&source)
                 .set_name(&id)
@@ -426,8 +466,15 @@ impl PluginManager {
             let probe = Lua::new();
             let dummy_alive = Arc::new(AtomicBool::new(true));
             let dummy_shared = Arc::new(RwLock::new(PluginSharedState::default()));
-            api::register_api(&probe, bot.clone(), id.clone(), dummy_alive, dummy_shared)
-                .map_err(|e| format!("API init error: {e}"))?;
+            api::register_api(
+                &probe,
+                bot.clone(),
+                id.clone(),
+                dummy_alive,
+                dummy_shared,
+                None,
+            )
+            .map_err(|e| format!("API init error: {e}"))?;
             probe
                 .load(&source)
                 .set_name(&id)
@@ -531,6 +578,17 @@ impl PluginManager {
         }
     }
 
+    /// Dispatches a 1-based list reorder `(from_index, to_index)` callback to a Lua plugin.
+    pub fn send_reorder(&self, id: &str, callback: String, from_index: usize, to_index: usize) {
+        if let Some(plug) = self.loaded.read().get(id) {
+            let _ = plug.tx.send(PluginMsg::Reorder {
+                callback,
+                from_index,
+                to_index,
+            });
+        }
+    }
+
     pub fn send_change(
         &self,
         id: &str,
@@ -584,8 +642,15 @@ fn run_plugin_worker(
     rx: mpsc::Receiver<PluginMsg>,
 ) {
     let lua = Lua::new();
-    if let Err(e) = api::register_api(&lua, bot.clone(), id.clone(), alive.clone(), shared.clone())
-    {
+    let storage_path = Some(PluginManager::plugin_storage_path(&id));
+    if let Err(e) = api::register_api(
+        &lua,
+        bot.clone(),
+        id.clone(),
+        alive.clone(),
+        shared.clone(),
+        storage_path,
+    ) {
         shared.write().last_error = Some(format!("API error: {e}"));
         return;
     }
@@ -628,6 +693,16 @@ fn run_plugin_worker(
             Ok(PluginMsg::Stop) => break,
             Ok(PluginMsg::Click { callback }) => {
                 call_lua_fn(&lua, &callback, (), &shared);
+                refresh_ui_snapshot(&lua, &shared);
+                last_ui_refresh = Instant::now();
+                ui_dirty = false;
+            }
+            Ok(PluginMsg::Reorder {
+                callback,
+                from_index,
+                to_index,
+            }) => {
+                call_lua_fn(&lua, &callback, (from_index, to_index), &shared);
                 refresh_ui_snapshot(&lua, &shared);
                 last_ui_refresh = Instant::now();
                 ui_dirty = false;
@@ -888,6 +963,21 @@ fn parse_ui_nodes(tbl: &Table, values: &mut HashMap<String, UiValue>) -> Vec<UiN
                 });
             }
             "separator" => out.push(UiNode::Separator),
+            "list" => {
+                let id: String = item.get("id").unwrap_or_default();
+                let height: Option<f32> = item.get("height").ok();
+                let on_reorder: Option<String> = item.get("on_reorder").ok();
+                let items = item
+                    .get::<Table>("items")
+                    .map(|t| parse_ui_nodes(&t, values))
+                    .unwrap_or_default();
+                out.push(UiNode::List {
+                    id,
+                    height,
+                    on_reorder,
+                    items,
+                });
+            }
             _ => {}
         }
     }
