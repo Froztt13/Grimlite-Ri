@@ -3,7 +3,7 @@
 
 use crate::show_detached_window_sized;
 use crate::theme::{self, Palette};
-use egui::{Color32, Context, RichText, ScrollArea, Stroke, TextEdit, Ui};
+use egui::{Color32, Context, RichText, Stroke, TextEdit, Ui};
 use grimlite_bot::Bot;
 use grimlite_bot::host::FlashArg;
 use sha2::{Digest, Sha256};
@@ -47,7 +47,6 @@ pub struct AccountsWindow {
     selected_server: String,
     pending_launches: Vec<LaunchAccountSpec>,
     pending_delete: Option<(usize, String)>,
-    dragging_idx: Option<usize>,
 
     add_username: String,
     add_password: String,
@@ -71,7 +70,6 @@ impl AccountsWindow {
             selected_server: "Yorumi".to_string(),
             pending_launches: Vec::new(),
             pending_delete: None,
-            dragging_idx: None,
             add_username: String::new(),
             add_password: String::new(),
             show_add_password: false,
@@ -89,7 +87,6 @@ impl AccountsWindow {
         if !self.open {
             self.was_open = false;
             self.pending_delete = None;
-            self.dragging_idx = None;
             return;
         }
 
@@ -341,365 +338,177 @@ impl AccountsWindow {
                         let mut remove_idx: Option<usize> = None;
                         let mut fill_target: Option<SavedAccount> = None;
                         let mut login_target: Option<SavedAccount> = None;
-                        let mut drop_slot: Option<(usize, f32, f32, f32)> = None;
+                        let mut toggle_selected: Option<(String, bool)> = None;
 
-                        theme::list_box(ui, Some(list_h), |ui| {
-                            ScrollArea::vertical()
-                                .id_salt("grimlite_saved_accounts_scroll")
-                                .auto_shrink([false, false])
-                                .show(ui, |ui| {
-                                    ui.spacing_mut().item_spacing.y = 2.0;
-                                    let q = self.filter.trim().to_ascii_lowercase();
-                                    let can_reorder = q.is_empty() && self.accounts.len() > 1;
-                                    if !can_reorder {
-                                        self.dragging_idx = None;
-                                    }
-                                    let pointer_pos = ui.ctx().pointer_interact_pos();
+                        let q = self.filter.trim().to_ascii_lowercase();
+                        let can_reorder = q.is_empty() && self.accounts.len() > 1;
+                        let visible_indices: Vec<usize> = self
+                            .accounts
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, acc)| {
+                                q.is_empty() || acc.username.to_ascii_lowercase().contains(&q)
+                            })
+                            .map(|(idx, _)| idx)
+                            .collect();
+                        let empty_text = if self.accounts.is_empty() {
+                            "No saved accounts yet. Add one below or click \"Import from Form\"."
+                        } else {
+                            "No matching accounts."
+                        };
+                        let disabled_hint = (!q.is_empty()).then_some("Clear search filter to reorder");
 
-                                    if self.accounts.is_empty() {
-                                        ui.label(
-                                            RichText::new(
-                                                "No saved accounts yet. Add one below or click \"Import from Form\".",
+                        let accounts = &self.accounts;
+                        let selected_accounts = &self.selected_accounts;
+                        let revealed_rows = &mut self.revealed_rows;
+
+                        let reordered = theme::reorderable_list_box(
+                            ui,
+                            "grimlite_saved_accounts",
+                            Some(list_h),
+                            accounts.len(),
+                            &visible_indices,
+                            can_reorder,
+                            disabled_hint,
+                            empty_text,
+                            |idx| {
+                                accounts.get(idx).is_some_and(|acc| {
+                                    selected_accounts.contains(&acc.username.to_ascii_lowercase())
+                                })
+                            },
+                            |idx| accounts.get(idx).map(|acc| acc.username.clone()),
+                            |ui, idx| {
+                                let acc = &accounts[idx];
+                                let key = acc.username.to_ascii_lowercase();
+                                let revealed = revealed_rows.contains(&key);
+                                let mut checked = selected_accounts.contains(&key);
+
+                                if ui
+                                    .checkbox(&mut checked, "")
+                                    .on_hover_text("Select for Multi-Launch")
+                                    .changed()
+                                {
+                                    toggle_selected = Some((key.clone(), checked));
+                                }
+
+                                // Keep username/password on left and buttons pinned neatly on right.
+                                let actions_w = 42.0 + 46.0 + 44.0 + 22.0 + 16.0;
+                                let left_w = (ui.available_width() - actions_w).max(64.0);
+                                let user_w = (left_w * 0.56).max(46.0);
+                                let pass_w = (left_w - user_w - 4.0).max(28.0);
+
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(user_w, 20.0),
+                                    egui::Layout::left_to_right(egui::Align::Center),
+                                    |ui| {
+                                        if ui
+                                            .add(
+                                                egui::Label::new(
+                                                    RichText::new(&acc.username)
+                                                        .strong()
+                                                        .size(12.0)
+                                                        .color(Color32::WHITE),
+                                                )
+                                                .truncate()
+                                                .selectable(false)
+                                                .sense(egui::Sense::click()),
                                             )
-                                            .small()
-                                            .weak(),
-                                        );
-                                    } else {
-                                        let mut visible_idx = 0usize;
-                                        let mut first_row_rect: Option<egui::Rect> = None;
-                                        let mut last_row_rect: Option<egui::Rect> = None;
-                                        for (idx, acc) in self.accounts.iter().enumerate() {
-                                            if !q.is_empty()
-                                                && !acc.username.to_ascii_lowercase().contains(&q)
-                                            {
-                                                continue;
-                                            }
-                                            let key = acc.username.to_ascii_lowercase();
-                                            let revealed = self.revealed_rows.contains(&key);
-                                            let mut checked =
-                                                self.selected_accounts.contains(&key);
-                                            let is_dragged = self.dragging_idx == Some(idx);
-                                            let row_resp = theme::list_row(
-                                                ui,
-                                                visible_idx,
-                                                checked,
-                                                0,
-                                                |ui| {
-                                                    ui.horizontal(|ui| {
-                                                        ui.spacing_mut().item_spacing.x = 4.0;
+                                            .double_clicked()
+                                        {
+                                            fill_target = Some(acc.clone());
+                                        }
+                                    },
+                                );
 
-                                                        let grip_sense = if can_reorder {
-                                                            egui::Sense::drag()
-                                                        } else {
-                                                            egui::Sense::hover()
-                                                        };
-                                                        let (grip_rect, grip_resp) = ui
-                                                            .allocate_exact_size(
-                                                                egui::vec2(14.0, 20.0),
-                                                                grip_sense,
-                                                            );
-                                                        let grip_color = if !can_reorder {
-                                                            Color32::from_rgba_unmultiplied(
-                                                                150, 155, 165, 65,
-                                                            )
-                                                        } else if is_dragged || grip_resp.hovered()
-                                                        {
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(pass_w, 20.0),
+                                    egui::Layout::left_to_right(egui::Align::Center),
+                                    |ui| {
+                                        let pass_txt = if revealed {
+                                            acc.password.as_str()
+                                        } else {
+                                            "••••••••"
+                                        };
+                                        if ui
+                                            .add(
+                                                egui::Label::new(
+                                                    RichText::new(pass_txt)
+                                                        .monospace()
+                                                        .size(11.0)
+                                                        .color(if revealed {
                                                             Palette::TEXT_PRIMARY
                                                         } else {
                                                             Palette::TEXT_MUTED
-                                                        };
-                                                        paint_drag_grip(
-                                                            ui.painter(),
-                                                            grip_rect,
-                                                            grip_color,
-                                                        );
-                                                        if can_reorder {
-                                                            if grip_resp.drag_started() {
-                                                                self.dragging_idx = Some(idx);
-                                                            }
-                                                            if grip_resp.hovered()
-                                                                && self.dragging_idx.is_none()
-                                                            {
-                                                                ui.ctx().set_cursor_icon(
-                                                                    egui::CursorIcon::Grab,
-                                                                );
-                                                            }
-                                                            grip_resp
-                                                                .on_hover_text("Drag to reorder");
-                                                        } else if !q.is_empty() {
-                                                            grip_resp.on_hover_text(
-                                                                "Clear search filter to reorder",
-                                                            );
-                                                        }
-
-                                                        if ui
-                                                            .checkbox(&mut checked, "")
-                                                            .on_hover_text("Select for Multi-Launch")
-                                                            .changed()
-                                                        {
-                                                            if checked {
-                                                                self.selected_accounts
-                                                                    .insert(key.clone());
-                                                            } else {
-                                                                self.selected_accounts.remove(&key);
-                                                            }
-                                                        }
-
-                                                        // Keep username/password on left and buttons pinned neatly on right.
-                                                        let actions_w = 42.0 + 46.0 + 44.0 + 22.0 + 16.0;
-                                                        let left_w =
-                                                            (ui.available_width() - actions_w).max(64.0);
-                                                        let user_w = (left_w * 0.56).max(46.0);
-                                                        let pass_w = (left_w - user_w - 4.0).max(28.0);
-
-                                                        ui.allocate_ui_with_layout(
-                                                            egui::vec2(user_w, 20.0),
-                                                            egui::Layout::left_to_right(
-                                                                egui::Align::Center,
-                                                            ),
-                                                            |ui| {
-                                                                if ui
-                                                                    .add(
-                                                                        egui::Label::new(
-                                                                            RichText::new(&acc.username)
-                                                                                .strong()
-                                                                                .size(12.0)
-                                                                                .color(Color32::WHITE),
-                                                                        )
-                                                                        .truncate()
-                                                                        .selectable(false)
-                                                                        .sense(egui::Sense::click()),
-                                                                    )
-                                                                    .double_clicked()
-                                                                {
-                                                                    fill_target = Some(acc.clone());
-                                                                }
-                                                            },
-                                                        );
-
-                                                        ui.allocate_ui_with_layout(
-                                                            egui::vec2(pass_w, 20.0),
-                                                            egui::Layout::left_to_right(
-                                                                egui::Align::Center,
-                                                            ),
-                                                            |ui| {
-                                                                let pass_txt = if revealed {
-                                                                    acc.password.as_str()
-                                                                } else {
-                                                                    "••••••••"
-                                                                };
-                                                                if ui
-                                                                    .add(
-                                                                        egui::Label::new(
-                                                                            RichText::new(pass_txt)
-                                                                                .monospace()
-                                                                                .size(11.0)
-                                                                                .color(if revealed {
-                                                                                    Palette::TEXT_PRIMARY
-                                                                                } else {
-                                                                                    Palette::TEXT_MUTED
-                                                                                }),
-                                                                        )
-                                                                        .truncate()
-                                                                        .selectable(false)
-                                                                        .sense(egui::Sense::click()),
-                                                                    )
-                                                                    .double_clicked()
-                                                                {
-                                                                    fill_target = Some(acc.clone());
-                                                                }
-                                                            },
-                                                        );
-
-                                                        ui.with_layout(
-                                                            egui::Layout::right_to_left(
-                                                                egui::Align::Center,
-                                                            ),
-                                                            |ui| {
-                                                                if theme::danger_button(
-                                                                    ui,
-                                                                    "×",
-                                                                    true,
-                                                                    [22.0, 20.0],
-                                                                )
-                                                                .on_hover_text("Delete account")
-                                                                .clicked()
-                                                                {
-                                                                    remove_idx = Some(idx);
-                                                                }
-
-                                                                if theme::primary_button(
-                                                                    ui,
-                                                                    "Fill",
-                                                                    [42.0, 20.0],
-                                                                )
-                                                                .on_hover_text(
-                                                                    "Fill username & password into AQW login form",
-                                                                )
-                                                                .clicked()
-                                                                {
-                                                                    fill_target = Some(acc.clone());
-                                                                }
-
-                                                                if green_action_button(
-                                                                    ui,
-                                                                    "Login",
-                                                                    true,
-                                                                    [48.0, 20.0],
-                                                                )
-                                                                .on_hover_text(
-                                                                    "Direct login with this account",
-                                                                )
-                                                                .clicked()
-                                                                {
-                                                                    login_target =
-                                                                        Some(acc.clone());
-                                                                }
-
-                                                                let show_lbl = if revealed {
-                                                                    "Hide"
-                                                                } else {
-                                                                    "Show"
-                                                                };
-                                                                if ui
-                                                                    .add_sized(
-                                                                        [40.0, 20.0],
-                                                                        egui::Button::new(show_lbl),
-                                                                    )
-                                                                    .clicked()
-                                                                {
-                                                                    if revealed {
-                                                                        self.revealed_rows
-                                                                            .remove(&key);
-                                                                    } else {
-                                                                        self.revealed_rows
-                                                                            .insert(key);
-                                                                    }
-                                                                }
-                                                            },
-                                                        );
-                                                    });
-                                                },
-                                            );
-                                            if first_row_rect.is_none() {
-                                                first_row_rect = Some(row_resp.rect);
-                                            }
-                                            last_row_rect = Some(row_resp.rect);
-
-                                            if is_dragged {
-                                                ui.painter().rect_stroke(
-                                                    row_resp.rect,
-                                                    egui::CornerRadius::same(4),
-                                                    Stroke::new(1.0, Palette::ACCENT_BRAND),
-                                                    egui::StrokeKind::Inside,
-                                                );
-                                            }
-
-                                            if self.dragging_idx.is_some()
-                                                && let Some(pos) = pointer_pos
-                                                && pos.y >= row_resp.rect.top()
-                                                && pos.y <= row_resp.rect.bottom()
-                                            {
-                                                let (slot, line_y) =
-                                                    if pos.y < row_resp.rect.center().y {
-                                                        (idx, row_resp.rect.top())
-                                                    } else {
-                                                        (idx + 1, row_resp.rect.bottom())
-                                                    };
-                                                drop_slot = Some((
-                                                    slot,
-                                                    row_resp.rect.left() + 2.0,
-                                                    row_resp.rect.right() - 2.0,
-                                                    line_y,
-                                                ));
-                                            }
-                                            visible_idx += 1;
-                                        }
-
-                                        if self.dragging_idx.is_some()
-                                            && drop_slot.is_none()
-                                            && let Some(pos) = pointer_pos
+                                                        }),
+                                                )
+                                                .truncate()
+                                                .selectable(false)
+                                                .sense(egui::Sense::click()),
+                                            )
+                                            .double_clicked()
                                         {
-                                            if let Some(first) = first_row_rect
-                                                && pos.y < first.top()
-                                            {
-                                                drop_slot = Some((
-                                                    0,
-                                                    first.left() + 2.0,
-                                                    first.right() - 2.0,
-                                                    first.top(),
-                                                ));
-                                            } else if let Some(last) = last_row_rect
-                                                && pos.y > last.bottom()
-                                            {
-                                                drop_slot = Some((
-                                                    self.accounts.len(),
-                                                    last.left() + 2.0,
-                                                    last.right() - 2.0,
-                                                    last.bottom(),
-                                                ));
+                                            fill_target = Some(acc.clone());
+                                        }
+                                    },
+                                );
+
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if theme::danger_button(ui, "×", true, [22.0, 20.0])
+                                            .on_hover_text("Delete account")
+                                            .clicked()
+                                        {
+                                            remove_idx = Some(idx);
+                                        }
+
+                                        if theme::primary_button(ui, "Fill", [42.0, 20.0])
+                                            .on_hover_text(
+                                                "Fill username & password into AQW login form",
+                                            )
+                                            .clicked()
+                                        {
+                                            fill_target = Some(acc.clone());
+                                        }
+
+                                        if green_action_button(ui, "Login", true, [48.0, 20.0])
+                                            .on_hover_text("Direct login with this account")
+                                            .clicked()
+                                        {
+                                            login_target = Some(acc.clone());
+                                        }
+
+                                        let show_lbl = if revealed { "Hide" } else { "Show" };
+                                        if ui
+                                            .add_sized([40.0, 20.0], egui::Button::new(show_lbl))
+                                            .clicked()
+                                        {
+                                            if revealed {
+                                                revealed_rows.remove(&key);
+                                            } else {
+                                                revealed_rows.insert(key);
                                             }
                                         }
+                                    },
+                                );
+                            },
+                        );
 
-                                        if let Some((_, x0, x1, y)) = drop_slot {
-                                            ui.painter().line_segment(
-                                                [egui::pos2(x0, y), egui::pos2(x1, y)],
-                                                Stroke::new(2.0, Palette::ACCENT_BRAND),
-                                            );
-                                        }
-
-                                        if visible_idx == 0 {
-                                            ui.label(
-                                                RichText::new("No matching accounts.")
-                                                    .small()
-                                                    .weak(),
-                                            );
-                                        }
-                                    }
-                                });
-                        });
-
-                        if let Some(from_idx) = self.dragging_idx {
-                            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-                            if let (Some(pos), Some(acc)) =
-                                (ui.ctx().pointer_interact_pos(), self.accounts.get(from_idx))
-                            {
-                                egui::Area::new(egui::Id::new("grimlite_account_drag_ghost"))
-                                    .order(egui::Order::Tooltip)
-                                    .interactable(false)
-                                    .fixed_pos(pos + egui::vec2(12.0, -10.0))
-                                    .show(ui.ctx(), |ui| {
-                                        egui::Frame::new()
-                                            .fill(Palette::BG_SURFACE)
-                                            .stroke(Stroke::new(1.0, Palette::ACCENT_BRAND))
-                                            .corner_radius(egui::CornerRadius::same(4))
-                                            .inner_margin(egui::Margin::symmetric(8, 3))
-                                            .show(ui, |ui| {
-                                                ui.label(
-                                                    RichText::new(&acc.username)
-                                                        .small()
-                                                        .strong()
-                                                        .color(Color32::WHITE),
-                                                );
-                                            });
-                                    });
+                        if let Some((key, checked)) = toggle_selected {
+                            if checked {
+                                self.selected_accounts.insert(key);
+                            } else {
+                                self.selected_accounts.remove(&key);
                             }
-                            if !ui.ctx().input(|i| i.pointer.primary_down()) {
-                                if let Some((insert_before, _, _, _)) = drop_slot
-                                    && let Some(to_idx) = resolve_drop_index(
-                                        from_idx,
-                                        insert_before,
-                                        self.accounts.len(),
-                                    )
-                                    && reorder_account(&mut self.accounts, from_idx, to_idx)
-                                {
-                                    save_accounts(&self.accounts);
-                                    self.pending_delete = None;
-                                    if let Some(moved) = self.accounts.get(to_idx) {
-                                        self.status = format!("Moved '{}'", moved.username);
-                                    }
-                                }
-                                self.dragging_idx = None;
+                        }
+
+                        if let Some(evt) = reordered
+                            && reorder_account(&mut self.accounts, evt.from, evt.to)
+                        {
+                            save_accounts(&self.accounts);
+                            self.pending_delete = None;
+                            if let Some(moved) = self.accounts.get(evt.to) {
+                                self.status = format!("Moved '{}'", moved.username);
                             }
                         }
 
@@ -856,28 +665,6 @@ fn clean_flash_text(raw: &str) -> String {
         return String::new();
     }
     serde_json::from_str::<String>(trimmed).unwrap_or_else(|_| trimmed.to_string())
-}
-
-fn paint_drag_grip(painter: &egui::Painter, rect: egui::Rect, color: Color32) {
-    let cx = rect.center().x;
-    let cy = rect.center().y;
-    for dy in [-4.0, 0.0, 4.0] {
-        for dx in [-2.0, 2.0] {
-            painter.circle_filled(egui::pos2(cx + dx, cy + dy), 1.1, color);
-        }
-    }
-}
-
-fn resolve_drop_index(from: usize, insert_before: usize, len: usize) -> Option<usize> {
-    if len < 2 || from >= len || insert_before > len {
-        return None;
-    }
-    let to = if insert_before > from {
-        insert_before - 1
-    } else {
-        insert_before
-    };
-    (to != from && to < len).then_some(to)
 }
 
 fn reorder_account(accounts: &mut Vec<SavedAccount>, from: usize, to: usize) -> bool {
@@ -1149,6 +936,7 @@ fn save_accounts(accounts: &[SavedAccount]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme::resolve_drop_index;
 
     #[test]
     fn upsert_updates_existing_case_insensitively() {

@@ -741,6 +741,239 @@ pub fn paint_row_accent_bar(ui: &Ui, row_rect: egui::Rect, color: Color32) {
     ui.painter().rect_filled(bar, CornerRadius::same(1), color);
 }
 
+/// Paints a 6-dot vertical drag grip handle inside `rect`.
+pub fn paint_drag_grip(painter: &egui::Painter, rect: egui::Rect, color: Color32) {
+    let cx = rect.center().x;
+    let cy = rect.center().y;
+    for dy in [-4.0, 0.0, 4.0] {
+        for dx in [-2.0, 2.0] {
+            painter.circle_filled(egui::pos2(cx + dx, cy + dy), 1.1, color);
+        }
+    }
+}
+
+/// Computes the target item index when dragging `from` to drop slot `insert_before` in a list of `len`.
+pub fn resolve_drop_index(from: usize, insert_before: usize, len: usize) -> Option<usize> {
+    if len < 2 || from >= len || insert_before > len {
+        return None;
+    }
+    let to = if insert_before > from {
+        insert_before - 1
+    } else {
+        insert_before
+    };
+    (to != from && to < len).then_some(to)
+}
+
+/// Result returned by [`reorderable_list_box`] when a drag-and-drop reorder completes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReorderEvent {
+    pub from: usize,
+    pub to: usize,
+}
+
+/// Reusable scrollable framed list (`list_box` + `list_row`) with drag-grip reordering,
+/// accent drop-slot indicator line, and floating drag ghost preview.
+///
+/// Modeled on `AccountsWindow` so every reorderable list shares one canonical implementation.
+#[allow(clippy::too_many_arguments)]
+pub fn reorderable_list_box(
+    ui: &mut Ui,
+    id_salt: impl Hash + std::fmt::Debug,
+    height: Option<f32>,
+    total_len: usize,
+    indices: &[usize],
+    can_reorder: bool,
+    disabled_hint: Option<&str>,
+    empty_text: &str,
+    mut is_selected: impl FnMut(usize) -> bool,
+    mut ghost_label: impl FnMut(usize) -> Option<String>,
+    mut render_row: impl FnMut(&mut Ui, usize),
+) -> Option<ReorderEvent> {
+    let base_id = ui.make_persistent_id(id_salt);
+    let drag_id = base_id.with("drag_idx");
+    let scroll_id = base_id.with("scroll");
+    let ghost_id = base_id.with("ghost");
+
+    // Store raw `usize` consistently (never `Option<usize>`) so `get_temp::<usize>` matches `insert_temp::<usize>`.
+    let mut dragging_idx: Option<usize> = if can_reorder {
+        ui.ctx().data(|d| d.get_temp::<usize>(drag_id))
+    } else {
+        None
+    };
+    if dragging_idx.is_some_and(|i| i >= total_len) {
+        dragging_idx = None;
+    }
+
+    let pointer_pos = ui.ctx().pointer_interact_pos();
+    let mut drop_slot: Option<(usize, f32, f32, f32)> = None;
+    let mut first_row_rect: Option<egui::Rect> = None;
+    let mut last_row_rect: Option<egui::Rect> = None;
+
+    list_box(ui, height, |ui| {
+        egui::ScrollArea::vertical()
+            .id_salt(scroll_id)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                if indices.is_empty() {
+                    if !empty_text.is_empty() {
+                        ui.label(RichText::new(empty_text).small().weak());
+                    }
+                    return;
+                }
+
+                for (visible_idx, &idx) in indices.iter().enumerate() {
+                    let is_dragged = dragging_idx == Some(idx);
+                    let row_resp = list_row(ui, visible_idx, is_selected(idx), 0, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            let grip_sense = if can_reorder {
+                                egui::Sense::drag()
+                            } else {
+                                egui::Sense::hover()
+                            };
+                            let (grip_rect, grip_resp) =
+                                ui.allocate_exact_size(egui::vec2(14.0, 20.0), grip_sense);
+                            let grip_color = if !can_reorder {
+                                Color32::from_rgba_unmultiplied(150, 155, 165, 65)
+                            } else if is_dragged || grip_resp.hovered() {
+                                Palette::TEXT_PRIMARY
+                            } else {
+                                Palette::TEXT_MUTED
+                            };
+                            paint_drag_grip(ui.painter(), grip_rect, grip_color);
+
+                            if can_reorder {
+                                if grip_resp.drag_started() {
+                                    dragging_idx = Some(idx);
+                                }
+                                if grip_resp.hovered() && dragging_idx.is_none() {
+                                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+                                }
+                                grip_resp.on_hover_text("Drag to reorder");
+                            } else if let Some(hint) = disabled_hint {
+                                grip_resp.on_hover_text(hint);
+                            }
+
+                            render_row(ui, idx);
+                        });
+                    });
+
+                    if first_row_rect.is_none() {
+                        first_row_rect = Some(row_resp.rect);
+                    }
+                    last_row_rect = Some(row_resp.rect);
+
+                    if is_dragged {
+                        ui.painter().rect_stroke(
+                            row_resp.rect,
+                            CornerRadius::same(4),
+                            Stroke::new(1.0, Palette::ACCENT_BRAND),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+
+                    if dragging_idx.is_some()
+                        && let Some(pos) = pointer_pos
+                        && pos.y >= row_resp.rect.top()
+                        && pos.y <= row_resp.rect.bottom()
+                    {
+                        let (slot, line_y) = if pos.y < row_resp.rect.center().y {
+                            (idx, row_resp.rect.top())
+                        } else {
+                            (idx + 1, row_resp.rect.bottom())
+                        };
+                        drop_slot = Some((
+                            slot,
+                            row_resp.rect.left() + 2.0,
+                            row_resp.rect.right() - 2.0,
+                            line_y,
+                        ));
+                    }
+                }
+
+                if dragging_idx.is_some()
+                    && drop_slot.is_none()
+                    && let Some(pos) = pointer_pos
+                {
+                    if let Some(first) = first_row_rect
+                        && pos.y < first.top()
+                    {
+                        drop_slot = Some((
+                            0,
+                            first.left() + 2.0,
+                            first.right() - 2.0,
+                            first.top(),
+                        ));
+                    } else if let Some(last) = last_row_rect
+                        && pos.y > last.bottom()
+                    {
+                        drop_slot = Some((
+                            total_len,
+                            last.left() + 2.0,
+                            last.right() - 2.0,
+                            last.bottom(),
+                        ));
+                    }
+                }
+
+                if let Some((_, x0, x1, y)) = drop_slot {
+                    ui.painter().line_segment(
+                        [egui::pos2(x0, y), egui::pos2(x1, y)],
+                        Stroke::new(2.0, Palette::ACCENT_BRAND),
+                    );
+                }
+            });
+    });
+
+    let mut reordered = None;
+    if let Some(from_idx) = dragging_idx {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        if let (Some(pos), Some(label)) = (ui.ctx().pointer_interact_pos(), ghost_label(from_idx)) {
+            egui::Area::new(ghost_id)
+                .order(egui::Order::Tooltip)
+                .interactable(false)
+                .fixed_pos(pos + egui::vec2(12.0, -10.0))
+                .show(ui.ctx(), |ui| {
+                    egui::Frame::new()
+                        .fill(Palette::BG_SURFACE)
+                        .stroke(Stroke::new(1.0, Palette::ACCENT_BRAND))
+                        .corner_radius(CornerRadius::same(4))
+                        .inner_margin(Margin::symmetric(8, 3))
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new(label)
+                                    .small()
+                                    .strong()
+                                    .color(Color32::WHITE),
+                            );
+                        });
+                });
+        }
+        if !ui.ctx().input(|i| i.pointer.primary_down()) {
+            if let Some((insert_before, _, _, _)) = drop_slot
+                && let Some(to_idx) = resolve_drop_index(from_idx, insert_before, total_len)
+            {
+                reordered = Some(ReorderEvent {
+                    from: from_idx,
+                    to: to_idx,
+                });
+            }
+            dragging_idx = None;
+        }
+    }
+
+    match dragging_idx {
+        Some(idx) if can_reorder => ui.ctx().data_mut(|d| {
+            d.insert_temp::<usize>(drag_id, idx);
+        }),
+        _ => ui.ctx().data_mut(|d| d.remove::<usize>(drag_id)),
+    }
+
+    reordered
+}
+
 /// Full-width list row with custom background fill, optional left accent bar, and left indent.
 /// Does NOT overlay a click layer on top of child widgets so inner buttons/checkboxes work cleanly.
 pub fn list_row_with_bg(
@@ -1461,5 +1694,77 @@ mod tests {
         run_windows(make_input(false), &mut back_open, &mut front_open);
         run_windows(make_input(true), &mut back_open, &mut front_open);
         assert!(!back_open, "now-focused back window should close on Escape");
+    }
+
+    #[test]
+    fn reorderable_list_box_drags_item_to_new_slot() {
+        let ctx = egui::Context::default();
+        let items = ["Alpha", "Beta", "Gamma"];
+        let indices = [0usize, 1, 2];
+        let run_frame = |events: Vec<egui::Event>| -> (Option<ReorderEvent>, Vec<egui::Pos2>) {
+            let mut input = egui::RawInput::default();
+            input.screen_rect = Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(400.0, 300.0),
+            ));
+            input.events = events;
+            let mut evt = None;
+            let mut grip_centers = Vec::new();
+            let mut output = ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    evt = reorderable_list_box(
+                        ui,
+                        "test_reorder_list",
+                        Some(120.0),
+                        items.len(),
+                        &indices,
+                        true,
+                        None,
+                        "",
+                        |_| false,
+                        |i| Some(items[i].to_string()),
+                        |ui, i| {
+                            let r = ui.label(items[i]).rect;
+                            // Grip is immediately to the left of the row content inside `list_row`.
+                            grip_centers.push(egui::pos2(r.left() - 10.0, r.center().y));
+                        },
+                    );
+                });
+            });
+            output.textures_delta.clear();
+            (evt, grip_centers)
+        };
+
+        // Warm-up layout frame
+        let (evt, grip_centers) = run_frame(vec![]);
+        assert_eq!(evt, None);
+        assert_eq!(grip_centers.len(), 3);
+        let start = grip_centers[0];
+        let target = egui::pos2(grip_centers[2].x, grip_centers[2].y + 8.0);
+
+        // Press on row 0 grip
+        assert_eq!(
+            run_frame(vec![
+                egui::Event::PointerMoved(start),
+                egui::Event::PointerButton {
+                    pos: start,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ])
+            .0,
+            None
+        );
+        // Drag past row 2 bottom
+        assert_eq!(run_frame(vec![egui::Event::PointerMoved(target)]).0, None);
+        // Release pointer -> emits ReorderEvent { from: 0, to: 2 }
+        let (dropped, _) = run_frame(vec![egui::Event::PointerButton {
+            pos: target,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        assert_eq!(dropped, Some(ReorderEvent { from: 0, to: 2 }));
     }
 }
