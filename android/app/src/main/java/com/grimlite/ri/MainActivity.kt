@@ -3,6 +3,7 @@ package com.grimlite.ri
 import android.Manifest
 import android.app.Activity
 import android.app.GameManager
+import android.app.GameState
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -40,6 +41,8 @@ class MainActivity : GameActivity() {
 
     @Volatile
     private var pendingSaveContent: String = ""
+
+    private var lastReportedGameMode: Int = Int.MIN_VALUE
 
     /** Native Android EditText bar docked directly above the soft keyboard for Flash fields. */
     private val gameField by lazy {
@@ -179,13 +182,31 @@ class MainActivity : GameActivity() {
             },
         )
 
-        logAndroidGameMode()
+        syncAndroidGameMode()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            setAndroidGameState(isLoading = true, mode = GameState.MODE_NONE)
+        }
         reportRefreshRate()
         (getSystemService(DISPLAY_SERVICE) as? DisplayManager)?.registerDisplayListener(
             displayListener,
             null,
         )
         askPermissionsAndBatteryOnce()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        syncAndroidGameMode()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            setAndroidGameState(isLoading = false, mode = GameState.MODE_GAMEPLAY_INTERRUPTIBLE)
+        }
+    }
+
+    override fun onPause() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            setAndroidGameState(isLoading = false, mode = GameState.MODE_NONE)
+        }
+        super.onPause()
     }
 
     override fun onDestroy() {
@@ -266,19 +287,36 @@ class MainActivity : GameActivity() {
         }
     }
 
-    private fun logAndroidGameMode() {
+    private fun syncAndroidGameMode() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             try {
                 val gm = getSystemService(GameManager::class.java)
-                val modeName = when (gm?.gameMode) {
-                    GameManager.GAME_MODE_PERFORMANCE -> "PERFORMANCE"
-                    GameManager.GAME_MODE_BATTERY -> "BATTERY"
-                    GameManager.GAME_MODE_STANDARD -> "STANDARD"
-                    else -> "UNSUPPORTED (${gm?.gameMode})"
+                val mode = gm?.gameMode ?: GameManager.GAME_MODE_UNSUPPORTED
+                if (mode != lastReportedGameMode) {
+                    lastReportedGameMode = mode
+                    val modeName = when {
+                        mode == GameManager.GAME_MODE_PERFORMANCE -> "PERFORMANCE"
+                        mode == GameManager.GAME_MODE_BATTERY -> "BATTERY"
+                        mode == GameManager.GAME_MODE_STANDARD -> "STANDARD"
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+                            mode == GameManager.GAME_MODE_CUSTOM -> "CUSTOM"
+                        else -> "UNSUPPORTED ($mode)"
+                    }
+                    Log.i(TAG, "Android Game Mode active: $modeName")
                 }
-                Log.i(TAG, "Android Game Mode registered & active: $modeName")
             } catch (e: Exception) {
                 Log.w(TAG, "Unable to query GameManager: $e")
+            }
+        }
+    }
+
+    private fun setAndroidGameState(isLoading: Boolean, mode: Int) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            try {
+                val gm = getSystemService(GameManager::class.java)
+                gm?.setGameState(GameState(isLoading, mode))
+            } catch (e: Exception) {
+                Log.w(TAG, "Unable to report GameState(isLoading=$isLoading, mode=$mode): $e")
             }
         }
     }
