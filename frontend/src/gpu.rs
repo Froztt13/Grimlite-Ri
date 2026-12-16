@@ -272,7 +272,9 @@ impl GpuBlit {
 #[derive(Debug)]
 pub struct GpuTextureTarget {
     blit: Arc<GpuBlit>,
+    #[allow(dead_code)]
     texture: wgpu::Texture,
+    view: wgpu::TextureView,
     pub bind_group: wgpu::BindGroup,
     width: u32,
     height: u32,
@@ -314,6 +316,7 @@ impl GpuTextureTarget {
         Self {
             blit,
             texture,
+            view,
             bind_group,
             width,
             height,
@@ -346,10 +349,8 @@ impl RenderTarget for GpuTextureTarget {
     }
 
     fn get_next_texture(&mut self) -> Option<Self::Frame> {
-        Some(GpuTextureFrame(
-            self.texture
-                .create_view(&wgpu::TextureViewDescriptor::default()),
-        ))
+        // `TextureView` is a ref-counted handle; cloning avoids creating a new view every frame.
+        Some(GpuTextureFrame(self.view.clone()))
     }
 
     fn submit<I: IntoIterator<Item = wgpu::CommandBuffer>>(
