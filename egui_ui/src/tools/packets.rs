@@ -3,6 +3,7 @@
 use crate::show_detached_window_sized;
 use egui::{Color32, Context, RichText, ScrollArea, TextEdit, Ui};
 use grimlite_bot::Bot;
+use grimlite_bot::capture::InterceptedPacket;
 use grimlite_bot::spammer::{MIN_SPAMMER_DELAY_MS, QueuedPacket};
 use grimlite_bot::tamper::{TamperAction, TamperDirection};
 use std::sync::Arc;
@@ -19,7 +20,11 @@ pub struct PacketsWindows {
     // Packet Logger state
     packet_filter: String,
     last_packet_version: u64,
-    cached_packets: Vec<(String, String, String)>,
+    cached_packets: Vec<Arc<InterceptedPacket>>,
+    /// Indices into `cached_packets` matching the current filter; rebuilt only when the cache
+    /// or filter changes so scrolling does not re-lowercase every packet each frame.
+    cached_filter_key: Option<(u64, String)>,
+    cached_visible: Vec<usize>,
     logger_selected: Option<usize>,
 
     // Simple Packet Spammer inside Packet Logger (mirrors Grimlite-Li `PacketLogger.cs`)
@@ -55,6 +60,8 @@ impl PacketsWindows {
             packet_filter: String::new(),
             last_packet_version: 0,
             cached_packets: Vec::new(),
+            cached_filter_key: None,
+            cached_visible: Vec::new(),
             logger_selected: None,
             simple_spam_packet: String::new(),
             simple_spam_to_client: false,
@@ -148,15 +155,29 @@ impl PacketsWindows {
         self.simple_spam_running.store(false, Ordering::Release);
     }
 
+    fn rebuild_visible_packets(&mut self) {
+        let key = (self.last_packet_version, self.packet_filter.clone());
+        if self.cached_filter_key.as_ref() == Some(&key) {
+            return;
+        }
+        let filter = self.packet_filter.trim().to_lowercase();
+        self.cached_visible = self
+            .cached_packets
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| filter.is_empty() || p.packet.to_lowercase().contains(&filter))
+            .map(|(i, _)| i)
+            .collect();
+        self.cached_filter_key = Some(key);
+    }
+
     fn show_packet_logger_window(&mut self, ctx: &Context) {
         let ver = self.bot.capture.version();
         if ver != self.last_packet_version {
-            let (_, packets) = self.bot.capture.snapshot();
-            self.cached_packets = packets
-                .into_iter()
-                .map(|p| (p.timestamp.clone(), p.direction().to_string(), p.packet))
-                .collect();
+            let (_, packets) = self.bot.capture.snapshot_arcs();
+            self.cached_packets = packets;
             self.last_packet_version = ver;
+            self.cached_filter_key = None;
         }
 
         let mut open = self.show_logger;
@@ -200,6 +221,7 @@ impl PacketsWindows {
                             {
                                 self.bot.capture.clear();
                                 self.cached_packets.clear();
+                                self.cached_filter_key = None;
                                 self.logger_selected = None;
                             }
 
@@ -320,122 +342,125 @@ impl PacketsWindows {
                     .frame(egui::Frame::NONE)
                     .show(ui, |ui| {
                         let list_h = (ui.available_height() - 8.0).max(60.0);
+                        self.rebuild_visible_packets();
+                        let visible = &self.cached_visible;
+                        let packets = &self.cached_packets;
                         crate::theme::list_box(ui, Some(list_h), |ui| {
+                            if packets.is_empty() {
+                                let hint = if self.bot.capture.is_logging() {
+                                    "Listening for packets..."
+                                } else {
+                                    "Enable \"Client\" and/or \"Server\" above to capture traffic."
+                                };
+                                ui.label(RichText::new(hint).small().weak());
+                                return;
+                            }
+                            if visible.is_empty() {
+                                ui.label(RichText::new("No packets match filter.").small().weak());
+                                return;
+                            }
+                            const ROW_HEIGHT: f32 = 23.0;
                             ScrollArea::vertical()
                                 .id_salt("packet_logger_list")
                                 .stick_to_bottom(true)
                                 .auto_shrink([false, false])
-                                .show(ui, |ui| {
+                                .show_rows(ui, ROW_HEIGHT, visible.len(), |ui, range| {
                                     ui.spacing_mut().item_spacing.y = 1.0;
-                                    let filter = self.packet_filter.trim().to_lowercase();
-                                    let mut row_idx = 0usize;
                                     let mut send_to_spammer: Option<(String, bool)> = None;
                                     let mut load_simple: Option<(String, bool)> = None;
 
-                                    if self.cached_packets.is_empty() {
-                                        let hint = if self.bot.capture.is_logging() {
-                                            "Listening for packets..."
+                                    for row_idx in range {
+                                        let i = visible[row_idx];
+                                        let pkt_entry = &packets[i];
+                                        let ts = &pkt_entry.timestamp;
+                                        let dir = pkt_entry.direction();
+                                        let pkt = &pkt_entry.packet;
+                                        let selected = self.logger_selected == Some(i);
+                                        let dir_color = if selected {
+                                            Color32::WHITE
                                         } else {
-                                            "Enable \"Client\" and/or \"Server\" above to capture traffic."
+                                            match dir {
+                                                "CLIENT" => Color32::from_rgb(120, 190, 255),
+                                                "SERVER" => Color32::from_rgb(130, 225, 150),
+                                                _ => Color32::from_rgb(255, 110, 110),
+                                            }
                                         };
-                                        ui.label(RichText::new(hint).small().weak());
-                                    } else {
-                                        for (i, (ts, dir, pkt)) in
-                                            self.cached_packets.iter().enumerate()
-                                        {
-                                            if !filter.is_empty()
-                                                && !pkt.to_lowercase().contains(&filter)
-                                            {
-                                                continue;
-                                            }
-                                            let selected = self.logger_selected == Some(i);
-                                            let dir_color = if selected {
-                                                Color32::WHITE
-                                            } else {
-                                                match dir.as_str() {
-                                                    "CLIENT" => Color32::from_rgb(120, 190, 255),
-                                                    "SERVER" => Color32::from_rgb(130, 225, 150),
-                                                    _ => Color32::from_rgb(255, 110, 110),
-                                                }
-                                            };
-                                            let ts_color = if selected {
-                                                Color32::from_rgb(210, 230, 255)
-                                            } else {
-                                                Color32::from_rgb(130, 140, 160)
-                                            };
-                                            let resp = crate::theme::list_row(
-                                                ui,
-                                                row_idx,
-                                                selected,
-                                                0,
-                                                |ui| {
-                                                    ui.horizontal(|ui| {
-                                                        ui.spacing_mut().item_spacing.x = 4.0;
-                                                        ui.add(
-                                                            egui::Label::new(
-                                                                RichText::new(format!("[{ts}]"))
-                                                                    .monospace()
-                                                                    .size(
-                                                                        crate::theme::LIST_ITEM_FONT_SIZE,
-                                                                    )
-                                                                    .color(ts_color),
-                                                            )
+                                        let ts_color = if selected {
+                                            Color32::from_rgb(210, 230, 255)
+                                        } else {
+                                            Color32::from_rgb(130, 140, 160)
+                                        };
+                                        let resp = crate::theme::list_row(
+                                            ui,
+                                            row_idx,
+                                            selected,
+                                            0,
+                                            |ui| {
+                                                ui.horizontal(|ui| {
+                                                    ui.spacing_mut().item_spacing.x = 4.0;
+                                                    ui.add(
+                                                        egui::Label::new(
+                                                            RichText::new(format!("[{ts}]"))
+                                                                .monospace()
+                                                                .size(
+                                                                    crate::theme::LIST_ITEM_FONT_SIZE,
+                                                                )
+                                                                .color(ts_color),
+                                                        )
+                                                        .selectable(false),
+                                                    );
+                                                    ui.add(
+                                                        egui::Label::new(
+                                                            RichText::new(format!("[{dir}]"))
+                                                                .monospace()
+                                                                .strong()
+                                                                .size(
+                                                                    crate::theme::LIST_ITEM_FONT_SIZE,
+                                                                )
+                                                                .color(dir_color),
+                                                        )
+                                                        .selectable(false),
+                                                    );
+                                                    let mut pkt_rt = RichText::new(pkt.as_str())
+                                                        .monospace()
+                                                        .size(crate::theme::LIST_ITEM_FONT_SIZE);
+                                                    if selected {
+                                                        pkt_rt = pkt_rt.color(Color32::WHITE);
+                                                    }
+                                                    ui.add(
+                                                        egui::Label::new(pkt_rt)
+                                                            .truncate()
                                                             .selectable(false),
-                                                        );
-                                                        ui.add(
-                                                            egui::Label::new(
-                                                                RichText::new(format!("[{dir}]"))
-                                                                    .monospace()
-                                                                    .strong()
-                                                                    .size(
-                                                                        crate::theme::LIST_ITEM_FONT_SIZE,
-                                                                    )
-                                                                    .color(dir_color),
-                                                            )
-                                                            .selectable(false),
-                                                        );
-                                                        let mut pkt_rt = RichText::new(pkt)
-                                                            .monospace()
-                                                            .size(crate::theme::LIST_ITEM_FONT_SIZE);
-                                                        if selected {
-                                                            pkt_rt = pkt_rt.color(Color32::WHITE);
-                                                        }
-                                                        ui.add(
-                                                            egui::Label::new(pkt_rt)
-                                                                .truncate()
-                                                                .selectable(false),
-                                                        );
-                                                    });
-                                                },
-                                            )
-                                            .interact(egui::Sense::click())
-                                            .on_hover_cursor(egui::CursorIcon::PointingHand);
-                                            row_idx += 1;
+                                                    );
+                                                });
+                                            },
+                                        )
+                                        .interact(egui::Sense::click())
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand);
 
-                                            if resp.clicked() || resp.secondary_clicked() {
-                                                self.logger_selected = Some(i);
-                                            }
-                                            if resp.double_clicked() {
-                                                self.logger_selected = Some(i);
-                                                load_simple = Some((pkt.clone(), dir == "SERVER"));
-                                            }
-                                            resp.context_menu(|ui| {
-                                                if ui.button("Copy packet").clicked() {
-                                                    ui.ctx().copy_text(pkt.clone());
-                                                    ui.close();
-                                                }
-                                                if ui.button("Load to Packet Spammer").clicked() {
-                                                    load_simple =
-                                                        Some((pkt.clone(), dir == "SERVER"));
-                                                    ui.close();
-                                                }
-                                                if ui.button("Open in Spammer & Sender").clicked() {
-                                                    send_to_spammer =
-                                                        Some((pkt.clone(), dir == "SERVER"));
-                                                    ui.close();
-                                                }
-                                            });
+                                        if resp.clicked() || resp.secondary_clicked() {
+                                            self.logger_selected = Some(i);
                                         }
+                                        if resp.double_clicked() {
+                                            self.logger_selected = Some(i);
+                                            load_simple = Some((pkt.to_string(), dir == "SERVER"));
+                                        }
+                                        resp.context_menu(|ui| {
+                                            if ui.button("Copy packet").clicked() {
+                                                ui.ctx().copy_text(pkt.to_string());
+                                                ui.close();
+                                            }
+                                            if ui.button("Load to Packet Spammer").clicked() {
+                                                load_simple =
+                                                    Some((pkt.to_string(), dir == "SERVER"));
+                                                ui.close();
+                                            }
+                                            if ui.button("Open in Spammer & Sender").clicked() {
+                                                send_to_spammer =
+                                                    Some((pkt.to_string(), dir == "SERVER"));
+                                                ui.close();
+                                            }
+                                        });
                                     }
 
                                     if let Some((pkt, to_client)) = load_simple {

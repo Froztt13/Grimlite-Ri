@@ -33,6 +33,10 @@ pub struct LogsWindow {
     tab: LogTab,
     filter: String,
     auto_scroll: bool,
+    /// Cached source snapshot + filter key; refreshed only when the channel version, tab, or
+    /// filter text changes instead of cloning every line each frame.
+    cached_key: Option<(u64, LogTab, String)>,
+    cached_lines: Vec<Arc<str>>,
 }
 
 impl LogsWindow {
@@ -43,6 +47,8 @@ impl LogsWindow {
             tab: LogTab::Debug,
             filter: String::new(),
             auto_scroll: true,
+            cached_key: None,
+            cached_lines: Vec::new(),
         }
     }
 
@@ -93,34 +99,59 @@ impl LogsWindow {
                 );
                 ui.add_space(4.0);
 
-                let lines = self.filtered_lines();
+                self.refresh_cache();
+                let lines = &self.cached_lines;
                 let list_h = (ui.available_height() - 8.0).max(60.0);
                 theme::list_box(ui, Some(list_h), |ui| {
+                    if lines.is_empty() {
+                        ui.add_space(4.0);
+                        ui.label(RichText::new("No logs yet.").weak().italics());
+                        return;
+                    }
+                    const ROW_HEIGHT: f32 = 23.0;
                     ScrollArea::vertical()
                         .id_salt(("logs_scroll", self.tab.index()))
                         .stick_to_bottom(self.auto_scroll)
                         .auto_shrink([false, false])
-                        .show(ui, |ui| {
+                        .show_rows(ui, ROW_HEIGHT, lines.len(), |ui, range| {
                             ui.spacing_mut().item_spacing.y = 1.0;
-                            if lines.is_empty() {
-                                ui.add_space(4.0);
-                                ui.label(RichText::new("No logs yet.").weak().italics());
-                            } else {
-                                for (idx, line) in lines.into_iter().enumerate() {
-                                    theme::list_row(ui, idx, false, 0, |ui| {
-                                        ui.label(
-                                            RichText::new(line)
-                                                .monospace()
-                                                .size(theme::LIST_ITEM_FONT_SIZE),
-                                        );
-                                    });
-                                }
+                            for idx in range {
+                                let line = &lines[idx];
+                                theme::list_row(ui, idx, false, 0, |ui| {
+                                    ui.label(
+                                        RichText::new(line.as_ref())
+                                            .monospace()
+                                            .size(theme::LIST_ITEM_FONT_SIZE),
+                                    );
+                                });
                             }
                         });
                 });
             },
         );
         self.open = open;
+    }
+
+    fn refresh_cache(&mut self) {
+        let snap = match self.tab {
+            LogTab::Debug => self.bot.logs.debug_snapshot(),
+            LogTab::Script => self.bot.logs.script_snapshot(),
+            LogTab::Chat => self.bot.logs.chat_snapshot(),
+        };
+        let key = (snap.version, self.tab, self.filter.clone());
+        if self.cached_key.as_ref() == Some(&key) {
+            return;
+        }
+        let q = self.filter.trim().to_ascii_lowercase();
+        self.cached_lines = if q.is_empty() {
+            snap.lines
+        } else {
+            snap.lines
+                .into_iter()
+                .filter(|line| line.to_ascii_lowercase().contains(&q))
+                .collect()
+        };
+        self.cached_key = Some(key);
     }
 
     fn filtered_lines(&self) -> Vec<String> {

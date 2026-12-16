@@ -78,7 +78,7 @@ pub struct CaptureProxy {
     log_server: AtomicBool,
     interceptors: RwLock<Vec<Arc<dyn Interceptor>>>,
     sink: RwLock<Option<Arc<dyn PacketSink>>>,
-    log: Mutex<VecDeque<InterceptedPacket>>,
+    log: Mutex<VecDeque<Arc<InterceptedPacket>>>,
     logged: AtomicU64,
     version: AtomicU64,
 }
@@ -209,6 +209,14 @@ impl CaptureProxy {
     pub fn snapshot(&self) -> (u64, Vec<InterceptedPacket>) {
         let log = self.log.lock();
         let first = self.logged.load(Ordering::Relaxed) - log.len() as u64;
+        (first, log.iter().map(|p| (**p).clone()).collect())
+    }
+
+    /// Shares `Arc` handles instead of cloning packet strings; UI caches can hold these across
+    /// frames and refresh only when `version()` changes.
+    pub fn snapshot_arcs(&self) -> (u64, Vec<Arc<InterceptedPacket>>) {
+        let log = self.log.lock();
+        let first = self.logged.load(Ordering::Relaxed) - log.len() as u64;
         (first, log.iter().cloned().collect())
     }
 
@@ -269,7 +277,7 @@ impl CaptureProxy {
         if log.len() >= LOG_CAPACITY {
             log.pop_front();
         }
-        log.push_back(packet);
+        log.push_back(Arc::new(packet));
         self.logged.fetch_add(1, Ordering::Relaxed);
         self.version.fetch_add(1, Ordering::Relaxed);
     }
