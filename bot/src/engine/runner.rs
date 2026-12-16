@@ -263,6 +263,22 @@ impl BotRunner {
         self.config.read().clone()
     }
 
+    /// Borrows the live config under a short read lock without cloning.
+    pub fn with_config<R>(&self, f: impl FnOnce(&BotConfig) -> R) -> R {
+        let guard = self.config.read();
+        f(&guard)
+    }
+
+    /// Returns whether the loaded bot has any commands (cheap check for UI frames).
+    pub fn has_commands(&self) -> bool {
+        !self.config.read().commands.is_empty()
+    }
+
+    /// Returns the number of loaded commands (cheap check for UI frames).
+    pub fn command_count(&self) -> usize {
+        self.config.read().commands.len()
+    }
+
     pub fn loaded_name(&self) -> String {
         self.loaded_name.read().clone()
     }
@@ -326,8 +342,7 @@ impl BotRunner {
                 .spawn(move || {
                     while d_running.load(Ordering::Acquire) {
                         if !d_paused.load(Ordering::Acquire) && d_bot.is_logged_in() {
-                            let cfg = d_bot.runner.config.read().clone();
-                            handle_drops(&d_bot, &cfg);
+                            crate::commands::handle_drops_with_runner(&d_bot);
                         }
                         sleep_interruptible(400, &d_running);
                     }
@@ -344,9 +359,9 @@ impl BotRunner {
                 .spawn(move || {
                     while b_running.load(Ordering::Acquire) {
                         if !b_paused.load(Ordering::Acquire) && b_bot.is_logged_in() {
-                            let cfg = b_bot.runner.config.read().clone();
-                            if !cfg.boosts.is_empty() {
-                                crate::commands::item::check_and_use_boosts(&b_bot, &cfg.boosts);
+                            let boosts = b_bot.runner.with_config(|cfg| cfg.boosts.clone());
+                            if !boosts.is_empty() {
+                                crate::commands::item::check_and_use_boosts(&b_bot, &boosts);
                             }
                         }
                         sleep_interruptible(10_000, &b_running);
@@ -394,14 +409,13 @@ impl BotRunner {
                                     sleep_interruptible(300, &q_running);
                                     continue;
                                 }
-                                let (quests, exit_combat, bot_delay) = {
-                                    let cfg = q_bot.runner.config.read();
+                                let (quests, exit_combat, bot_delay) = q_bot.runner.with_config(|cfg| {
                                     (
                                         cfg.quests.clone(),
                                         cfg.exit_combat_before_quest,
                                         cfg.bot_delay,
                                     )
-                                };
+                                });
                                 if quests.is_empty() {
                                     sleep_interruptible(800, &q_running);
                                     continue;
@@ -438,10 +452,10 @@ impl BotRunner {
                     }
                     // Keep runtime behavior flags synced with live UI edits while running.
                     {
-                        let live = bot.runner.config();
+                        let live = bot.runner.config.read();
                         config.auto_relogin = live.auto_relogin;
                         config.auto_relogin_any = live.auto_relogin_any;
-                        config.server = live.server;
+                        config.server.clone_from(&live.server);
                         config.relog_delay = live.relog_delay;
                         config.restart_upon_death = live.restart_upon_death;
                         config.restart_on_afk = live.restart_on_afk;
@@ -466,7 +480,7 @@ impl BotRunner {
                         }
                         if perform_auto_relogin(&bot, &config, &run_flag) {
                             // Re-accept configured quests before resuming command #0 after relogin.
-                            let live_quests = bot.runner.config.read().quests.clone();
+                            let live_quests = bot.runner.with_config(|cfg| cfg.quests.clone());
                             if !live_quests.is_empty()
                                 && let Some(flash) = bot.flash()
                             {
@@ -485,8 +499,8 @@ impl BotRunner {
                     }
 
                     // Death handling (mirrors Grimlite-Li Bot.cs lines 223-232)
-                    let snap = bot.player_snapshot();
-                    if snap.max_hp > 0 && (!snap.alive || snap.hp <= 0) {
+                    let is_dead = bot.read_player(|p| p.max_hp > 0 && (!p.alive || p.hp <= 0));
+                    if is_dead {
                         bot.logs.push_debug("[Bot] Player died — waiting to respawn...");
                         let mut paused_provoke = false;
                         bot.options.update(|o| {
@@ -503,8 +517,7 @@ impl BotRunner {
                                 break;
                             }
                             sleep_interruptible(500, &run_flag);
-                            let s = bot.player_snapshot();
-                            if s.alive && s.hp > 0 {
+                            if bot.read_player(|p| p.alive && p.hp > 0) {
                                 break;
                             }
                         }
@@ -546,13 +559,14 @@ impl BotRunner {
                                 continue;
                             } else if config.restart_on_afk {
                                 bot.logs.push_debug("[Bot] Player AFK — restarting bot");
-                                let snap = bot.player_snapshot();
-                                if !snap.cell.is_empty() && !snap.pad.is_empty() {
+                                let (cell, pad) =
+                                    bot.read_player(|p| (p.cell.clone(), p.pad.clone()));
+                                if !cell.is_empty() && !pad.is_empty() {
                                     let _ = flash.call_bool(
                                         "moveToCell",
                                         &[
-                                            crate::host::FlashArg::from(snap.cell.as_str()),
-                                            crate::host::FlashArg::from(snap.pad.as_str()),
+                                            crate::host::FlashArg::from(cell.as_str()),
+                                            crate::host::FlashArg::from(pad.as_str()),
                                         ],
                                     );
                                 }
@@ -578,7 +592,7 @@ impl BotRunner {
                             call_stack: &mut call_stack,
                             current_bot_dir: &mut current_bot_dir,
                             running: &run_flag,
-                            username: bot.player_snapshot().username,
+                            username: bot.read_player(|p| p.username.clone()),
                         };
                         execute_command(&mut ctx, &cmd)
                     };
@@ -606,21 +620,26 @@ impl BotRunner {
                 let final_cfg = bot.runner.config();
                 if !final_cfg.items.is_empty() && final_cfg.bank_on_stop && bot.is_logged_in() {
                     if let Some(flash) = bot.flash() {
-                        let snap = bot.player_snapshot();
-                        if snap.state == 2 {
+                        let (state, cell, pad) = bot.read_player(|p| {
+                            (
+                                p.state,
+                                p.cell.clone(),
+                                if p.pad.is_empty() {
+                                    "Spawn".to_string()
+                                } else {
+                                    p.pad.clone()
+                                },
+                            )
+                        });
+                        if state == 2 {
                             let _ = flash.call_bool("cancelTarget", &[]);
                         }
-                        if !snap.cell.is_empty() {
-                            let pad = if snap.pad.is_empty() {
-                                "Spawn"
-                            } else {
-                                snap.pad.as_str()
-                            };
+                        if !cell.is_empty() {
                             let _ = flash.call_bool(
                                 "moveToCell",
                                 &[
-                                    crate::host::FlashArg::from(snap.cell.as_str()),
-                                    crate::host::FlashArg::from(pad),
+                                    crate::host::FlashArg::from(cell.as_str()),
+                                    crate::host::FlashArg::from(pad.as_str()),
                                 ],
                             );
                         }

@@ -469,12 +469,12 @@ pub fn cast_smart_skill(
     store: &SmartCombatStore,
 ) -> bool {
     match flash.call_json::<CombatState>("getCombatState", &[]) {
-        Ok(state) => {
-            let profile = store.find_profile(&state.class_name);
-            let chosen = {
+        Ok(mut state) => {
+            state.normalize_auras();
+            let chosen = store.with_profile(&state.class_name, |profile| {
                 let mut guard = smart.lock();
-                guard.choose_skill_with(&state, profile.as_ref())
-            };
+                guard.choose_skill_with(&state, profile)
+            });
             if let Some(idx) = chosen {
                 let idx_str = idx.to_string();
                 let fn_name = skill_call_name(&idx_str, false);

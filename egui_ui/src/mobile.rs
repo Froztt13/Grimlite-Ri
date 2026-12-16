@@ -719,7 +719,7 @@ impl GrimliteUi {
 
                     let bot_running = self.bot.runner.is_running();
                     let bot_paused = bot_running && self.bot.runner.is_paused();
-                    let has_cmds = !self.bot.runner.config().commands.is_empty();
+                    let has_cmds = self.bot.runner.has_commands();
                     let aa_on = self.bot.auto_attack.is_running();
                     let maid_on = self.bot.maid.is_running();
 

@@ -381,8 +381,9 @@ impl Bot {
                     if bot.jump_gen.load(Ordering::Acquire) != jump_id {
                         return;
                     }
-                    let snap = bot.state.snapshot();
-                    if !snap.cell.is_empty() && !snap.cell.eq_ignore_ascii_case(&target_cell) {
+                    let (cell_now, pad_now) =
+                        bot.read_player(|p| (p.cell.clone(), p.pad.clone()));
+                    if !cell_now.is_empty() && !cell_now.eq_ignore_ascii_case(&target_cell) {
                         continue;
                     }
                     let avail = query_available_pads(&flash);
@@ -391,10 +392,10 @@ impl Bot {
                     }
                     *bot.state.available_pads.write() = avail.clone();
 
-                    let cur_pad = if snap.pad.is_empty() {
+                    let cur_pad = if pad_now.is_empty() {
                         initial_pad.as_str()
                     } else {
-                        snap.pad.as_str()
+                        pad_now.as_str()
                     };
                     if !avail.contains(&cur_pad.to_ascii_lowercase()) {
                         let safe_pad = choose_fallback_pad(&avail);
@@ -557,7 +558,7 @@ impl Bot {
     }
 
     pub fn is_logged_in(&self) -> bool {
-        self.state.snapshot().logged_in
+        self.state.is_logged_in()
     }
 
     pub fn set_host(self: &Arc<Self>, host: Arc<dyn FlashHost>) {
@@ -704,7 +705,7 @@ impl Bot {
                     if !bot.is_game_loaded() {
                         continue;
                     }
-                    let logged_in = bot.state.snapshot().logged_in;
+                    let logged_in = bot.state.is_logged_in();
                     let just_logged_in = logged_in && !was_logged_in;
                     was_logged_in = logged_in;
 

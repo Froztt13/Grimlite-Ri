@@ -1398,7 +1398,7 @@ impl GrimliteUi {
         for is_start_bot in order {
             if is_start_bot {
                 let bot_running = self.bot.runner.is_running();
-                let has_cmds = !self.bot.runner.config().commands.is_empty();
+                let has_cmds = self.bot.runner.has_commands();
                 if theme::toggle_button(
                     ui,
                     bot_running,

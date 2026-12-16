@@ -104,11 +104,17 @@ pub struct GameState {
     pub last_animation_message: RwLock<String>,
     pub enemy_auras: RwLock<HashMap<(i32, String), std::time::Instant>>,
     pub afk: std::sync::atomic::AtomicBool,
+    logged_in: std::sync::atomic::AtomicBool,
 }
 
 impl GameState {
     pub fn is_afk(&self) -> bool {
         self.afk.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Lock-free login state mirror, kept in sync with `PlayerSnapshot::logged_in`.
+    pub fn is_logged_in(&self) -> bool {
+        self.logged_in.load(std::sync::atomic::Ordering::Acquire)
     }
 
     pub fn set_afk(&self, val: bool) {
@@ -123,6 +129,8 @@ impl GameState {
         if !snap.logged_in {
             self.set_afk(false);
         }
+        self.logged_in
+            .store(snap.logged_in, std::sync::atomic::Ordering::Release);
         *self.player.write() = snap;
     }
 
@@ -270,6 +278,8 @@ impl GameState {
     }
 
     pub fn reset_session(&self) {
+        self.logged_in
+            .store(false, std::sync::atomic::Ordering::Release);
         *self.player.write() = PlayerSnapshot::default();
         *self.user_id.write() = 0;
         *self.room_id.write() = 0;
@@ -1121,6 +1131,9 @@ impl StatePacketInterceptor {
                     }
                     let mut p = self.state.player.write();
                     p.logged_in = true;
+                    self.state
+                        .logged_in
+                        .store(true, std::sync::atomic::Ordering::Release);
                     p.username = parts[6].to_string();
                     p.alive = true;
                     self.state.set_afk(false);
