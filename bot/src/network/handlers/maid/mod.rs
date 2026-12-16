@@ -34,39 +34,46 @@ impl Interceptor for MaidPacketRouter {
             return;
         };
 
-        let cfg = bot.maid.config();
-        let running = bot.maid.is_running();
-
         // Party invite auto-accept and /p party commands are always enabled.
         party::handle_party_invitation(&bot, message);
         party::handle_party_chat(&bot, &message.content);
 
-        if !running {
+        if !bot.maid.is_running() {
             return;
         }
 
         let raw = &message.content;
         if raw.starts_with("%xt%") {
-            let parts: Vec<&str> = raw.split('%').collect();
-            let cmd = parts.get(2).copied().unwrap_or_default();
+            // Only parse fields for commands the Maid router actually handles.
+            let Some(cmd) = raw.split('%').nth(2) else {
+                return;
+            };
             match cmd {
                 "uotls" => {
-                    if !bot.maid.is_unfollow() {
-                        cell_jumper::handle(&bot, &cfg, &parts);
-                        if cfg.copy_walk && !bot.maid.is_on_pause() {
-                            copy_walk::handle(&bot, &cfg, &parts);
-                        }
+                    if bot.maid.is_unfollow() {
+                        return;
+                    }
+                    let parts: Vec<&str> = raw.split('%').collect();
+                    let cfg = bot.maid.config();
+                    cell_jumper::handle(&bot, &cfg, &parts);
+                    if cfg.copy_walk && !bot.maid.is_on_pause() {
+                        copy_walk::handle(&bot, &cfg, &parts);
                     }
                 }
                 "exitArea" => {
                     // %xt%exitArea%-1%<uid>%<username>%
-                    let target = cfg.target.trim();
-                    if !target.is_empty()
-                        && !bot.maid.is_unfollow()
-                        && !bot.maid.is_on_pause()
-                        && parts
-                            .get(5)
-                            .is_some_and(|u| u.trim().eq_ignore_ascii_case(target))
+                    if bot.maid.is_unfollow() || bot.maid.is_on_pause() {
+                        return;
+                    }
+                    let target = bot.maid.follow_target();
+                    let target = target.trim();
+                    if target.is_empty() {
+                        return;
+                    }
+                    let parts: Vec<&str> = raw.split('%').collect();
+                    if parts
+                        .get(5)
+                        .is_some_and(|u| u.trim().eq_ignore_ascii_case(target))
                     {
                         let target_name = target.to_string();
                         let b = std::sync::Arc::clone(&bot);
@@ -100,14 +107,24 @@ impl Interceptor for MaidPacketRouter {
                     }
                 }
                 "server" => {
+                    if !raw.contains("You joined ") {
+                        return;
+                    }
+                    let cfg = bot.maid.config();
                     join_map::handle(&bot, &cfg, raw);
                 }
                 "warning" => {
+                    let parts: Vec<&str> = raw.split('%').collect();
+                    let cfg = bot.maid.config();
                     warning_msg::handle(&bot, &cfg, &parts);
                 }
                 _ => {}
             }
         } else if raw.trim_start().starts_with('{') {
+            if !raw.contains("\"ct\"") {
+                return;
+            }
+            let cfg = bot.maid.config();
             anims::handle(&bot, &cfg, message);
         }
     }

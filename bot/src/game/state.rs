@@ -183,27 +183,30 @@ impl GameState {
     }
 
     pub fn cell_list(&self) -> Vec<String> {
-        let mut cells = Vec::new();
-        let mut push_unique = |c: &str| {
+        fn push_cell(cells: &mut Vec<String>, seen: &mut HashSet<String>, c: &str) {
             let trimmed = c.trim();
-            if !trimmed.is_empty()
-                && !cells
-                    .iter()
-                    .any(|x: &String| x.eq_ignore_ascii_case(trimmed))
-            {
+            if trimmed.is_empty() {
+                return;
+            }
+            if seen.insert(trimmed.to_ascii_lowercase()) {
                 cells.push(trimmed.to_string());
             }
-        };
+        }
+
+        let mut cells = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
         for c in self.map_cells.read().iter() {
-            push_unique(c);
+            push_cell(&mut cells, &mut seen, c);
         }
-        let cur = self.player.read().cell.clone();
-        push_unique(&cur);
+        {
+            let player = self.player.read();
+            push_cell(&mut cells, &mut seen, &player.cell);
+        }
         for m in self.monsters.read().iter() {
-            push_unique(&m.cell);
+            push_cell(&mut cells, &mut seen, &m.cell);
         }
-        push_unique("Enter");
-        push_unique("Blank");
+        push_cell(&mut cells, &mut seen, "Enter");
+        push_cell(&mut cells, &mut seen, "Blank");
         cells
     }
 
