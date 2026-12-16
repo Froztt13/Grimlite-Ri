@@ -103,8 +103,9 @@ impl Interceptor for TamperEngine {
                     return;
                 }
                 TamperAction::Replace { from, to } => {
-                    if !from.is_empty() {
+                    if !from.is_empty() && message.content.contains(from.as_str()) {
                         message.content = message.content.replace(from, to);
+                        message.invalidate_json_cache();
                     }
                 }
             }

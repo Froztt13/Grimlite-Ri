@@ -238,11 +238,12 @@ pub fn static_zone_coords(zone: SpecialZone, zone_set: &str) -> Option<(i32, i32
 }
 
 /// Fast-path JSON extractor for `cmd == "event"` `args.zoneSet`.
-pub(super) fn extract_zone_set(raw: &str) -> Option<String> {
+pub(super) fn extract_zone_set(message: &MessageInfo) -> Option<String> {
+    let raw = &message.content;
     if !raw.starts_with('{') || !raw.contains("\"event\"") {
         return None;
     }
-    let root: Value = serde_json::from_str(raw).ok()?;
+    let root = message.parsed_json()?;
     let data = root.pointer("/b/o")?;
     if data.get("cmd").and_then(Value::as_str) != Some("event") {
         return None;
@@ -254,16 +255,17 @@ pub(super) fn extract_zone_set(raw: &str) -> Option<String> {
 }
 
 /// Fast-path JSON extractor for `cmd == "ct"` `anims` array.
-pub(super) fn extract_combat_anims(raw: &str) -> Option<Vec<Value>> {
+pub(super) fn extract_combat_anims(message: &MessageInfo) -> Option<&[Value]> {
+    let raw = &message.content;
     if !raw.starts_with('{') || !raw.contains("anims") {
         return None;
     }
-    let root: Value = serde_json::from_str(raw).ok()?;
+    let root = message.parsed_json()?;
     let data = root.pointer("/b/o")?;
     if data.get("cmd").and_then(Value::as_str) != Some("ct") {
         return None;
     }
-    data.get("anims")?.as_array().cloned()
+    data.get("anims")?.as_array().map(Vec::as_slice)
 }
 
 pub(super) fn spawn_focus_taunt(bot: Arc<Bot>, target: String, delay_ms: u64) {

@@ -38,7 +38,7 @@ impl Interceptor for MaidPacketRouter {
         let running = bot.maid.is_running();
 
         // Party invite auto-accept and /p party commands are always enabled.
-        party::handle_party_invitation(&bot, &message.content);
+        party::handle_party_invitation(&bot, message);
         party::handle_party_chat(&bot, &message.content);
 
         if !running {
@@ -108,7 +108,7 @@ impl Interceptor for MaidPacketRouter {
                 _ => {}
             }
         } else if raw.trim_start().starts_with('{') {
-            anims::handle(&bot, &cfg, raw);
+            anims::handle(&bot, &cfg, message);
         }
     }
 }

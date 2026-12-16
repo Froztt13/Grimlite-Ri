@@ -4,15 +4,17 @@
 //! - Gramiel Safeguard drain target lock (`"Gramiel attempts to drain"`)
 
 use crate::Bot;
+use crate::capture::MessageInfo;
 use crate::engine::maid::MaidConfig;
 use serde_json::Value;
 use std::sync::Arc;
 
-pub fn handle(bot: &Arc<Bot>, cfg: &MaidConfig, raw: &str) {
+pub fn handle(bot: &Arc<Bot>, cfg: &MaidConfig, message: &MessageInfo) {
+    let raw = &message.content;
     if !raw.contains("\"ct\"") {
         return;
     }
-    let Ok(json) = serde_json::from_str::<Value>(raw) else {
+    let Some(json) = message.parsed_json() else {
         return;
     };
     let Some(obj) = json.pointer("/b/o") else {

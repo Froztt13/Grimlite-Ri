@@ -4,7 +4,9 @@ use flate2::Compression;
 use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
 use parking_lot::{Mutex, RwLock};
+use serde_json::Value;
 use std::borrow::Cow;
+use std::cell::OnceCell;
 use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::sync::Arc;
@@ -21,10 +23,13 @@ pub trait PacketSink: Send + Sync {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MessageInfo {
-    /// Inflated UTF-8 packet text. Mutate to tamper with the packet in flight.
+    /// Inflated UTF-8 packet text. Mutate to tamper with the packet in flight, then call
+    /// [`MessageInfo::invalidate_json_cache`] so downstream interceptors re-parse it.
     pub content: String,
     /// Set to `false` to drop/block the packet.
     pub send: bool,
+    /// Lazily parsed JSON root shared by all interceptors for this packet.
+    cached_json: OnceCell<Option<Value>>,
 }
 
 impl MessageInfo {
@@ -32,7 +37,28 @@ impl MessageInfo {
         Self {
             content: content.into(),
             send: true,
+            cached_json: OnceCell::new(),
         }
+    }
+
+    /// Returns the parsed JSON root for `content` (or `None` when it is not JSON / invalid).
+    /// The result is cached on this message so each interceptor does not re-parse the packet.
+    pub fn parsed_json(&self) -> Option<&Value> {
+        self.cached_json
+            .get_or_init(|| {
+                let text = self.content.trim();
+                if text.starts_with('{') {
+                    serde_json::from_str::<Value>(text).ok()
+                } else {
+                    None
+                }
+            })
+            .as_ref()
+    }
+
+    /// Clears the cached JSON after `content` was modified (e.g. by the packet tamperer).
+    pub fn invalidate_json_cache(&mut self) {
+        self.cached_json = OnceCell::new();
     }
 }
 
@@ -239,7 +265,7 @@ impl CaptureProxy {
         } else {
             self.is_logging_server()
         };
-        let interceptors = self.interceptors.read().clone();
+        let interceptors = self.interceptors.read();
         if interceptors.is_empty() && !should_log {
             return Some(Cow::Borrowed(data));
         }
@@ -250,9 +276,10 @@ impl CaptureProxy {
         let content = inflated.unwrap_or_else(|| raw.into_owned());
         let mut message = MessageInfo::new(content.clone());
 
-        for interceptor in &interceptors {
+        for interceptor in interceptors.iter() {
             interceptor.intercept(&mut message, outbound);
         }
+        drop(interceptors);
 
         if should_log && !is_keepalive_noise(&message.content) {
             self.log_packet(InterceptedPacket::new(
@@ -299,9 +326,11 @@ impl Stream {
     pub fn filter(&mut self, proxy: &CaptureProxy, chunk: Vec<u8>, outbound: bool) -> Vec<u8> {
         self.pending.extend_from_slice(&chunk);
         let mut out = Vec::new();
-        while let Some(pos) = self.pending.iter().position(|&b| b == 0) {
-            let packet: Vec<u8> = self.pending.drain(..=pos).collect();
-            let body = &packet[..packet.len() - 1];
+        let mut start = 0usize;
+        while let Some(rel) = self.pending[start..].iter().position(|&b| b == 0) {
+            let end = start + rel;
+            let body = &self.pending[start..end];
+            start = end + 1;
             if body.is_empty() {
                 continue;
             }
@@ -310,11 +339,26 @@ impl Stream {
                 out.push(0);
             }
         }
+        if start > 0 {
+            self.pending.drain(..start);
+        }
         out
     }
 }
 
 const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+const fn build_base64_decode_table() -> [u8; 256] {
+    let mut table = [0u8; 256];
+    let mut i = 0;
+    while i < 64 {
+        table[BASE64[i] as usize] = i as u8;
+        i += 1;
+    }
+    table
+}
+
+const BASE64_DECODE: [u8; 256] = build_base64_decode_table();
 
 /// Decompresses AQW's compressed server packets: `'Z'` followed by Base64-encoded zlib data.
 pub fn unpack(raw: &str) -> Option<String> {
@@ -326,7 +370,7 @@ pub fn unpack(raw: &str) -> Option<String> {
     let mut bytes = Vec::with_capacity(body.len() * 3 / 4);
     let (mut bits, mut count) = (0u32, 0u32);
     for b in body.bytes() {
-        let value = BASE64.iter().position(|&c| c == b).unwrap_or(0) as u32;
+        let value = u32::from(BASE64_DECODE[b as usize]);
         bits = (bits << 6) | value;
         count += 6;
         if count >= 8 {

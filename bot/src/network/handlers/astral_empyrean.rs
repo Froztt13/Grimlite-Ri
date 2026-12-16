@@ -44,7 +44,7 @@ impl SpecialPacketHandler for AstralEmpyreanHandler {
         }
 
         // 1. Zone event -> walk to safe zone
-        if let Some(zone_set) = extract_zone_set(&message.content) {
+        if let Some(zone_set) = extract_zone_set(message) {
             let (x, y) = Self::zone_coords(&zone_set);
             bot.spawn_flash_action("walkTo", vec![FlashArg::from(x), FlashArg::from(y)]);
             return;
@@ -57,7 +57,7 @@ impl SpecialPacketHandler for AstralEmpyreanHandler {
         ) {
             return;
         }
-        let Some(anims) = extract_combat_anims(&message.content) else {
+        let Some(anims) = extract_combat_anims(message) else {
             return;
         };
         let found = anims.iter().any(|a| {
