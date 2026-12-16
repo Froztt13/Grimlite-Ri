@@ -81,6 +81,14 @@ pub fn show_about_update_section(ui: &mut Ui, updater: &AppUpdater) {
                         .color(Palette::WARNING),
                 );
             }
+            UpdateStatus::InstallerLaunched => {
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new("Confirm the Android installer prompt to finish updating.")
+                        .small()
+                        .color(Palette::WARNING),
+                );
+            }
             UpdateStatus::Failed { message, .. } => {
                 ui.add_space(4.0);
                 ui.label(
@@ -197,18 +205,7 @@ pub fn show_update_dialog(ctx: &Context, updater: &AppUpdater) {
 
                             ui.add_space(10.0);
                             ui.horizontal(|ui| {
-                                if cfg!(target_os = "android") {
-                                    if theme::primary_button(ui, "Download APK", [112.0, 24.0])
-                                        .clicked()
-                                    {
-                                        let url = info
-                                            .asset_url
-                                            .clone()
-                                            .unwrap_or_else(|| info.html_url.clone());
-                                        ctx.open_url(OpenUrl::new_tab(url));
-                                        updater.dismiss();
-                                    }
-                                } else if info.asset_url.is_some() {
+                                if info.asset_url.is_some() {
                                     if theme::primary_button(ui, "Update Now", [104.0, 24.0])
                                         .clicked()
                                     {
@@ -280,6 +277,33 @@ pub fn show_update_dialog(ctx: &Context, updater: &AppUpdater) {
                                 RichText::new("The application will restart automatically.")
                                     .small()
                                     .color(Palette::TEXT_MUTED),
+                            );
+                        }
+                        UpdateStatus::InstallerLaunched => {
+                            ui.label(
+                                RichText::new("Installing update...")
+                                    .strong()
+                                    .color(Color32::WHITE),
+                            );
+                            ui.add_space(6.0);
+                            ui.label(
+                                RichText::new(
+                                    "Confirm the Android system prompt to finish updating.",
+                                )
+                                .small()
+                                .color(Palette::TEXT_MUTED),
+                            );
+                            ui.add_space(10.0);
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui
+                                        .add_sized([68.0, 24.0], egui::Button::new("Close"))
+                                        .clicked()
+                                    {
+                                        updater.dismiss();
+                                    }
+                                },
                             );
                         }
                         UpdateStatus::Failed { message, .. } => {
