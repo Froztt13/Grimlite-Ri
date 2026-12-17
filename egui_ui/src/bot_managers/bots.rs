@@ -5,7 +5,7 @@ use crate::theme;
 use egui::text::LayoutJob;
 use egui::{
     Color32, ColorImage, CornerRadius, FontId, Rect, RichText, ScrollArea, Sense, Shape, Stroke,
-    StrokeKind, TextEdit, TextFormat, TextureHandle, TextureOptions, Ui, pos2, vec2,
+    StrokeKind, TextFormat, TextureHandle, TextureOptions, Ui, pos2, vec2,
 };
 use grimlite_bot::gbot::{
     BotCommand, BotConfig, bots_folder_config_path, custom_bots_mirror_dir,
@@ -137,12 +137,7 @@ impl BotManagerWindow {
 
                 ui.add_space(6.0);
                 ui.label(RichText::new("Author").small().weak());
-                *dirty |= ui
-                    .add(
-                        TextEdit::singleline(&mut cfg.author)
-                            .hint_text("Bot author")
-                            .desired_width(f32::INFINITY),
-                    )
+                *dirty |= theme::text_input(ui, &mut cfg.author, "Bot author", f32::INFINITY)
                     .changed();
 
                 if !self.status.is_empty() {
@@ -209,11 +204,7 @@ impl BotManagerWindow {
             }
 
             let input_w = (ui.available_width() - btn_reserve).max(60.0);
-            ui.add(
-                TextEdit::singleline(&mut self.bot_files_search)
-                    .hint_text("Search bots...")
-                    .desired_width(input_w),
-            );
+            theme::text_input(ui, &mut self.bot_files_search, "Search bots...", input_w);
             if has_query && ui.small_button("x").on_hover_text("Clear search").clicked() {
                 self.bot_files_search.clear();
             }
@@ -862,13 +853,14 @@ fn show_description_box(ui: &mut Ui, cfg: &mut BotConfig, dirty: &mut bool) {
                     });
             });
     } else {
-        *dirty |= ui
-            .add_sized(
-                [ui.available_width(), box_h],
-                TextEdit::multiline(&mut cfg.description)
-                    .hint_text("Notes or requirements for this bot..."),
-            )
-            .changed();
+        let w = ui.available_width();
+        *dirty |= theme::multiline_input_sized(
+            ui,
+            &mut cfg.description,
+            "Notes or requirements for this bot...",
+            [w, box_h],
+        )
+        .changed();
     }
 }
 

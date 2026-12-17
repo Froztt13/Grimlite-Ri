@@ -2,7 +2,7 @@
 
 use super::{BotManagerWindow, group_box, two_columns};
 use crate::theme;
-use egui::{Color32, RichText, ScrollArea, TextEdit, Ui};
+use egui::{RichText, ScrollArea, Ui};
 use grimlite_bot::gbot::{BotCommand, BotConfig};
 
 impl BotManagerWindow {
@@ -13,10 +13,11 @@ impl BotManagerWindow {
         two_columns(ui, |cols| {
             // Column 1: Label (actions + zebra list) + Bot Controls + Log & Comment
             group_box(&mut cols[0], "Label", |ui| {
-                ui.add(
-                    TextEdit::singleline(&mut self.label_name)
-                        .hint_text("Label name (e.g. LOOP)")
-                        .desired_width(f32::INFINITY),
+                theme::text_input(
+                    ui,
+                    &mut self.label_name,
+                    "Label name (e.g. LOOP)",
+                    f32::INFINITY,
                 );
                 ui.add_space(4.0);
                 let half = ((ui.available_width() - 5.0) * 0.5).max(60.0);
@@ -55,68 +56,50 @@ impl BotManagerWindow {
                     .collect();
 
                 ui.add_space(4.0);
-                egui::Frame::group(ui.style())
-                    .inner_margin(egui::Margin::symmetric(2, 2))
-                    .show(ui, |ui| {
-                        ui.set_min_width(ui.available_width());
-                        ScrollArea::vertical()
-                            .id_salt("misc_existing_labels")
-                            .max_height(66.0)
-                            .auto_shrink([false, true])
-                            .show(ui, |ui| {
-                                ui.spacing_mut().item_spacing.y = 1.0;
-                                if existing_labels.is_empty() {
-                                    ui.label(
-                                        RichText::new("No labels in commands")
-                                            .small()
-                                            .weak()
-                                            .italics(),
-                                    );
-                                    return;
+                theme::list_box(ui, None, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ScrollArea::vertical()
+                        .id_salt("misc_existing_labels")
+                        .max_height(66.0)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 1.0;
+                            if existing_labels.is_empty() {
+                                ui.label(
+                                    RichText::new("No labels in commands")
+                                        .small()
+                                        .weak()
+                                        .italics(),
+                                );
+                                return;
+                            }
+                            let mut goto_clicked: Option<String> = None;
+                            for (row_idx, name) in existing_labels.iter().enumerate() {
+                                let is_cur = self.label_name.eq_ignore_ascii_case(name);
+                                let resp = theme::list_text_row(
+                                    ui,
+                                    row_idx,
+                                    is_cur,
+                                    0,
+                                    format!("[{name}]"),
+                                    None,
+                                )
+                                .on_hover_text(
+                                    "Click to select • Double-click to add Goto Label",
+                                );
+                                if resp.double_clicked() {
+                                    self.label_name = name.clone();
+                                    goto_clicked = Some(name.clone());
+                                } else if resp.clicked() {
+                                    self.label_name = name.clone();
                                 }
-                                let mut goto_clicked: Option<String> = None;
-                                for (row_idx, name) in existing_labels.iter().enumerate() {
-                                    let is_cur = self.label_name.eq_ignore_ascii_case(name);
-                                    let row_fill = if is_cur {
-                                        Color32::from_rgb(16, 82, 118)
-                                    } else if row_idx % 2 == 1 {
-                                        Color32::from_rgba_unmultiplied(255, 255, 255, 6)
-                                    } else {
-                                        Color32::TRANSPARENT
-                                    };
-                                    let mut rt =
-                                        RichText::new(format!("[{name}]")).monospace().size(11.0);
-                                    if is_cur {
-                                        rt = rt.color(Color32::WHITE);
-                                    }
-                                    let resp = egui::Frame::new()
-                                        .fill(row_fill)
-                                        .corner_radius(2.5)
-                                        .inner_margin(egui::Margin::symmetric(5, 2))
-                                        .show(ui, |ui| {
-                                            ui.set_min_width(ui.available_width());
-                                            ui.add(
-                                                egui::Label::new(rt).truncate().selectable(false),
-                                            )
-                                        })
-                                        .response
-                                        .interact(egui::Sense::click())
-                                        .on_hover_text(
-                                            "Click to select • Double-click to add Goto Label",
-                                        );
-                                    if resp.double_clicked() {
-                                        self.label_name = name.clone();
-                                        goto_clicked = Some(name.clone());
-                                    } else if resp.clicked() {
-                                        self.label_name = name.clone();
-                                    }
-                                }
-                                if let Some(target) = goto_clicked {
-                                    self.push_command(cfg, BotCommand::GotoLabel { name: target });
-                                    dirty = true;
-                                }
-                            });
-                    });
+                            }
+                            if let Some(target) = goto_clicked {
+                                self.push_command(cfg, BotCommand::GotoLabel { name: target });
+                                dirty = true;
+                            }
+                        });
+                });
             });
 
             cols[0].add_space(6.0);
@@ -141,12 +124,7 @@ impl BotManagerWindow {
 
             cols[0].add_space(6.0);
             group_box(&mut cols[0], "Logs", |ui| {
-                ui.add(
-                    TextEdit::multiline(&mut self.log_text)
-                        .hint_text("Text")
-                        .desired_rows(2)
-                        .desired_width(f32::INFINITY),
-                );
+                theme::multiline_input(ui, &mut self.log_text, "Text", f32::INFINITY, 2);
                 ui.add_space(4.0);
                 let half = ((ui.available_width() - 5.0) * 0.5).max(60.0);
                 ui.horizontal(|ui| {
@@ -173,45 +151,24 @@ impl BotManagerWindow {
                 });
                 ui.add_space(4.0);
                 ui.label(RichText::new("Viable Log References").small().weak());
-                egui::Frame::group(ui.style())
-                    .inner_margin(egui::Margin::symmetric(2, 2))
-                    .show(ui, |ui| {
-                        ui.set_min_width(ui.available_width());
-                        ScrollArea::vertical()
-                            .id_salt("misc_log_references")
-                            .max_height(64.0)
-                            .auto_shrink([false, true])
-                            .show(ui, |ui| {
-                                ui.spacing_mut().item_spacing.y = 1.0;
-                                for (row_idx, &token) in LOG_REFERENCES.iter().enumerate() {
-                                    let row_fill = if row_idx % 2 == 1 {
-                                        Color32::from_rgba_unmultiplied(255, 255, 255, 6)
-                                    } else {
-                                        Color32::TRANSPARENT
-                                    };
-                                    let resp = egui::Frame::new()
-                                        .fill(row_fill)
-                                        .corner_radius(2.5)
-                                        .inner_margin(egui::Margin::symmetric(5, 1))
-                                        .show(ui, |ui| {
-                                            ui.set_min_width(ui.available_width());
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(token).monospace().size(10.5),
-                                                )
-                                                .truncate()
-                                                .selectable(false),
-                                            )
-                                        })
-                                        .response
-                                        .interact(egui::Sense::click())
+                theme::list_box(ui, None, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ScrollArea::vertical()
+                        .id_salt("misc_log_references")
+                        .max_height(64.0)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 1.0;
+                            for (row_idx, &token) in LOG_REFERENCES.iter().enumerate() {
+                                let resp =
+                                    theme::list_text_row(ui, row_idx, false, 0, token, None)
                                         .on_hover_text("Click to insert into log text");
-                                    if resp.clicked() {
-                                        self.log_text.push_str(token);
-                                    }
+                                if resp.clicked() {
+                                    self.log_text.push_str(token);
                                 }
-                            });
-                    });
+                            }
+                        });
+                });
             });
 
             // Column 2: Miscellaneous (Delay, Play Sound, Provoke, Logout, Goto Player) + Packet
@@ -228,11 +185,8 @@ impl BotManagerWindow {
                             dirty = true;
                         }
                         ui.label("ms");
-                        ui.add(
-                            TextEdit::singleline(&mut self.delay_ms)
-                                .hint_text("1000")
-                                .desired_width(ui.available_width().max(28.0)),
-                        );
+                        let w = ui.available_width().max(28.0);
+                        theme::text_input(ui, &mut self.delay_ms, "1000", w);
                     });
                 });
 
@@ -276,11 +230,8 @@ impl BotManagerWindow {
                             );
                             dirty = true;
                         }
-                        ui.add(
-                            TextEdit::singleline(&mut self.misc_level)
-                                .hint_text("100")
-                                .desired_width(ui.available_width().max(28.0)),
-                        );
+                        let w = ui.available_width().max(28.0);
+                        theme::text_input(ui, &mut self.misc_level, "100", w);
                     });
                 });
 
@@ -331,22 +282,15 @@ impl BotManagerWindow {
                             );
                             dirty = true;
                         }
-                        ui.add(
-                            TextEdit::singleline(&mut self.goto_player_name)
-                                .hint_text("Player name")
-                                .desired_width(ui.available_width().max(32.0)),
-                        );
+                        let w = ui.available_width().max(32.0);
+                        theme::text_input(ui, &mut self.goto_player_name, "Player name", w);
                     });
                 });
             });
 
             cols[1].add_space(6.0);
             group_box(&mut cols[1], "Packet", |ui| {
-                ui.add(
-                    TextEdit::singleline(&mut self.packet_text)
-                        .hint_text("%xt%zm%...%")
-                        .desired_width(f32::INFINITY),
-                );
+                theme::text_input(ui, &mut self.packet_text, "%xt%zm%...%", f32::INFINITY);
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     let switch_w = 96.0;

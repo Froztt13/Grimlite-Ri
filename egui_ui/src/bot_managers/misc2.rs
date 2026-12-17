@@ -2,7 +2,7 @@
 
 use super::{BotManagerWindow, group_box, two_columns};
 use crate::theme;
-use egui::{TextEdit, Ui};
+use egui::Ui;
 use grimlite_bot::gbot::{BotCommand, BotConfig, IndexOp, IntOp, SpecialMode, StatementKind};
 use grimlite_bot::handlers::SpecialZone;
 
@@ -65,19 +65,11 @@ impl BotManagerWindow {
 
                 if let Some(d1) = active_meta.desc1 {
                     ui.add_space(4.0);
-                    ui.add(
-                        TextEdit::singleline(&mut self.stmt_v1)
-                            .hint_text(d1)
-                            .desired_width(f32::INFINITY),
-                    );
+                    theme::text_input(ui, &mut self.stmt_v1, d1, f32::INFINITY);
                 }
                 if let Some(d2) = active_meta.desc2 {
                     ui.add_space(3.0);
-                    ui.add(
-                        TextEdit::singleline(&mut self.stmt_v2)
-                            .hint_text(d2)
-                            .desired_width(f32::INFINITY),
-                    );
+                    theme::text_input(ui, &mut self.stmt_v2, d2, f32::INFINITY);
                 }
 
                 ui.add_space(5.0);
@@ -108,11 +100,7 @@ impl BotManagerWindow {
 
             cols[0].add_space(6.0);
             group_box(&mut cols[0], "Messages", |ui| {
-                ui.add(
-                    TextEdit::singleline(&mut self.client_msg_text)
-                        .hint_text("Hello World!")
-                        .desired_width(f32::INFINITY),
-                );
+                theme::text_input(ui, &mut self.client_msg_text, "Hello World!", f32::INFINITY);
                 ui.add_space(4.0);
                 let half = ((ui.available_width() - 5.0) * 0.5).max(60.0);
                 ui.horizontal(|ui| {
@@ -182,9 +170,9 @@ impl BotManagerWindow {
                                         .weak(),
                                 );
                             }
-                            for (fname, rel) in &choices {
+                            for (idx, (fname, rel)) in choices.iter().enumerate() {
                                 let selected = self.load_bot_path.eq_ignore_ascii_case(rel);
-                                if ui.selectable_label(selected, rel).clicked() {
+                                if theme::list_text_row(ui, idx, selected, 0, rel, None).clicked() {
                                     self.load_bot_name = fname.clone();
                                     self.load_bot_path = rel.clone();
                                 }
@@ -194,13 +182,13 @@ impl BotManagerWindow {
                 });
 
                 ui.add_space(3.0);
-                if ui
-                    .add(
-                        TextEdit::singleline(&mut self.load_bot_path)
-                            .hint_text("Bot path (e.g. Sub/bot.gbot or [var])")
-                            .desired_width(f32::INFINITY),
-                    )
-                    .changed()
+                if theme::text_input(
+                    ui,
+                    &mut self.load_bot_path,
+                    "Bot path (e.g. Sub/bot.gbot or [var])",
+                    f32::INFINITY,
+                )
+                .changed()
                 {
                     let norm = self.load_bot_path.replace('\\', "/");
                     if let Some(fname) = norm.rsplit('/').next().map(str::trim)
@@ -263,11 +251,8 @@ impl BotManagerWindow {
                 ui.horizontal(|ui| {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         theme::num_input(ui, &mut self.temp_int_val, -999_999..=999_999, 56.0);
-                        ui.add(
-                            TextEdit::singleline(&mut self.temp_int_name)
-                                .hint_text("Int name")
-                                .desired_width(ui.available_width().max(36.0)),
-                        );
+                        let w = ui.available_width().max(36.0);
+                        theme::text_input(ui, &mut self.temp_int_name, "Int name", w);
                     });
                 });
                 ui.add_space(4.0);
@@ -440,11 +425,8 @@ impl BotManagerWindow {
                                 dirty = true;
                             }
                         }
-                        ui.add(
-                            TextEdit::singleline(&mut self.load_map_swf)
-                                .hint_text("Map file (.swf)")
-                                .desired_width(ui.available_width().max(36.0)),
-                        );
+                        let w = ui.available_width().max(36.0);
+                        theme::text_input(ui, &mut self.load_map_swf, "Map file (.swf)", w);
                     });
                 });
             });
@@ -462,7 +444,7 @@ fn to_portable_bot_path(path: &std::path::Path, bots_folder: Option<&std::path::
     path.to_string_lossy().replace('\\', "/")
 }
 
-const STATEMENT_CATEGORIES: &[&str] = &[
+pub(super) const STATEMENT_CATEGORIES: &[&str] = &[
     "Item",
     "Map",
     "Quest",
@@ -472,6 +454,100 @@ const STATEMENT_CATEGORIES: &[&str] = &[
     "Aura",
     "Misc",
 ];
+
+/// Canonical mapping from a [`StatementKind`] to its category in [`STATEMENT_CATEGORIES`].
+pub(super) fn statement_category(kind: &StatementKind) -> &'static str {
+    use StatementKind as S;
+    match kind {
+        S::InInventory
+        | S::NotInInventory
+        | S::InTemp
+        | S::NotInTemp
+        | S::InBank
+        | S::NotInBank
+        | S::InBankOrInvent
+        | S::NotInBankAndInvent
+        | S::InHouse
+        | S::NotInHouse
+        | S::Equipped
+        | S::NotEquipped
+        | S::IsMaxStack
+        | S::IsNotMaxStack
+        | S::ItemPickupable
+        | S::ItemNotPickupable
+        | S::ListInInv => "Item",
+
+        S::MapIs | S::MapIsNot | S::CellIs | S::CellIsNot => "Map",
+
+        S::QuestInProgress
+        | S::QuestNotInProgress
+        | S::QuestCompleted
+        | S::QuestNotCompleted
+        | S::QuestAvailable
+        | S::QuestNotAvailable => "Quest",
+
+        S::MonsterInRoom
+        | S::MonsterNotInRoom
+        | S::MonsterHealthGreaterThan
+        | S::MonsterHealthLessThan
+        | S::MonstersGreaterThan
+        | S::MonstersLessThan
+        | S::SpecialAnims => "Monster",
+
+        S::InCombat
+        | S::NotInCombat
+        | S::HasTarget
+        | S::NotHasTarget
+        | S::IsMember
+        | S::IsNotMember
+        | S::HealthLessThan
+        | S::HealthGreaterThan
+        | S::TargetHealthGreaterThan
+        | S::TargetHealthLessThan
+        | S::TargetHealthBetween
+        | S::ManaLessThan
+        | S::ManaGreaterThan
+        | S::GoldGreaterThan
+        | S::GoldLessThan
+        | S::LevelGreaterThan
+        | S::LevelIs
+        | S::LevelLessThan
+        | S::FactionRankGreaterThan
+        | S::FactionRankLessThan
+        | S::NameEquals => "This player",
+
+        S::PlayerInRoom
+        | S::PlayerNotInRoom
+        | S::PlayerIsInCell
+        | S::PlayerIsNotInCell
+        | S::PlayerIsInMyCell
+        | S::PlayerIsNotInMyCell
+        | S::PlayersGreaterThan
+        | S::PlayersLessThan
+        | S::PlayerInMyCellGreaterThan
+        | S::PlayerInMyCellLessThan
+        | S::PlayerHPGreaterThan
+        | S::PlayerHPLessThan => "Player",
+
+        S::PlayerAuraEquals
+        | S::PlayerAuraGreaterThan
+        | S::PlayerAuraLessThan
+        | S::TargetAuraEquals
+        | S::TargetAuraGreaterThan
+        | S::TargetAuraLessThan
+        | S::TargetAuraDuration => "Aura",
+
+        S::IntIs
+        | S::IntIsNot
+        | S::IntGreaterThan
+        | S::IntLessThan
+        | S::IntEqualInt
+        | S::IntNotEqualInt
+        | S::VarEqualVar
+        | S::VarNotEqualVar
+        | S::UpdateVar => "Misc",
+    }
+}
 
 #[derive(Clone)]
 struct StatementMeta {

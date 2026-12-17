@@ -2,7 +2,7 @@
 
 use super::{BotManagerWindow, group_box, non_empty_or, two_columns};
 use crate::theme;
-use egui::{TextEdit, Ui};
+use egui::Ui;
 use grimlite_bot::gbot::{BotCommand, BotConfig};
 
 impl BotManagerWindow {
@@ -14,11 +14,7 @@ impl BotManagerWindow {
         two_columns(ui, |cols| {
             // Column 1: Kill/attack once + Combat Controls (with Rest & Rest fully)
             group_box(&mut cols[0], "Kill/attack once", |ui| {
-                ui.add(
-                    TextEdit::singleline(&mut self.combat_monster)
-                        .hint_text("Monster (* = random)")
-                        .desired_width(f32::INFINITY),
-                );
+                theme::text_input(ui, &mut self.combat_monster, "Monster (* = random)", f32::INFINITY);
                 ui.add_space(2.0);
                 crate::theme::checkbox(ui, &mut self.combat_hunt, "Hunt monster");
                 ui.add_space(3.0);
@@ -69,23 +65,11 @@ impl BotManagerWindow {
                 );
                 ui.add_space(2.0);
                 crate::theme::checkbox(ui, &mut self.kf_hunt, "Hunt monster");
-                ui.add(
-                    TextEdit::singleline(&mut self.kf_monster)
-                        .hint_text("Monster (* = random)")
-                        .desired_width(f32::INFINITY),
-                );
+                theme::text_input(ui, &mut self.kf_monster, "Monster (* = random)", f32::INFINITY);
                 ui.add_space(2.0);
-                ui.add(
-                    TextEdit::singleline(&mut self.kf_item)
-                        .hint_text("Item name")
-                        .desired_width(f32::INFINITY),
-                );
+                theme::text_input(ui, &mut self.kf_item, "Item name", f32::INFINITY);
                 ui.add_space(2.0);
-                ui.add(
-                    TextEdit::singleline(&mut self.kf_qty)
-                        .hint_text("Quantity (* = any)")
-                        .desired_width(f32::INFINITY),
-                );
+                theme::text_input(ui, &mut self.kf_qty, "Quantity (* = any)", f32::INFINITY);
                 ui.add_space(4.0);
                 if theme::primary_button(ui, "Kill for [KF]", [ui.available_width(), 22.0])
                     .clicked()

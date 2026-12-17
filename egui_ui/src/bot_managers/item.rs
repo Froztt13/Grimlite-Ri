@@ -2,7 +2,7 @@
 
 use super::{BotManagerWindow, group_box, two_columns};
 use crate::theme;
-use egui::{RichText, TextEdit, Ui};
+use egui::{RichText, Ui};
 use grimlite_bot::gbot::{BotCommand, BotConfig};
 
 impl BotManagerWindow {
@@ -13,11 +13,7 @@ impl BotManagerWindow {
         two_columns(ui, |cols| {
             group_box(&mut cols[0], "Item Actions", |ui| {
                 ui.label(RichText::new("Item Name").small().weak());
-                ui.add(
-                    TextEdit::singleline(&mut self.item_name)
-                        .hint_text("Item name")
-                        .desired_width(f32::INFINITY),
-                );
+                theme::text_input(ui, &mut self.item_name, "Item name", f32::INFINITY);
                 ui.add_space(5.0);
                 let half = ((ui.available_width() - 5.0) * 0.5).max(60.0);
                 let trimmed = self.item_name.trim().to_string();
@@ -134,11 +130,8 @@ impl BotManagerWindow {
                             self.push_command(cfg, BotCommand::MapItem { item_id: id });
                             dirty = true;
                         }
-                        ui.add(
-                            TextEdit::singleline(&mut self.map_item_id)
-                                .hint_text("Map Item ID (e.g. 1234)")
-                                .desired_width(ui.available_width().max(40.0)),
-                        );
+                        let w = ui.available_width().max(40.0);
+                        theme::text_input(ui, &mut self.map_item_id, "Map Item ID (e.g. 1234)", w);
                     });
                 });
             });
@@ -158,45 +151,36 @@ impl BotManagerWindow {
                         ui.vertical(|ui| {
                             ui.set_width(half_w);
                             ui.label(RichText::new("Item ID").small().weak());
-                            ui.add(
-                                TextEdit::singleline(&mut self.shop_item_id)
-                                    .hint_text("Item ID")
-                                    .desired_width(f32::INFINITY),
-                            );
+                            theme::text_input(ui, &mut self.shop_item_id, "Item ID", f32::INFINITY);
                         });
                         ui.vertical(|ui| {
                             ui.set_width(half_w);
                             ui.label(RichText::new("Shop Item ID").small().weak());
-                            ui.add(
-                                TextEdit::singleline(&mut self.shop_shop_item_id)
-                                    .hint_text("Shop Item ID")
-                                    .desired_width(f32::INFINITY),
+                            theme::text_input(
+                                ui,
+                                &mut self.shop_shop_item_id,
+                                "Shop Item ID",
+                                f32::INFINITY,
                             );
                         });
                     });
                 } else {
                     ui.label(RichText::new("Item Name").small().weak());
-                    ui.add(
-                        TextEdit::singleline(&mut self.shop_item_name)
-                            .hint_text("Item name to buy")
-                            .desired_width(f32::INFINITY),
+                    theme::text_input(
+                        ui,
+                        &mut self.shop_item_name,
+                        "Item name to buy",
+                        f32::INFINITY,
                     );
                 }
                 ui.add_space(5.0);
                 ui.horizontal(|ui| {
                     ui.label("Shop ID");
-                    ui.add(
-                        TextEdit::singleline(&mut self.shop_id)
-                            .hint_text("ID")
-                            .desired_width(68.0),
-                    );
+                    theme::text_input(ui, &mut self.shop_id, "ID", 68.0);
                     ui.add_space(4.0);
                     ui.label("Qty");
-                    ui.add(
-                        TextEdit::singleline(&mut self.buy_qty)
-                            .hint_text("1")
-                            .desired_width(ui.available_width().max(38.0)),
-                    );
+                    let qty_w = ui.available_width().max(38.0);
+                    theme::text_input(ui, &mut self.buy_qty, "1", qty_w);
                 });
                 ui.add_space(5.0);
                 let half = ((ui.available_width() - 5.0) * 0.5).max(60.0);

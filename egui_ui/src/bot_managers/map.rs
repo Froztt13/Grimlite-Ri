@@ -2,7 +2,7 @@
 
 use super::{BotManagerWindow, group_box, non_empty_or, two_columns};
 use crate::theme;
-use egui::{RichText, TextEdit, Ui};
+use egui::{RichText, Ui};
 use grimlite_bot::gbot::{BotCommand, BotConfig};
 
 impl BotManagerWindow {
@@ -33,11 +33,7 @@ impl BotManagerWindow {
                         }
                     });
                 });
-                ui.add(
-                    TextEdit::singleline(&mut self.join_map)
-                        .hint_text("e.g. battleon-99999")
-                        .desired_width(f32::INFINITY),
-                );
+                theme::text_input(ui, &mut self.join_map, "e.g. battleon-99999", f32::INFINITY);
 
                 ui.add_space(4.0);
                 let half = ((ui.available_width() - 6.0) * 0.5).max(70.0);
@@ -45,19 +41,11 @@ impl BotManagerWindow {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     ui.vertical(|ui| {
                         ui.label(RichText::new("Cell").small().weak());
-                        ui.add(
-                            TextEdit::singleline(&mut self.join_cell)
-                                .hint_text("Enter")
-                                .desired_width(half),
-                        );
+                        theme::text_input(ui, &mut self.join_cell, "Enter", half);
                     });
                     ui.vertical(|ui| {
                         ui.label(RichText::new("Pad").small().weak());
-                        ui.add(
-                            TextEdit::singleline(&mut self.join_pad)
-                                .hint_text("Spawn")
-                                .desired_width(half),
-                        );
+                        theme::text_input(ui, &mut self.join_pad, "Spawn", half);
                     });
                 });
 
@@ -120,16 +108,8 @@ impl BotManagerWindow {
                 let half = ((ui.available_width() - 6.0) * 0.5).max(70.0);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
-                    ui.add(
-                        TextEdit::singleline(&mut self.jump_cell)
-                            .hint_text("Cell (e.g. Enter)")
-                            .desired_width(half),
-                    );
-                    ui.add(
-                        TextEdit::singleline(&mut self.jump_pad)
-                            .hint_text("Pad (e.g. Spawn)")
-                            .desired_width(half),
-                    );
+                    theme::text_input(ui, &mut self.jump_cell, "Cell (e.g. Enter)", half);
+                    theme::text_input(ui, &mut self.jump_pad, "Pad (e.g. Spawn)", half);
                 });
                 ui.add_space(5.0);
                 ui.horizontal(|ui| {

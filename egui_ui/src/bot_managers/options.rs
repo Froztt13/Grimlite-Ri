@@ -3,7 +3,7 @@
 
 use super::{BotManagerWindow, group_box, two_columns};
 use crate::theme;
-use egui::{RichText, TextEdit, Ui};
+use egui::{RichText, Ui};
 use grimlite_bot::gbot::BotConfig;
 use grimlite_bot::host::FlashArg;
 use grimlite_bot::options::AQW_SERVERS;
@@ -96,8 +96,7 @@ impl BotManagerWindow {
                             dirty = true;
                         }
 
-                        if ui
-                            .add_sized([24.0, 22.0], egui::Button::new("↻"))
+                        if theme::refresh_icon_button(ui, 22.0)
                             .on_hover_text("Refresh ServerUse boosts from inventory")
                             .clicked()
                         {
@@ -260,12 +259,8 @@ impl BotManagerWindow {
                 ui.horizontal(|ui| {
                     c9 |= crate::theme::checkbox(ui, &mut cfg.follow_check, "Follow").changed();
                     ui.add_enabled_ui(!cfg.follow_check, |ui| {
-                        c9 |= ui
-                            .add(
-                                TextEdit::singleline(&mut cfg.follow_name)
-                                    .hint_text("Player name")
-                                    .desired_width(ui.available_width().max(80.0)),
-                            )
+                        let w = ui.available_width().max(80.0);
+                        c9 |= theme::text_input(ui, &mut cfg.follow_name, "Player name", w)
                             .changed();
                     });
                 });

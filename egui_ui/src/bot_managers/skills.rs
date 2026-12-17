@@ -2,7 +2,7 @@
 
 use super::{BotManagerWindow, group_box, two_columns};
 use crate::theme;
-use egui::{RichText, TextEdit, Ui};
+use egui::{RichText, Ui};
 use grimlite_bot::gbot::{BotCommand, BotConfig, SkillEntry};
 
 impl BotManagerWindow {
@@ -97,10 +97,11 @@ impl BotManagerWindow {
             // Column 2: Skill Command + Specific Skill Set
             group_box(&mut cols[1], "Skill Command", |ui| {
                 ui.label(RichText::new("Target Monster").small().weak());
-                ui.add(
-                    TextEdit::singleline(&mut self.skill_cmd_monster)
-                        .hint_text("Monster (* = random)")
-                        .desired_width(f32::INFINITY),
+                theme::text_input(
+                    ui,
+                    &mut self.skill_cmd_monster,
+                    "Monster (* = random)",
+                    f32::INFINITY,
                 );
                 ui.add_space(3.0);
                 ui.horizontal(|ui| {
@@ -133,10 +134,11 @@ impl BotManagerWindow {
 
             cols[1].add_space(8.0);
             group_box(&mut cols[1], "Skill Set Label", |ui| {
-                ui.add(
-                    TextEdit::singleline(&mut self.skill_set_name)
-                        .hint_text("Skill Set Name (e.g. Boss, Farm)")
-                        .desired_width(f32::INFINITY),
+                theme::text_input(
+                    ui,
+                    &mut self.skill_set_name,
+                    "Skill Set Name (e.g. Boss, Farm)",
+                    f32::INFINITY,
                 );
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {

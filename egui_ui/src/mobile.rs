@@ -146,8 +146,9 @@ impl GrimliteUi {
         }
 
         self.low_resource.show(ctx);
-        if self.show_about {
-            self.show_about_window(ctx);
+        if self.about.open {
+            let icon_tex = self.ensure_app_icon(ctx);
+            self.about.show(ctx, &icon_tex, &self.updater);
         }
         if self.show_bot_manager {
             let mut open = self.show_bot_manager;
@@ -467,14 +468,14 @@ impl GrimliteUi {
                 *rail_collapsed = true;
                 self.mobile_flyout = None;
             }
-            if rail_brand_button(ui, icon_tex_id, self.show_about).clicked() {
+            if rail_brand_button(ui, icon_tex_id, self.about.open).clicked() {
                 self.mobile_flyout = None;
-                self.show_about = !self.show_about;
+                self.about.open = !self.about.open;
             }
         } else {
-            if rail_brand_button(ui, icon_tex_id, self.show_about).clicked() {
+            if rail_brand_button(ui, icon_tex_id, self.about.open).clicked() {
                 self.mobile_flyout = None;
-                self.show_about = !self.show_about;
+                self.about.open = !self.about.open;
             }
             if rail_collapse_button(ui).clicked() {
                 *rail_collapsed = true;

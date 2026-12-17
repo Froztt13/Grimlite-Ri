@@ -2,7 +2,7 @@
 
 use super::{BotManagerWindow, group_box, two_columns};
 use crate::theme;
-use egui::{TextEdit, Ui};
+use egui::Ui;
 use grimlite_bot::gbot::{BotCommand, BotConfig, QuestEntry};
 
 impl BotManagerWindow {
@@ -14,20 +14,13 @@ impl BotManagerWindow {
             group_box(&mut cols[0], "Quest Commands", |ui| {
                 ui.horizontal(|ui| {
                     ui.label("Quest ID");
-                    ui.add(
-                        TextEdit::singleline(&mut self.quest_id)
-                            .hint_text("e.g. 555")
-                            .desired_width(ui.available_width().max(70.0)),
-                    );
+                    let w = ui.available_width().max(70.0);
+                    theme::text_input(ui, &mut self.quest_id, "e.g. 555", w);
                 });
                 ui.add_space(3.0);
                 ui.horizontal(|ui| {
                     ui.label("Reward");
-                    ui.add(
-                        TextEdit::singleline(&mut self.quest_item_id)
-                            .hint_text("-1 = any")
-                            .desired_width(68.0),
-                    );
+                    theme::text_input(ui, &mut self.quest_item_id, "-1 = any", 68.0);
                     ui.add_space(4.0);
                     ui.label("Qty");
                     theme::num_input(ui, &mut self.quest_complete_qty, -1..=999, 44.0)
@@ -67,20 +60,14 @@ impl BotManagerWindow {
             group_box(&mut cols[1], "Auto-Quest List", |ui| {
                 ui.horizontal(|ui| {
                     ui.label("Quest ID");
-                    ui.add(
-                        TextEdit::singleline(&mut self.auto_quest_id)
-                            .hint_text("e.g. 555")
-                            .desired_width(ui.available_width().max(70.0)),
-                    );
+                    let w = ui.available_width().max(70.0);
+                    theme::text_input(ui, &mut self.auto_quest_id, "e.g. 555", w);
                 });
                 ui.add_space(3.0);
                 ui.horizontal(|ui| {
                     ui.label("Reward ID");
-                    ui.add(
-                        TextEdit::singleline(&mut self.auto_quest_item_id)
-                            .hint_text("-1 = any")
-                            .desired_width(ui.available_width().max(70.0)),
-                    );
+                    let w = ui.available_width().max(70.0);
+                    theme::text_input(ui, &mut self.auto_quest_item_id, "-1 = any", w);
                 });
                 ui.add_space(5.0);
                 if theme::primary_button(ui, "+ Add to Quest List", [ui.available_width(), 22.0])

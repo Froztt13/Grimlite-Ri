@@ -15,33 +15,54 @@ use std::ops::RangeInclusive;
 pub struct Palette;
 
 impl Palette {
-    pub const BG_BASE: Color32 = Color32::from_rgb(18, 21, 27);
-    pub const BG_SURFACE: Color32 = Color32::from_rgb(24, 28, 36);
-    pub const BG_INPUT: Color32 = Color32::from_rgb(13, 15, 20);
-    pub const BG_DROPDOWN: Color32 = Color32::from_rgb(38, 44, 58);
-    pub const BG_BUTTON: Color32 = Color32::from_rgb(36, 41, 54);
-    pub const BG_BUTTON_HOVER: Color32 = Color32::from_rgb(46, 53, 69);
-    pub const BG_BUTTON_ACTIVE: Color32 = Color32::from_rgb(29, 34, 44);
+    pub const BG_BASE: Color32 = Color32::from_rgb(16, 19, 25);
+    pub const BG_SURFACE: Color32 = Color32::from_rgb(23, 27, 36);
+    pub const BG_ROW_ALT: Color32 = Color32::from_rgb(31, 36, 48);
+    pub const BG_ELEVATED: Color32 = Color32::from_rgb(28, 33, 44);
+    pub const BG_PILL: Color32 = Color32::from_rgb(18, 22, 30);
+    pub const BG_INPUT: Color32 = Color32::from_rgb(12, 14, 19);
+    pub const BG_DROPDOWN: Color32 = Color32::from_rgb(31, 36, 48);
+    pub const BG_DROPDOWN_HOVER: Color32 = Color32::from_rgb(41, 48, 64);
+    pub const BG_BUTTON: Color32 = Color32::from_rgb(33, 39, 52);
+    pub const BG_BUTTON_HOVER: Color32 = Color32::from_rgb(44, 51, 68);
+    pub const BG_BUTTON_ACTIVE: Color32 = Color32::from_rgb(26, 31, 42);
 
-    pub const BORDER_SUBTLE: Color32 = Color32::from_rgb(38, 44, 56);
-    pub const BORDER_CONTROL: Color32 = Color32::from_rgb(54, 62, 78);
-    pub const BORDER_HOVER: Color32 = Color32::from_rgb(76, 86, 108);
+    pub const BORDER_SUBTLE: Color32 = Color32::from_rgb(38, 45, 59);
+    pub const BORDER_CONTROL: Color32 = Color32::from_rgb(54, 63, 82);
+    pub const BORDER_HOVER: Color32 = Color32::from_rgb(82, 94, 118);
     pub const BORDER_FOCUS: Color32 = Color32::from_rgb(230, 57, 70);
 
     pub const ACCENT_BRAND: Color32 = Color32::from_rgb(230, 57, 70);
-    pub const ACCENT_PRIMARY: Color32 = Color32::from_rgb(162, 38, 49);
-    pub const ACCENT_PRIMARY_HOVER: Color32 = Color32::from_rgb(192, 48, 60);
-    pub const ACCENT_SELECT: Color32 = Color32::from_rgb(112, 30, 40);
+    pub const ACCENT_PRIMARY: Color32 = Color32::from_rgb(168, 38, 50);
+    pub const ACCENT_PRIMARY_HOVER: Color32 = Color32::from_rgb(198, 48, 62);
+    pub const ACCENT_PRIMARY_ACTIVE: Color32 = Color32::from_rgb(138, 30, 40);
+    pub const ACCENT_PRIMARY_BORDER: Color32 = Color32::from_rgb(224, 72, 86);
+    pub const ACCENT_SELECT: Color32 = Color32::from_rgb(104, 28, 38);
+    pub const ACCENT_GLOW: Color32 = Color32::from_rgba_premultiplied(38, 9, 12, 42);
 
     pub const SUCCESS: Color32 = Color32::from_rgb(74, 222, 128);
+    pub const SUCCESS_DIM: Color32 = Color32::from_rgb(52, 184, 108);
     pub const SUCCESS_BG: Color32 = Color32::from_rgb(20, 62, 42);
+    pub const SUCCESS_BG_HOVER: Color32 = Color32::from_rgb(26, 86, 56);
+    pub const SUCCESS_BG_ACTIVE: Color32 = Color32::from_rgb(16, 52, 34);
     pub const WARNING: Color32 = Color32::from_rgb(251, 191, 36);
+    pub const WARNING_BG: Color32 = Color32::from_rgb(120, 76, 14);
+    pub const WARNING_BG_HOVER: Color32 = Color32::from_rgb(154, 98, 18);
     pub const DANGER: Color32 = Color32::from_rgb(248, 113, 113);
-    pub const DANGER_BG: Color32 = Color32::from_rgb(72, 26, 33);
+    pub const DANGER_BG: Color32 = Color32::from_rgb(68, 24, 32);
+    pub const DANGER_BG_HOVER: Color32 = Color32::from_rgb(96, 34, 44);
+    pub const DANGER_BG_ACTIVE: Color32 = Color32::from_rgb(56, 20, 26);
+    pub const DANGER_BORDER: Color32 = Color32::from_rgb(134, 44, 56);
 
-    pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(230, 234, 242);
+    pub const HP_FILL: Color32 = Color32::from_rgb(206, 48, 60);
+    pub const MP_FILL: Color32 = Color32::from_rgb(42, 116, 214);
+    pub const TARGET_FILL: Color32 = Color32::from_rgb(214, 126, 36);
+
+    pub const GLASS_HIGHLIGHT: Color32 = Color32::from_rgba_premultiplied(16, 16, 16, 16);
+
+    pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(232, 236, 244);
     pub const TEXT_MUTED: Color32 = Color32::from_rgb(142, 153, 173);
-    pub const TEXT_TITLE: Color32 = Color32::from_rgb(184, 194, 212);
+    pub const TEXT_TITLE: Color32 = Color32::from_rgb(192, 202, 220);
 }
 
 /// Applies the Grimlite Ri flat dark crimson theme globally to an `egui::Context`.
@@ -82,18 +103,18 @@ pub fn apply(ctx: &Context) {
     visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, Palette::TEXT_PRIMARY);
     visuals.widgets.noninteractive.corner_radius = CornerRadius::same(5);
 
-    // Inactive buttons / controls (flat borderless fill)
+    // Inactive buttons / controls (crisp hairline border)
     visuals.widgets.inactive.bg_fill = Palette::BG_BUTTON;
     visuals.widgets.inactive.weak_bg_fill = Palette::BG_BUTTON;
-    visuals.widgets.inactive.bg_stroke = Stroke::NONE;
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, Palette::BORDER_SUBTLE);
     visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, Palette::TEXT_PRIMARY);
     visuals.widgets.inactive.corner_radius = CornerRadius::same(5);
     visuals.widgets.inactive.expansion = 0.0;
 
-    // Hovered buttons / controls (flat highlight, no border pop)
+    // Hovered buttons / controls (crisp highlight border, no expansion jump)
     visuals.widgets.hovered.bg_fill = Palette::BG_BUTTON_HOVER;
     visuals.widgets.hovered.weak_bg_fill = Palette::BG_BUTTON_HOVER;
-    visuals.widgets.hovered.bg_stroke = Stroke::NONE;
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, Palette::BORDER_HOVER);
     visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, Color32::WHITE);
     visuals.widgets.hovered.corner_radius = CornerRadius::same(5);
     visuals.widgets.hovered.expansion = 0.0;
@@ -117,6 +138,28 @@ pub fn apply(ctx: &Context) {
     ctx.set_theme(egui::Theme::Dark);
     ctx.set_visuals_of(egui::Theme::Dark, visuals.clone());
     ctx.set_visuals_of(egui::Theme::Light, visuals);
+
+    // Slim, auto-hiding floating scrollbars (hidden when idle, visible on hover or scrolling).
+    let scroll = egui::style::ScrollStyle {
+        floating: true,
+        bar_width: 5.0,
+        floating_width: 3.0,
+        floating_allocated_width: 0.0,
+        bar_inner_margin: 3.0,
+        bar_outer_margin: 2.0,
+        handle_min_length: 20.0,
+        foreground_color: true,
+        dormant_background_opacity: 0.0,
+        active_background_opacity: 0.16,
+        interact_background_opacity: 0.38,
+        dormant_handle_opacity: 0.0,
+        active_handle_opacity: 0.55,
+        interact_handle_opacity: 0.78,
+        ..egui::style::ScrollStyle::floating()
+    };
+    ctx.all_styles_mut(|style| {
+        style.spacing.scroll = scroll;
+    });
 }
 
 /// Flat dark window frame with zero inner margin so [`window_header`] sits flush edge-to-edge.
@@ -193,7 +236,7 @@ pub fn window_header_with_extra(
     let accent = accent.unwrap_or(Palette::ACCENT_BRAND);
     let is_collapsed = collapsed.as_deref().copied().unwrap_or(false);
     let resp = egui::Frame::new()
-        .fill(Palette::BG_SURFACE)
+        .fill(Palette::BG_ELEVATED)
         .corner_radius(CornerRadius {
             nw: 7,
             ne: 7,
@@ -206,7 +249,10 @@ pub fn window_header_with_extra(
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 let (bar_rect, _) =
-                    ui.allocate_exact_size(egui::vec2(2.5, 12.0), egui::Sense::hover());
+                    ui.allocate_exact_size(egui::vec2(3.0, 12.0), egui::Sense::hover());
+                let glow = Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 44);
+                ui.painter()
+                    .rect_filled(bar_rect.expand(1.5), CornerRadius::same(2), glow);
                 ui.painter()
                     .rect_filled(bar_rect, CornerRadius::same(1), accent);
 
@@ -305,6 +351,16 @@ pub fn window_header_with_extra(
         })
         .response;
 
+    // Subtle top edge highlight for elevated tactical header depth
+    let top_y = resp.rect.top() + 0.5;
+    ui.painter().line_segment(
+        [
+            egui::pos2(resp.rect.left() + 6.0, top_y),
+            egui::pos2(resp.rect.right() - 6.0, top_y),
+        ],
+        Stroke::new(1.0, Palette::GLASS_HIGHLIGHT),
+    );
+
     if !is_collapsed {
         let y = resp.rect.bottom();
         ui.painter().line_segment(
@@ -329,14 +385,20 @@ pub fn card(ui: &mut Ui, title: &str, add_contents: impl FnOnce(&mut Ui)) {
     let target_inner_w = (ui.available_width() - frame.total_margin().sum().x)
         .floor()
         .max(40.0);
-    frame.show(ui, |ui| {
-            ui.set_width(target_inner_w);
-            ui.set_max_width(target_inner_w);
-            if !title.is_empty() {
-                ui.horizontal(|ui| {
+    let frame_resp = frame.show(ui, |ui| {
+        ui.set_width(target_inner_w);
+        ui.set_max_width(target_inner_w);
+        if !title.is_empty() {
+            let title_row = ui
+                .horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     let (bar_rect, _) =
                         ui.allocate_exact_size(egui::vec2(2.5, 11.0), egui::Sense::hover());
+                    ui.painter().rect_filled(
+                        bar_rect.expand(1.2),
+                        CornerRadius::same(2),
+                        Palette::ACCENT_GLOW,
+                    );
                     ui.painter().rect_filled(
                         bar_rect,
                         CornerRadius::same(1),
@@ -348,11 +410,35 @@ pub fn card(ui: &mut Ui, title: &str, add_contents: impl FnOnce(&mut Ui)) {
                             .strong()
                             .color(Palette::TEXT_TITLE),
                     );
-                });
-                ui.add_space(4.0);
-            }
-            add_contents(ui);
-        });
+                })
+                .response;
+            let div_y = title_row.rect.bottom() + 2.5;
+            ui.painter().line_segment(
+                [
+                    egui::pos2(title_row.rect.left(), div_y),
+                    egui::pos2(title_row.rect.left() + target_inner_w, div_y),
+                ],
+                Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 10)),
+            );
+            ui.add_space(5.0);
+        }
+        add_contents(ui);
+    });
+    let r = frame_resp.response.rect;
+    ui.painter().line_segment(
+        [
+            egui::pos2(r.left() + 6.0, r.top() + 1.0),
+            egui::pos2(r.right() - 6.0, r.top() + 1.0),
+        ],
+        Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 10)),
+    );
+}
+
+/// Canonical height matching a standard `egui::Button` in the current `Ui` style.
+pub fn control_height(ui: &Ui) -> f32 {
+    let text_h = ui.text_style_height(&egui::TextStyle::Button);
+    let pad_y = ui.spacing().button_padding.y;
+    (text_h + 2.0 * pad_y).max(ui.spacing().interact_size.y)
 }
 
 /// Sunken single-line text field with dark inset background and crimson focus outline.
@@ -362,15 +448,63 @@ pub fn text_input(ui: &mut Ui, value: &mut String, hint: &str, width: f32) -> Re
         w.inactive.bg_stroke = Stroke::new(1.0, Palette::BORDER_SUBTLE);
         w.hovered.bg_stroke = Stroke::new(1.0, Palette::BORDER_HOVER);
 
+        let h = control_height(ui);
         let mut edit = TextEdit::singleline(value)
             .background_color(Palette::BG_INPUT)
             .desired_width(width)
-            .min_size(egui::vec2(0.0, 22.0))
+            .min_size(egui::vec2(0.0, h))
+            .margin(Margin::symmetric(6, 1))
             .vertical_align(egui::Align::Center);
         if !hint.is_empty() {
             edit = edit.hint_text(RichText::new(hint).color(Palette::TEXT_MUTED));
         }
         ui.add(edit)
+    })
+    .inner
+}
+
+/// Sunken multi-line text field with dark inset background and crimson focus outline.
+pub fn multiline_input(
+    ui: &mut Ui,
+    value: &mut String,
+    hint: &str,
+    width: f32,
+    rows: usize,
+) -> Response {
+    ui.scope(|ui| {
+        let w = &mut ui.style_mut().visuals.widgets;
+        w.inactive.bg_stroke = Stroke::new(1.0, Palette::BORDER_SUBTLE);
+        w.hovered.bg_stroke = Stroke::new(1.0, Palette::BORDER_HOVER);
+
+        let mut edit = TextEdit::multiline(value)
+            .background_color(Palette::BG_INPUT)
+            .desired_width(width)
+            .desired_rows(rows);
+        if !hint.is_empty() {
+            edit = edit.hint_text(RichText::new(hint).color(Palette::TEXT_MUTED));
+        }
+        ui.add(edit)
+    })
+    .inner
+}
+
+/// Sunken multi-line text field with explicit `[width, height]` dimensions.
+pub fn multiline_input_sized(
+    ui: &mut Ui,
+    value: &mut String,
+    hint: &str,
+    size: [f32; 2],
+) -> Response {
+    ui.scope(|ui| {
+        let w = &mut ui.style_mut().visuals.widgets;
+        w.inactive.bg_stroke = Stroke::new(1.0, Palette::BORDER_SUBTLE);
+        w.hovered.bg_stroke = Stroke::new(1.0, Palette::BORDER_HOVER);
+
+        let mut edit = TextEdit::multiline(value).background_color(Palette::BG_INPUT);
+        if !hint.is_empty() {
+            edit = edit.hint_text(RichText::new(hint).color(Palette::TEXT_MUTED));
+        }
+        ui.add_sized(size, edit)
     })
     .inner
 }
@@ -394,10 +528,8 @@ pub fn num_input<N: Numeric>(
         w.active.bg_fill = Palette::BG_INPUT;
         w.active.bg_stroke = Stroke::new(1.0, Palette::ACCENT_BRAND);
 
-        ui.add_sized(
-            [width, 20.0],
-            DragValue::new(value).range(range),
-        )
+        let h = control_height(ui);
+        ui.add_sized([width, h], DragValue::new(value).range(range))
     })
     .inner
 }
@@ -427,8 +559,8 @@ pub fn dropdown_with_height<R>(
         w.inactive.weak_bg_fill = Palette::BG_DROPDOWN;
         w.inactive.bg_fill = Palette::BG_DROPDOWN;
         w.inactive.bg_stroke = Stroke::new(1.0, Palette::BORDER_CONTROL);
-        w.hovered.weak_bg_fill = Color32::from_rgb(48, 56, 74);
-        w.hovered.bg_fill = Color32::from_rgb(48, 56, 74);
+        w.hovered.weak_bg_fill = Palette::BG_DROPDOWN_HOVER;
+        w.hovered.bg_fill = Palette::BG_DROPDOWN_HOVER;
         w.hovered.bg_stroke = Stroke::new(1.0, Palette::BORDER_HOVER);
         w.open.weak_bg_fill = Palette::BG_DROPDOWN;
         w.open.bg_fill = Palette::BG_DROPDOWN;
@@ -488,9 +620,9 @@ pub fn pause_button(
             Palette::BG_SURFACE
         } else if paused {
             if hovered {
-                Color32::from_rgb(168, 108, 18)
+                Palette::WARNING_BG_HOVER
             } else {
-                Color32::from_rgb(138, 88, 14)
+                Palette::WARNING_BG
             }
         } else if hovered {
             Palette::BG_BUTTON_HOVER
@@ -557,6 +689,19 @@ pub fn pause_button(
     resp.on_hover_text(if paused { "Resume bot" } else { "Pause bot" })
 }
 
+fn apply_primary_button_visuals(ui: &mut Ui) {
+    let w = &mut ui.style_mut().visuals.widgets;
+    w.inactive.weak_bg_fill = Palette::ACCENT_PRIMARY;
+    w.inactive.bg_fill = Palette::ACCENT_PRIMARY;
+    w.inactive.bg_stroke = Stroke::new(1.0, Palette::ACCENT_PRIMARY_BORDER);
+    w.hovered.weak_bg_fill = Palette::ACCENT_PRIMARY_HOVER;
+    w.hovered.bg_fill = Palette::ACCENT_PRIMARY_HOVER;
+    w.hovered.bg_stroke = Stroke::new(1.0, Palette::ACCENT_BRAND);
+    w.active.weak_bg_fill = Palette::ACCENT_PRIMARY_ACTIVE;
+    w.active.bg_fill = Palette::ACCENT_PRIMARY_ACTIVE;
+    w.active.bg_stroke = Stroke::new(1.0, Palette::ACCENT_BRAND);
+}
+
 /// Flat crimson primary action button (explicit size).
 pub fn primary_button(ui: &mut Ui, label: &str, size: [f32; 2]) -> Response {
     primary_button_enabled(ui, true, label, size)
@@ -571,16 +716,7 @@ pub fn primary_button_enabled(
 ) -> Response {
     ui.scope(|ui| {
         if enabled {
-            let w = &mut ui.style_mut().visuals.widgets;
-            w.inactive.weak_bg_fill = Palette::ACCENT_PRIMARY;
-            w.inactive.bg_fill = Palette::ACCENT_PRIMARY;
-            w.inactive.bg_stroke = Stroke::NONE;
-            w.hovered.weak_bg_fill = Palette::ACCENT_PRIMARY_HOVER;
-            w.hovered.bg_fill = Palette::ACCENT_PRIMARY_HOVER;
-            w.hovered.bg_stroke = Stroke::NONE;
-            w.active.weak_bg_fill = Color32::from_rgb(134, 30, 40);
-            w.active.bg_fill = Color32::from_rgb(134, 30, 40);
-            w.active.bg_stroke = Stroke::NONE;
+            apply_primary_button_visuals(ui);
         }
         let text = if enabled {
             RichText::new(label).strong().color(Color32::WHITE)
@@ -595,17 +731,7 @@ pub fn primary_button_enabled(
 /// Flat crimson primary action button (auto-sized).
 pub fn primary_btn(ui: &mut Ui, label: &str) -> Response {
     ui.scope(|ui| {
-        let w = &mut ui.style_mut().visuals.widgets;
-        w.inactive.weak_bg_fill = Palette::ACCENT_PRIMARY;
-        w.inactive.bg_fill = Palette::ACCENT_PRIMARY;
-        w.inactive.bg_stroke = Stroke::NONE;
-        w.hovered.weak_bg_fill = Palette::ACCENT_PRIMARY_HOVER;
-        w.hovered.bg_fill = Palette::ACCENT_PRIMARY_HOVER;
-        w.hovered.bg_stroke = Stroke::NONE;
-        w.active.weak_bg_fill = Color32::from_rgb(134, 30, 40);
-        w.active.bg_fill = Color32::from_rgb(134, 30, 40);
-        w.active.bg_stroke = Stroke::NONE;
-
+        apply_primary_button_visuals(ui);
         ui.button(RichText::new(label).strong().color(Color32::WHITE))
     })
     .inner
@@ -618,13 +744,13 @@ pub fn danger_button(ui: &mut Ui, label: &str, enabled: bool, size: [f32; 2]) ->
             let w = &mut ui.style_mut().visuals.widgets;
             w.inactive.weak_bg_fill = Palette::DANGER_BG;
             w.inactive.bg_fill = Palette::DANGER_BG;
-            w.inactive.bg_stroke = Stroke::NONE;
-            w.hovered.weak_bg_fill = Color32::from_rgb(98, 34, 42);
-            w.hovered.bg_fill = Color32::from_rgb(98, 34, 42);
-            w.hovered.bg_stroke = Stroke::NONE;
-            w.active.weak_bg_fill = Color32::from_rgb(84, 28, 35);
-            w.active.bg_fill = Color32::from_rgb(84, 28, 35);
-            w.active.bg_stroke = Stroke::NONE;
+            w.inactive.bg_stroke = Stroke::new(1.0, Palette::DANGER_BORDER);
+            w.hovered.weak_bg_fill = Palette::DANGER_BG_HOVER;
+            w.hovered.bg_fill = Palette::DANGER_BG_HOVER;
+            w.hovered.bg_stroke = Stroke::new(1.0, Palette::DANGER);
+            w.active.weak_bg_fill = Palette::DANGER_BG_ACTIVE;
+            w.active.bg_fill = Palette::DANGER_BG_ACTIVE;
+            w.active.bg_stroke = Stroke::new(1.0, Palette::DANGER);
         }
         let text = if enabled {
             RichText::new(label).color(Palette::DANGER)
@@ -644,7 +770,7 @@ pub fn segmented_options(
     options: &[&str],
     total_width: f32,
 ) -> Response {
-    let height = 21.0;
+    let height = control_height(ui);
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(total_width, height), egui::Sense::click());
     let count = options.len().max(1);
@@ -662,7 +788,13 @@ pub fn segmented_options(
 
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
-        painter.rect_filled(rect, CornerRadius::same(10), Palette::BORDER_SUBTLE);
+        painter.rect(
+            rect,
+            CornerRadius::same(10),
+            Palette::BG_INPUT,
+            Stroke::new(1.0, Palette::BORDER_SUBTLE),
+            egui::StrokeKind::Inside,
+        );
 
         let seg_w = rect.width() / count as f32;
         let seg_rect = |i: usize| -> egui::Rect {
@@ -675,13 +807,51 @@ pub fn segmented_options(
             egui::Rect::from_min_max(egui::pos2(min_x, rect.min.y), egui::pos2(max_x, rect.max.y))
         };
 
-        let active_rect = seg_rect(*selected).shrink(1.5);
+        // Subtle hover highlight on inactive segment
+        let hovered_idx = response
+            .hovered()
+            .then(|| ui.ctx().pointer_hover_pos())
+            .flatten()
+            .map(|pos| {
+                let rel_x = (pos.x - rect.min.x).clamp(0.0, rect.width() - 0.001);
+                ((rel_x / rect.width().max(1.0)) * count as f32).floor() as usize
+            })
+            .map(|i| i.min(count - 1));
+        if let Some(hi) = hovered_idx
+            && hi != *selected
+        {
+            painter.rect_filled(
+                seg_rect(hi).shrink(2.0),
+                CornerRadius::same(8),
+                Color32::from_rgba_unmultiplied(255, 255, 255, 10),
+            );
+        }
+
+        // Smooth sliding crimson pill
+        let anim_idx = ui.ctx().animate_value_with_time(
+            response.id.with("seg_slide"),
+            *selected as f32,
+            0.12,
+        );
+        let pill_x = rect.min.x + seg_w * anim_idx;
+        let active_rect = egui::Rect::from_min_size(
+            egui::pos2(pill_x, rect.min.y),
+            egui::vec2(seg_w, rect.height()),
+        )
+        .shrink(2.0);
         painter.rect_filled(active_rect, CornerRadius::same(8), Palette::ACCENT_BRAND);
+        let sheen = egui::Rect::from_min_size(
+            active_rect.min,
+            egui::vec2(active_rect.width(), active_rect.height() * 0.45),
+        );
+        painter.rect_filled(sheen, CornerRadius::same(8), Palette::GLASS_HIGHLIGHT);
 
         let font = egui::FontId::proportional(11.5);
         for (i, label) in options.iter().enumerate() {
             let color = if i == *selected {
                 Color32::WHITE
+            } else if hovered_idx == Some(i) {
+                Palette::TEXT_PRIMARY
             } else {
                 Palette::TEXT_MUTED
             };
@@ -1009,7 +1179,7 @@ pub fn list_row(
     let bg = if selected {
         Palette::ACCENT_SELECT
     } else if row_idx % 2 == 1 {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 4)
+        Palette::BG_ROW_ALT
     } else {
         Color32::TRANSPARENT
     };
@@ -1020,7 +1190,7 @@ pub fn list_row(
         ui.painter().rect_filled(
             resp.rect,
             CornerRadius::same(4),
-            Color32::from_rgba_unmultiplied(255, 255, 255, 9),
+            Color32::from_rgba_unmultiplied(255, 255, 255, 16),
         );
     }
     resp
@@ -1061,14 +1231,48 @@ pub fn stat_bar(ui: &mut Ui, label: &str, value: &str, fraction: f32, fill: Colo
     let painter = ui.painter();
     let radius = CornerRadius::same(4);
 
-    // Flat sunken dark track
-    painter.rect_filled(rect, radius, Palette::BG_INPUT);
+    // Sunken dark tactical track with crisp hairline outline
+    painter.rect(
+        rect,
+        radius,
+        Palette::BG_INPUT,
+        Stroke::new(1.0, Palette::BORDER_SUBTLE),
+        egui::StrokeKind::Inside,
+    );
 
-    // Flat filled portion
+    // Filled HUD bar with top specular sheen and bright leading-edge energy tick
     if frac > 0.0 {
-        let fill_w = (rect.width() * frac).max(6.0).min(rect.width());
-        let fill_rect = egui::Rect::from_min_size(rect.min, egui::vec2(fill_w, rect.height()));
-        painter.rect_filled(fill_rect, radius, fill);
+        let inner = rect.shrink(1.0);
+        let fill_w = (inner.width() * frac).max(5.0).min(inner.width());
+        let fill_rect = egui::Rect::from_min_size(inner.min, egui::vec2(fill_w, inner.height()));
+        let fill_r = CornerRadius::same(3);
+        painter.rect_filled(fill_rect, fill_r, fill);
+
+        let sheen_rect = egui::Rect::from_min_size(
+            fill_rect.min,
+            egui::vec2(fill_rect.width(), fill_rect.height() * 0.44),
+        );
+        painter.rect_filled(
+            sheen_rect,
+            CornerRadius {
+                nw: 3,
+                ne: 3,
+                sw: 0,
+                se: 0,
+            },
+            Color32::from_rgba_unmultiplied(255, 255, 255, 28),
+        );
+
+        if frac > 0.03 && frac < 0.99 {
+            let edge_x = fill_rect.right() - 1.0;
+            painter.line_segment(
+                [
+                    egui::pos2(edge_x, fill_rect.top() + 1.0),
+                    egui::pos2(edge_x, fill_rect.bottom() - 1.0),
+                ],
+                Stroke::new(1.5, Color32::from_rgba_unmultiplied(255, 255, 255, 95)),
+            );
+        }
     }
 
     let font = egui::FontId::proportional(11.5);
@@ -1127,12 +1331,22 @@ pub fn player_telemetry(ui: &mut Ui, snap: &grimlite_bot::state::PlayerSnapshot)
                 .color(Color32::WHITE),
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(
-                RichText::new(format!("Lv. {}", snap.level))
-                    .strong()
-                    .size(12.0)
-                    .color(Palette::WARNING),
-            );
+            egui::Frame::new()
+                .fill(Color32::from_rgba_unmultiplied(251, 191, 36, 22))
+                .stroke(Stroke::new(
+                    1.0,
+                    Color32::from_rgba_unmultiplied(251, 191, 36, 90),
+                ))
+                .corner_radius(CornerRadius::same(9))
+                .inner_margin(Margin::symmetric(6, 1))
+                .show(ui, |ui| {
+                    ui.label(
+                        RichText::new(format!("Lv. {}", snap.level))
+                            .strong()
+                            .size(11.0)
+                            .color(Palette::WARNING),
+                    );
+                });
         });
     });
 
@@ -1147,7 +1361,7 @@ pub fn player_telemetry(ui: &mut Ui, snap: &grimlite_bot::state::PlayerSnapshot)
         "HP",
         &format!("{} / {}", snap.hp, snap.max_hp),
         hp_frac,
-        Color32::from_rgb(206, 48, 60),
+        Palette::HP_FILL,
     );
 
     ui.add_space(3.0);
@@ -1161,7 +1375,7 @@ pub fn player_telemetry(ui: &mut Ui, snap: &grimlite_bot::state::PlayerSnapshot)
         "MP",
         &format!("{} / {}", snap.mp, snap.max_mp),
         mp_frac,
-        Color32::from_rgb(38, 108, 206),
+        Palette::MP_FILL,
     );
 
     if !snap.target_name.is_empty() {
@@ -1176,7 +1390,7 @@ pub fn player_telemetry(ui: &mut Ui, snap: &grimlite_bot::state::PlayerSnapshot)
             &snap.target_name,
             &format!("{} / {}", snap.target_hp, snap.target_max_hp),
             t_frac,
-            Color32::from_rgb(208, 122, 34),
+            Palette::TARGET_FILL,
         );
     }
 }
@@ -1260,11 +1474,11 @@ fn toggle_button_impl(
             Palette::BG_BUTTON
         };
         let on_fill = if pressed {
-            Color32::from_rgb(16, 62, 40)
+            Palette::SUCCESS_BG_ACTIVE
         } else if hovered {
-            Color32::from_rgb(26, 94, 60)
+            Palette::SUCCESS_BG_HOVER
         } else {
-            Color32::from_rgb(20, 74, 48)
+            Palette::SUCCESS_BG
         };
 
         let mut fill = mix(off_fill, on_fill, t);
@@ -1276,7 +1490,7 @@ fn toggle_button_impl(
         let on_border = if hovered {
             Palette::SUCCESS
         } else {
-            Color32::from_rgb(52, 184, 108)
+            Palette::SUCCESS_DIM
         };
         let mut border_color = mix(off_border, on_border, t);
 
@@ -1292,6 +1506,15 @@ fn toggle_button_impl(
             Stroke::new(1.0, border_color),
             egui::StrokeKind::Inside,
         );
+        if enabled && !pressed {
+            painter.line_segment(
+                [
+                    egui::pos2(rect.left() + 4.0, rect.top() + 1.0),
+                    egui::pos2(rect.right() - 4.0, rect.top() + 1.0),
+                ],
+                Stroke::new(1.0, Palette::GLASS_HIGHLIGHT),
+            );
+        }
 
         // Center [dot + gap + label] horizontally inside the button
         let total_w = content_w.min(rect.width() - 8.0);
@@ -1299,11 +1522,11 @@ fn toggle_button_impl(
         let dot_center = egui::pos2(start_x + dot_r, rect.center().y);
 
         // Subtle emerald halo around the status icon when active
-        if !play_stop_icon && t > 0.05 && enabled {
+        if t > 0.05 && enabled {
             painter.circle_filled(
                 dot_center,
-                dot_r + 2.4,
-                Color32::from_rgba_unmultiplied(74, 222, 128, (55.0 * t) as u8),
+                dot_r + 2.6,
+                Color32::from_rgba_unmultiplied(74, 222, 128, (58.0 * t) as u8),
             );
         }
 
@@ -1564,6 +1787,562 @@ pub fn confirm_dialog(
     action
 }
 
+/// Paints a crisp status indicator dot with an optional soft radial halo.
+pub fn status_dot(ui: &mut Ui, color: Color32, glow: bool) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter();
+        if glow {
+            p.circle_filled(
+                rect.center(),
+                4.6,
+                Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 64),
+            );
+        }
+        p.circle_filled(rect.center(), 3.0, color);
+    }
+    resp
+}
+
+/// Compact sunken capsule container for grouping related navbar / toolbar quick-actions tightly.
+pub fn toolbar_group(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) -> Response {
+    egui::Frame::new()
+        .fill(Palette::BG_PILL)
+        .stroke(Stroke::new(1.0, Palette::BORDER_SUBTLE))
+        .corner_radius(CornerRadius::same(6))
+        .inner_margin(Margin::symmetric(3, 2))
+        .show(ui, |ui| {
+            ui.horizontal_centered(|ui| {
+                ui.spacing_mut().item_spacing.x = 3.0;
+                add_contents(ui);
+            });
+        })
+        .response
+}
+
+/// Compact stylized brand badge for the top navbar (`[● Grimlite Ri]`).
+pub fn nav_brand_badge(ui: &mut Ui, title: &str) -> Response {
+    let font = egui::FontId::proportional(12.5);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(title.to_owned(), font, Palette::ACCENT_BRAND);
+    let dot_r = 3.2_f32;
+    let gap = 5.5_f32;
+    let pad_x = 7.0_f32;
+    let desired = egui::vec2((pad_x * 2.0 + dot_r * 2.0 + gap + galley.size().x).ceil(), 22.0);
+    let (rect, resp) = ui.allocate_exact_size(desired, egui::Sense::click());
+
+    if ui.is_rect_visible(rect) {
+        let hovered = resp.hovered();
+        let p = ui.painter();
+        if hovered {
+            p.rect(
+                rect,
+                CornerRadius::same(5),
+                Color32::from_rgba_unmultiplied(230, 57, 70, 22),
+                Stroke::new(1.0, Color32::from_rgba_unmultiplied(230, 57, 70, 95)),
+                egui::StrokeKind::Inside,
+            );
+        }
+        let dot_c = egui::pos2(rect.left() + pad_x + dot_r, rect.center().y);
+        p.circle_filled(dot_c, dot_r + 2.2, Palette::ACCENT_GLOW);
+        p.circle_filled(dot_c, dot_r, Palette::ACCENT_BRAND);
+
+        let text_pos = egui::pos2(
+            dot_c.x + dot_r + gap,
+            rect.center().y - galley.size().y * 0.5,
+        );
+        let text_col = if hovered {
+            Color32::from_rgb(255, 92, 104)
+        } else {
+            Palette::ACCENT_BRAND
+        };
+        p.galley(text_pos, galley, text_col);
+    }
+
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Compact navbar link item with subtle hover pill and bottom crimson indicator when active.
+pub fn nav_item(ui: &mut Ui, selected: bool, label: &str) -> Response {
+    let font = egui::FontId::proportional(12.0);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font, Palette::TEXT_PRIMARY);
+    let pad_x = 7.0_f32;
+    let desired = egui::vec2((galley.size().x + pad_x * 2.0).ceil(), 22.0);
+    let (rect, resp) = ui.allocate_exact_size(desired, egui::Sense::click());
+
+    if ui.is_rect_visible(rect) {
+        let hovered = resp.hovered();
+        let p = ui.painter();
+
+        let bg = if selected {
+            Color32::from_rgba_unmultiplied(230, 57, 70, 26)
+        } else if hovered {
+            Color32::from_rgba_unmultiplied(255, 255, 255, 11)
+        } else {
+            Color32::TRANSPARENT
+        };
+        if bg != Color32::TRANSPARENT {
+            p.rect_filled(rect, CornerRadius::same(4), bg);
+        }
+
+        if selected {
+            let bar = egui::Rect::from_min_max(
+                egui::pos2(rect.left() + 5.0, rect.bottom() - 2.0),
+                egui::pos2(rect.right() - 5.0, rect.bottom()),
+            );
+            p.rect_filled(bar, CornerRadius::same(1), Palette::ACCENT_BRAND);
+        }
+
+        let text_col = if selected || hovered {
+            Color32::WHITE
+        } else {
+            Palette::TEXT_TITLE
+        };
+        let text_pos = egui::pos2(
+            rect.center().x - galley.size().x * 0.5,
+            rect.center().y - galley.size().y * 0.5,
+        );
+        p.galley(text_pos, galley, text_col);
+    }
+
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Compact split pill for Maid (`[● | Maid]`):
+/// left segment toggles Maid running state; right segment toggles the Maid window.
+/// Returns `(toggled_running, clicked_window)`.
+pub fn maid_split_pill(ui: &mut Ui, running: bool, window_open: bool) -> (bool, bool) {
+    let mut toggled = false;
+    let mut open_clicked = false;
+
+    let border = if running {
+        Palette::SUCCESS_DIM
+    } else if window_open {
+        Palette::ACCENT_PRIMARY_BORDER
+    } else {
+        Palette::BORDER_SUBTLE
+    };
+    let fill = if running {
+        Palette::SUCCESS_BG
+    } else if window_open {
+        Color32::from_rgba_unmultiplied(230, 57, 70, 22)
+    } else {
+        Palette::BG_PILL
+    };
+
+    egui::Frame::new()
+        .fill(fill)
+        .stroke(Stroke::new(1.0, border))
+        .corner_radius(CornerRadius::same(5))
+        .inner_margin(Margin::symmetric(2, 1))
+        .show(ui, |ui| {
+            ui.horizontal_centered(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+
+                // Left toggle segment (status dot)
+                let (dot_rect, dot_resp) =
+                    ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::click());
+                if ui.is_rect_visible(dot_rect) {
+                    let p = ui.painter();
+                    if dot_resp.hovered() {
+                        p.rect_filled(
+                            dot_rect,
+                            CornerRadius::same(3),
+                            Color32::from_rgba_unmultiplied(255, 255, 255, 14),
+                        );
+                    }
+                    let c = dot_rect.center();
+                    if running {
+                        p.circle_filled(
+                            c,
+                            5.2,
+                            Color32::from_rgba_unmultiplied(74, 222, 128, 65),
+                        );
+                        p.circle_filled(c, 3.2, Palette::SUCCESS);
+                    } else {
+                        let col = if dot_resp.hovered() {
+                            Palette::ACCENT_BRAND
+                        } else {
+                            Palette::TEXT_MUTED
+                        };
+                        p.circle_filled(c, 3.0, col);
+                    }
+                }
+                if dot_resp
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text(if running { "Stop Maid" } else { "Start Maid" })
+                    .clicked()
+                {
+                    toggled = true;
+                }
+
+                // Hairline divider between toggle and window label
+                let (div_rect, _) =
+                    ui.allocate_exact_size(egui::vec2(3.0, 14.0), egui::Sense::hover());
+                ui.painter().line_segment(
+                    [
+                        egui::pos2(div_rect.center().x, div_rect.top() + 2.0),
+                        egui::pos2(div_rect.center().x, div_rect.bottom() - 2.0),
+                    ],
+                    Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 24)),
+                );
+
+                // Right label segment (opens Maid window)
+                let font = egui::FontId::proportional(11.5);
+                let galley = ui
+                    .painter()
+                    .layout_no_wrap("Maid".to_owned(), font, Color32::WHITE);
+                let (lbl_rect, lbl_resp) = ui.allocate_exact_size(
+                    egui::vec2((galley.size().x + 10.0).ceil(), 18.0),
+                    egui::Sense::click(),
+                );
+                if ui.is_rect_visible(lbl_rect) {
+                    let p = ui.painter();
+                    if lbl_resp.hovered() {
+                        p.rect_filled(
+                            lbl_rect,
+                            CornerRadius::same(3),
+                            Color32::from_rgba_unmultiplied(255, 255, 255, 14),
+                        );
+                    }
+                    let col = if running {
+                        Color32::from_rgb(228, 252, 236)
+                    } else if window_open || lbl_resp.hovered() {
+                        Color32::WHITE
+                    } else {
+                        Palette::TEXT_PRIMARY
+                    };
+                    p.galley(
+                        egui::pos2(
+                            lbl_rect.center().x - galley.size().x * 0.5,
+                            lbl_rect.center().y - galley.size().y * 0.5,
+                        ),
+                        galley,
+                        col,
+                    );
+                }
+                if lbl_resp
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text("Open Maid Remake window")
+                    .clicked()
+                {
+                    open_clicked = true;
+                }
+            });
+        });
+
+    (toggled, open_clicked)
+}
+
+/// Ultra-compact animated toggle pill designed for dense game-bot toolbars (navbar quick actions).
+pub fn compact_toggle_pill(
+    ui: &mut Ui,
+    active: bool,
+    enabled: bool,
+    label_off: &str,
+    label_on: &str,
+    play_stop_icon: bool,
+    height: f32,
+) -> Response {
+    let label = if active { label_on } else { label_off };
+    let font = egui::FontId::proportional(11.5);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font, Color32::WHITE);
+
+    let icon_r = 2.9_f32;
+    let icon_gap = 5.0_f32;
+    let pad_x = 7.0_f32;
+    let content_w = icon_r * 2.0 + icon_gap + galley.size().x;
+    let desired = egui::vec2((content_w + pad_x * 2.0).ceil(), height);
+
+    let sense = if enabled {
+        egui::Sense::click()
+    } else {
+        egui::Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(desired, sense);
+
+    if ui.is_rect_visible(rect) {
+        let hovered = enabled && response.hovered();
+        let pressed = enabled && response.is_pointer_button_down_on();
+        let t = ui.ctx().animate_bool_responsive(response.id, active);
+        let painter = ui.painter();
+
+        let mix = |a: Color32, b: Color32, f: f32| {
+            let lerp = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * f).round() as u8;
+            Color32::from_rgb(lerp(a.r(), b.r()), lerp(a.g(), b.g()), lerp(a.b(), b.b()))
+        };
+
+        let off_fill = if pressed {
+            Palette::BG_BUTTON_ACTIVE
+        } else if hovered {
+            Palette::BG_BUTTON_HOVER
+        } else {
+            Palette::BG_BUTTON
+        };
+        let on_fill = if pressed {
+            Palette::SUCCESS_BG_ACTIVE
+        } else if hovered {
+            Palette::SUCCESS_BG_HOVER
+        } else {
+            Palette::SUCCESS_BG
+        };
+
+        let mut fill = mix(off_fill, on_fill, t);
+        let off_border = if hovered {
+            Palette::BORDER_HOVER
+        } else {
+            Palette::BORDER_SUBTLE
+        };
+        let on_border = if hovered {
+            Palette::SUCCESS
+        } else {
+            Palette::SUCCESS_DIM
+        };
+        let mut border = mix(off_border, on_border, t);
+        if !enabled {
+            fill = fill.gamma_multiply(0.55);
+            border = border.gamma_multiply(0.45);
+        }
+
+        painter.rect(
+            rect,
+            CornerRadius::same(4),
+            fill,
+            Stroke::new(1.0, border),
+            egui::StrokeKind::Inside,
+        );
+        if enabled && !pressed {
+            painter.line_segment(
+                [
+                    egui::pos2(rect.left() + 3.0, rect.top() + 1.0),
+                    egui::pos2(rect.right() - 3.0, rect.top() + 1.0),
+                ],
+                Stroke::new(1.0, Palette::GLASS_HIGHLIGHT),
+            );
+        }
+
+        let start_x = rect.center().x - content_w * 0.5;
+        let icon_c = egui::pos2(start_x + icon_r, rect.center().y);
+
+        if t > 0.05 && enabled {
+            painter.circle_filled(
+                icon_c,
+                icon_r + 2.2,
+                Color32::from_rgba_unmultiplied(74, 222, 128, (55.0 * t) as u8),
+            );
+        }
+
+        let off_icon = if hovered {
+            Palette::ACCENT_BRAND
+        } else if play_stop_icon {
+            Palette::TEXT_PRIMARY
+        } else {
+            Palette::TEXT_MUTED
+        };
+        let mut icon_col = mix(off_icon, Palette::SUCCESS, t);
+        if !enabled {
+            icon_col = icon_col.gamma_multiply(0.45);
+        }
+
+        if play_stop_icon {
+            if active {
+                painter.rect_filled(
+                    egui::Rect::from_center_size(icon_c, egui::vec2(6.0, 6.0)),
+                    CornerRadius::same(1),
+                    icon_col,
+                );
+            } else {
+                let pts = vec![
+                    egui::pos2(icon_c.x - 2.4, icon_c.y - 3.6),
+                    egui::pos2(icon_c.x + 3.6, icon_c.y),
+                    egui::pos2(icon_c.x - 2.4, icon_c.y + 3.6),
+                ];
+                painter.add(egui::Shape::convex_polygon(pts, icon_col, Stroke::NONE));
+            }
+        } else {
+            painter.circle_filled(icon_c, icon_r, icon_col);
+        }
+
+        let text_col = if !enabled {
+            Palette::TEXT_MUTED.gamma_multiply(0.65)
+        } else if active {
+            Color32::from_rgb(228, 252, 236)
+        } else if hovered {
+            Color32::WHITE
+        } else {
+            Palette::TEXT_PRIMARY
+        };
+        let text_pos = egui::pos2(
+            icon_c.x + icon_r + icon_gap,
+            rect.center().y - galley.size().y * 0.5,
+        );
+        painter.galley(text_pos, galley, text_col);
+    }
+
+    if enabled {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
+    }
+}
+
+/// Compact toolbar action button with crisp border and subtle top highlight matching `toolbar_group` height.
+pub fn toolbar_action_button(ui: &mut Ui, label: &str, height: f32) -> Response {
+    let font = egui::FontId::proportional(11.5);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font, Palette::TEXT_PRIMARY);
+    let desired = egui::vec2((galley.size().x + 14.0).ceil().max(42.0), height);
+    let (rect, resp) = ui.allocate_exact_size(desired, egui::Sense::click());
+
+    if ui.is_rect_visible(rect) {
+        let hovered = resp.hovered();
+        let pressed = resp.is_pointer_button_down_on();
+        let p = ui.painter();
+
+        let bg = if pressed {
+            Palette::BG_BUTTON_ACTIVE
+        } else if hovered {
+            Palette::BG_BUTTON_HOVER
+        } else {
+            Palette::BG_BUTTON
+        };
+        let border = if pressed {
+            Palette::ACCENT_BRAND
+        } else if hovered {
+            Palette::BORDER_HOVER
+        } else {
+            Palette::BORDER_CONTROL
+        };
+
+        p.rect(
+            rect,
+            CornerRadius::same(4),
+            bg,
+            Stroke::new(1.0, border),
+            egui::StrokeKind::Inside,
+        );
+        if !pressed {
+            p.line_segment(
+                [
+                    egui::pos2(rect.left() + 3.0, rect.top() + 1.0),
+                    egui::pos2(rect.right() - 3.0, rect.top() + 1.0),
+                ],
+                Stroke::new(1.0, Palette::GLASS_HIGHLIGHT),
+            );
+        }
+
+        let text_col = if hovered || pressed {
+            Color32::WHITE
+        } else {
+            Palette::TEXT_PRIMARY
+        };
+        p.galley(
+            egui::pos2(
+                rect.center().x - galley.size().x * 0.5,
+                rect.center().y - galley.size().y * 0.5,
+            ),
+            galley,
+            text_col,
+        );
+    }
+
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Compact vector refresh / sync icon button (replaces plain `"x"` quick-jump sync button).
+pub fn refresh_icon_button(ui: &mut Ui, size: f32) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::click());
+
+    if ui.is_rect_visible(rect) {
+        let hovered = resp.hovered();
+        let pressed = resp.is_pointer_button_down_on();
+        let p = ui.painter();
+
+        let bg = if pressed {
+            Palette::BG_BUTTON_ACTIVE
+        } else if hovered {
+            Palette::BG_BUTTON_HOVER
+        } else {
+            Palette::BG_BUTTON
+        };
+        let border = if pressed {
+            Palette::ACCENT_BRAND
+        } else if hovered {
+            Palette::BORDER_HOVER
+        } else {
+            Palette::BORDER_SUBTLE
+        };
+
+        p.rect(
+            rect,
+            CornerRadius::same(4),
+            bg,
+            Stroke::new(1.0, border),
+            egui::StrokeKind::Inside,
+        );
+
+        let icon_col = if pressed {
+            Palette::ACCENT_BRAND
+        } else if hovered {
+            Color32::WHITE
+        } else {
+            Palette::TEXT_TITLE
+        };
+        let c = rect.center();
+        let r = (size * 0.25).clamp(3.8, 5.4);
+        let stroke = Stroke::new(1.4, icon_col);
+        let arm = (r * 0.62).clamp(2.4, 3.4);
+
+        // Two counter-clockwise curved arrows (top-left & bottom-right tips)
+        let segments = 10;
+        let top_start = -0.15_f32;
+        let top_end = -2.42_f32;
+        let top_pts: Vec<egui::Pos2> = (0..=segments)
+            .map(|i| {
+                let a = top_start + (top_end - top_start) * (i as f32 / segments as f32);
+                egui::pos2(c.x + r * a.cos(), c.y + r * a.sin())
+            })
+            .collect();
+        p.add(egui::Shape::line(top_pts, stroke));
+        let top_tip = egui::pos2(c.x + r * top_end.cos(), c.y + r * top_end.sin());
+        p.add(egui::Shape::line(
+            vec![
+                top_tip + egui::vec2(0.0, -arm),
+                top_tip,
+                top_tip + egui::vec2(arm, 0.0),
+            ],
+            stroke,
+        ));
+
+        let bot_start = std::f32::consts::PI - 0.15_f32;
+        let bot_end = std::f32::consts::PI - 2.42_f32;
+        let bot_pts: Vec<egui::Pos2> = (0..=segments)
+            .map(|i| {
+                let a = bot_start + (bot_end - bot_start) * (i as f32 / segments as f32);
+                egui::pos2(c.x + r * a.cos(), c.y + r * a.sin())
+            })
+            .collect();
+        p.add(egui::Shape::line(bot_pts, stroke));
+        let bot_tip = egui::pos2(c.x + r * bot_end.cos(), c.y + r * bot_end.sin());
+        p.add(egui::Shape::line(
+            vec![
+                bot_tip + egui::vec2(-arm, 0.0),
+                bot_tip,
+                bot_tip + egui::vec2(0.0, arm),
+            ],
+            stroke,
+        ));
+    }
+
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1766,5 +2545,143 @@ mod tests {
             modifiers: egui::Modifiers::NONE,
         }]);
         assert_eq!(dropped, Some(ReorderEvent { from: 0, to: 2 }));
+    }
+
+    #[test]
+    fn compact_toolbar_primitives_render_within_compact_bounds() {
+        let ctx = Context::default();
+        apply(&ctx);
+        let mut group_rect = None;
+        let mut pill_rect = None;
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(900.0, 200.0),
+            )),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            egui::Panel::top("test_compact_nav").show(ui, |ui| {
+                ui.horizontal_centered(|ui| {
+                    let _ = nav_brand_badge(ui, "Grimlite Ri");
+                    let _ = nav_item(ui, true, "Bot");
+                    let _ = maid_split_pill(ui, true, false);
+                    group_rect = Some(
+                        toolbar_group(ui, |ui| {
+                            pill_rect = Some(
+                                compact_toggle_pill(ui, true, true, "Bot", "Botting", true, 20.0)
+                                    .rect,
+                            );
+                            let _ = compact_toggle_pill(
+                                ui,
+                                false,
+                                true,
+                                "Auto Atk",
+                                "Auto Atk",
+                                false,
+                                20.0,
+                            );
+                            let _ = refresh_icon_button(ui, 20.0);
+                        })
+                        .rect,
+                    );
+                    let _ = toolbar_action_button(ui, "Bank", 24.0);
+                });
+            });
+        });
+        out.textures_delta.clear();
+
+        let gr = group_rect.expect("toolbar_group should render");
+        let pr = pill_rect.expect("compact_toggle_pill should render");
+        assert!(
+            gr.height() <= 28.0 && gr.width() <= 210.0,
+            "toolbar group should remain compact, got {}x{}",
+            gr.width(),
+            gr.height()
+        );
+        assert!(
+            (pr.height() - 20.0).abs() < 0.5,
+            "compact_toggle_pill should honor explicit height, got {}",
+            pr.height()
+        );
+    }
+
+    #[test]
+    fn text_input_and_segmented_switch_match_button_height() {
+        let ctx = Context::default();
+        apply(&ctx);
+        let mut btn_h = 0.0_f32;
+        let mut input_h = 0.0_f32;
+        let mut seg_h = 0.0_f32;
+        let mut val = String::from("test");
+        let mut flag = false;
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(600.0, 200.0),
+            )),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    btn_h = ui.button("Clear").rect.height();
+                    input_h = text_input(ui, &mut val, "Hint", 120.0).rect.height();
+                    seg_h = segmented_switch(ui, &mut flag, "A", "B", 100.0).rect.height();
+                });
+            });
+        });
+        out.textures_delta.clear();
+
+        assert!(
+            (input_h - btn_h).abs() <= 1.0,
+            "text_input height ({input_h}) should match button height ({btn_h})"
+        );
+        assert!(
+            (seg_h - btn_h).abs() <= 0.5,
+            "segmented_switch height ({seg_h}) should match button height ({btn_h})"
+        );
+    }
+
+    #[test]
+    fn toolbar_group_shrink_wraps_inside_rtl_parent() {
+        let ctx = Context::default();
+        apply(&ctx);
+        let mut cell_x = 0.0_f32;
+        let mut refresh_x = 0.0_f32;
+        let mut group_w = 0.0_f32;
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800.0, 100.0),
+            )),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            egui::Panel::top("test_rtl_group").show(ui, |ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let _ = toolbar_action_button(ui, "Bank", 24.0);
+                    group_w = toolbar_group(ui, |ui| {
+                        refresh_x = refresh_icon_button(ui, 20.0).rect.left();
+                        cell_x = dropdown(ui, "test_cell", "r11", 76.0, |_| {})
+                            .response
+                            .rect
+                            .left();
+                    })
+                    .rect
+                    .width();
+                });
+            });
+        });
+        out.textures_delta.clear();
+
+        assert!(
+            refresh_x > cell_x,
+            "refresh icon ({refresh_x}) must be to the right of cell dropdown ({cell_x})"
+        );
+        assert!(
+            group_w < 160.0,
+            "toolbar_group should shrink-wrap its children, got width {group_w}"
+        );
     }
 }
