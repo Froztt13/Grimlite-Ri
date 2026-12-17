@@ -78,8 +78,7 @@ impl MaidWindow {
         if !self.bot.maid.is_running() {
             return;
         }
-        let cfg = self.bot.maid.config();
-        if !cfg.global_hotkey {
+        if !self.bot.maid.global_hotkey_enabled() {
             return;
         }
         let root_wants_kb = ctx.egui_wants_keyboard_input();

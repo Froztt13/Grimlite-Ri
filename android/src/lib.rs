@@ -1196,6 +1196,10 @@ mod runtime {
         jni_call_string_method(app, jni::jni_str!("copyText"), "copyText", text);
     }
 
+    fn jni_install_apk(app: &AndroidApp, apk_path: &str) {
+        jni_call_string_method(app, jni::jni_str!("installApk"), "installApk", apk_path);
+    }
+
     fn summarize_botting_status(tabs: &[AndroidTab]) -> (bool, String, String) {
         let mut lines: Vec<String> = Vec::new();
         for tab in tabs {
@@ -3247,6 +3251,16 @@ mod runtime {
             .internal_data_path()
             .unwrap_or_else(|| PathBuf::from("/data/local/tmp/grimlite-ri"));
         grimlite_bot::options::set_cache_dir(data_dir.join("cache"));
+        {
+            let update_app = app.clone();
+            grimlite_bot::updater::set_apk_install_hook(move |apk_path| {
+                let path_str = apk_path
+                    .to_str()
+                    .ok_or_else(|| "Invalid UTF-8 path for downloaded APK".to_string())?;
+                jni_install_apk(&update_app, path_str);
+                Ok(())
+            });
+        }
         let swf_path = ensure_host_swf(&data_dir);
         let swf_url = Url::from_file_path(&swf_path).expect("host swf file url");
 
@@ -3526,6 +3540,25 @@ pub extern "C" fn Java_com_grimlite_ri_MainActivity_nativeSetSafeLeftInset(
 ) {
     runtime::SAFE_LEFT_PX.store(left_px.max(0), std::sync::atomic::Ordering::Relaxed);
     runtime::send_global_engine_msg(runtime::EngineMsg::SafeLeftInset(left_px));
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_com_grimlite_ri_MainActivity_nativeOnUpdateInstallResult<'local>(
+    mut unowned_env: jni::EnvUnowned<'local>,
+    _class: jni::objects::JClass<'local>,
+    success: jni::sys::jboolean,
+    error_message: jni::objects::JString<'local>,
+) {
+    let resolved = unowned_env
+        .with_env(|env| -> jni::errors::Result<Option<String>> {
+            if error_message.is_null() {
+                return Ok(None);
+            }
+            Ok(Some(error_message.try_to_string(env)?))
+        })
+        .resolve::<jni::errors::LogErrorAndDefault>();
+    grimlite_bot::updater::report_external_install_result(success, resolved);
 }
 
 #[cfg(target_os = "android")]

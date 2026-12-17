@@ -2,6 +2,7 @@
 //! and `PartyChatHandler.cs`.
 
 use crate::Bot;
+use crate::capture::MessageInfo;
 use crate::host::FlashArg;
 use serde_json::Value;
 use std::sync::Arc;
@@ -9,11 +10,11 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 /// Auto-accepts incoming party invitations (`{"t":"xt","b":{"o":{"cmd":"pi","pid":...}}}`).
-pub fn handle_party_invitation(bot: &Arc<Bot>, raw: &str) {
-    if !raw.contains("\"pi\"") {
+pub fn handle_party_invitation(bot: &Arc<Bot>, message: &MessageInfo) {
+    if !message.content.contains("\"pi\"") {
         return;
     }
-    let Ok(json) = serde_json::from_str::<Value>(raw) else {
+    let Some(json) = message.parsed_json() else {
         return;
     };
     let Some(obj) = json.pointer("/b/o") else {

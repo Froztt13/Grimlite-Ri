@@ -469,12 +469,12 @@ pub fn cast_smart_skill(
     store: &SmartCombatStore,
 ) -> bool {
     match flash.call_json::<CombatState>("getCombatState", &[]) {
-        Ok(state) => {
-            let profile = store.find_profile(&state.class_name);
-            let chosen = {
+        Ok(mut state) => {
+            state.normalize_auras();
+            let chosen = store.with_profile(&state.class_name, |profile| {
                 let mut guard = smart.lock();
-                guard.choose_skill_with(&state, profile.as_ref())
-            };
+                guard.choose_skill_with(&state, profile)
+            });
             if let Some(idx) = chosen {
                 let idx_str = idx.to_string();
                 let fn_name = skill_call_name(&idx_str, false);
@@ -620,6 +620,34 @@ mod tests {
         assert!(!s_k_low.can_use_skill(3));
         let s_k_five = with_self_aura(ready_state("Kathool Adept"), "Feeding", 5);
         assert_eq!(smart.choose_skill(&s_k_five), Some(3));
+    }
+
+    #[test]
+    fn timekeeper_keeps_compress_time_and_holds_nuke_until_four_rifts() {
+        let mut smart = SmartCombatState::default();
+
+        // Compress Time is down -> priority override casts Skill 3 (index 2)
+        let s_no_buff = ready_state("TimeKeeper");
+        assert_eq!(smart.choose_skill(&s_no_buff), Some(2));
+
+        // Alias match + buff active (Compress Time > 0) -> Skill 3 is skipped by its guard
+        let s_active = with_self_aura(ready_state("TimeKiller"), "Compress Time", 10);
+        assert!(!s_active.can_use_skill(2));
+
+        // Buff active, Temporal Rift < 4 -> Skill 4 (index 3) is guarded, rotation skips it
+        let s_low = with_self_aura(ready_state("TimeKiller"), "Compress Time", 1);
+        assert!(!s_low.can_use_skill(3));
+        assert_ne!(smart.choose_skill(&s_low), Some(3));
+
+        // Temporal Rift >= 4 -> guard lifts and Skill 4 can fire
+        let mut s_ready = with_self_aura(
+            with_self_aura(ready_state("TimeKeeper"), "Compress Time", 1),
+            "Temporal Rift",
+            4,
+        );
+        assert!(s_ready.can_use_skill(3));
+        s_ready.ready = vec![false, false, false, true, true, false];
+        assert_eq!(smart.choose_skill(&s_ready), Some(3));
     }
 
     #[test]

@@ -30,11 +30,11 @@ impl SpecialPacketHandler for GramielHandler {
         if outbound {
             return;
         }
-        let Some(anims) = extract_combat_anims(&message.content) else {
+        let Some(anims) = extract_combat_anims(message) else {
             return;
         };
 
-        for anim in &anims {
+        for anim in anims {
             let Some(msg) = anim.get("msg").and_then(Value::as_str) else {
                 continue;
             };

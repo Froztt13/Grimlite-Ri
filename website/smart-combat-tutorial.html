@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Smart Combat Config Tutorial (TimeKeeper) — Grimlite Ri</title>
+  <meta name="description" content="Step-by-step tutorial: build your first Smart Combat Auto Attack Combo config in Grimlite Ri using the TimeKeeper class as an example, with an animated demo and the JSON config." />
+  <link rel="icon" type="image/png" href="assets/img/grimlite-icon.png" />
+  <link rel="stylesheet" href="assets/css/style.css" />
+</head>
+<body>
+  <div id="reading-progress"></div>
+
+  <header class="site-header">
+    <div class="container nav">
+      <a class="brand" href="index.html" aria-label="Grimlite Ri">
+        <img src="assets/img/grimlite-icon.png" alt="Grimlite Ri icon" />
+        <span>Grimlite <b>Ri</b></span>
+        <span class="ver">v0.5.3</span>
+      </a>
+      <button class="nav-toggle" aria-label="Menu" aria-expanded="false">
+        <span></span><span></span><span></span>
+      </button>
+      <nav class="nav-links">
+        <a href="index.html">Home</a>
+        <a href="docs.html">Docs</a>
+        <a href="smart-combat-tutorial.html">Tutorial</a>
+        <a href="downloads.html">Download Bots</a>
+        <a href="https://github.com/Froztt13/Grimlite-Ri" target="_blank" rel="noopener">GitHub</a>
+        <a class="nav-cta" href="downloads.html">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          Download
+        </a>
+      </nav>
+    </div>
+  </header>
+
+  <section class="docs-hero">
+    <div class="container">
+      <div class="badge"><span class="dot"></span> Smart Combat Tutorial · TimeKeeper</div>
+      <h1>Build your first <span style="color:var(--accent-brand)">Smart Combat</span> config</h1>
+      <p>Auto Attack Combo is one of Grimlite Ri's favorite features: Smart Combat chooses the right skill for your class on every combat tick. This standalone tutorial walks you through creating the built-in <strong>TimeKeeper</strong> profile from scratch — no JSON editing required.</p>
+      <div class="hero-actions" style="margin-top:18px">
+        <a class="btn btn-primary" href="#steps">Start the tutorial</a>
+        <a class="btn btn-outline" href="#animated-demo">See the animated demo</a>
+        <a class="btn btn-outline" href="docs.html#auto-attack-combo">Smart Combat reference</a>
+      </div>
+    </div>
+  </section>
+
+  <div class="container docs-layout">
+    <aside class="docs-sidebar" aria-label="Table of contents">
+      <div class="sidebar-group">
+        <div class="sidebar-title">Tutorial</div>
+        <nav class="sidebar-nav">
+          <a href="#goal">01 · What the combo does</a>
+          <a href="#animated-demo">02 · Animated demo</a>
+          <a href="#steps">03 · Step by step</a>
+          <a href="#editor-parts">04 · Editor field guide</a>
+          <a href="#json">05 · JSON config</a>
+          <a href="#tweaks">06 · Tweaks &amp; next steps</a>
+        </nav>
+      </div>
+      <div class="sidebar-group">
+        <div class="sidebar-title">Reference</div>
+        <nav class="sidebar-nav">
+          <a href="docs.html#auto-attack-combo">Smart Combat docs</a>
+          <a href="docs.html#usage">How to use Auto Attack</a>
+          <a href="downloads.html">Download Bots</a>
+        </nav>
+      </div>
+    </aside>
+
+    <main class="docs-main">
+      <section class="doc-section reveal" id="intro">
+        <h2><span class="sec-num">TK</span> TimeKeeper — a simple, useful combo</h2>
+        <p class="lead">This walkthrough creates the built-in <strong>TimeKeeper</strong> profile (alias <code>TimeKiller</code>) from scratch. It combines two ideas that cover most classes: a <strong>priority override</strong> (recast a buff when it drops) and <strong>skill guards</strong> (skip Skill 3 while <em>Compress Time</em> is still active, and hold the nuke Skill 4 until stacks are ready).</p>
+        <figure class="shot" style="margin:14px 0 18px">
+          <img src="assets/img/smart-combat-config.png" alt="Smart Combat Config window showing the TimeKeeper profile with one rule and one guard" loading="lazy" />
+          <figcaption class="shot-cap"><b>Smart Combat Config — TimeKeeper</b><span>Priority Overrides + Skill Guards (add the Skill 3 skip guard in step 5)</span></figcaption>
+        </figure>
+      </section>
+
+      <section class="doc-section reveal" id="goal">
+        <h2><span class="sec-num">01</span> What the combo should do</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>#</th><th>Goal in plain words</th><th>How we tell Smart Combat</th></tr></thead>
+            <tbody>
+              <tr><td>1</td><td>Keep the <em>Compress Time</em> buff active. It lasts <strong>10 seconds</strong>. When the buff is missing, use <strong>Skill 3</strong> — the only skill that applies it.</td><td>Priority override: Skill 3 · Self Aura <code>Compress Time</code> <code>&lt;=</code> <code>0</code></td></tr>
+              <tr><td>2</td><td>While <em>Compress Time</em> is still active (more than 0 s), do <strong>not</strong> waste Skill 3 again. Skip it until the aura expires.</td><td>Skill guard: Block Skill 3 · Self Aura <code>Compress Time</code> <code>&gt;</code> <code>0</code></td></tr>
+              <tr><td>3</td><td>Stack <em>Temporal Rift</em> with <strong>Skill 2</strong> and <strong>Skill 5</strong> (+1 each), then spend it with the nuke <strong>Skill 4</strong> (resets rift to 0). Do not use Skill 4 before 4 stacks.</td><td>Skill guard: Block Skill 4 · Self Aura <code>Temporal Rift</code> <code>&lt;</code> <code>4</code></td></tr>
+              <tr><td>4</td><td>Everything else: auto-attack (Skill 1) is always on; the rotation cycles through the other skills in order (Skill 2 → 3 → 4 → 5), skipping guarded skills.</td><td>Mode: <strong>Rotating</strong> (with no other rules needed)</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="doc-section reveal" id="animated-demo">
+        <h2><span class="sec-num">02</span> Animated demo — watch the combo decide</h2>
+        <p class="lead">This animation mirrors what the engine does on every combat tick. <strong>Skill 1 is your auto-attack</strong> — always on, so it stays red and is never clicked. <strong>Skill 2</strong> and <strong>Skill 5</strong> each add one <em>Temporal Rift</em> stack; <strong>Skill 3</strong> applies <em>Compress Time</em> (10 s, no rift stack); <strong>Skill 4</strong> is the nuke that spends all 4 stacks and resets <em>Temporal Rift</em> to 0. The override recasts Skill 3 only when the aura is missing (<code>Compress Time &lt;= 0</code>), while a guard <strong>skips Skill 3</strong> whenever the aura is still active. The second guard locks <strong>Skill 4</strong> until <em>Temporal Rift</em> reaches 4 stacks. Blocked skills are never clicked — the rotation simply skips past them to the next skill. <em>Click the panel to replay.</em></p>
+
+        <div class="combo-demo" id="tk-demo" data-mode="timekeeper">
+          <div class="combo-panel">
+            <h4>Rules — TimeKeeper (Rotating + 1 override)</h4>
+            <div class="rule-row" data-rule="0"><span class="idx">#1</span> Skill 3 · Self Aura “Compress Time” ≤ 0</div>
+            <div class="rule-row rule-meta" data-rule="1"><span class="idx">G</span> Guards: Block Skill 3 while Compress Time &gt; 0 · Block Skill 4 while Temporal Rift &lt; 4</div>
+            <div class="rule-row rule-meta" data-rule="1"><span class="idx">R</span> Skill 1 = auto-attack always on · rotate Skill 2 → 5, skipping guarded skills</div>
+            <div class="combo-status">▶ Waiting for combat…</div>
+          </div>
+          <div class="combo-panel">
+            <h4>Skill chosen by the engine</h4>
+            <div class="skill-lane">
+              <div class="lane-skill lane-aa" data-skill="1" title="Auto Attack — always active"><span class="lane-num">1</span><span class="lane-tag">AA</span></div>
+              <div class="lane-skill" data-skill="2" title="Skill 2 adds +1 Temporal Rift"><span class="lane-num">2</span><span class="lane-tag">+rift</span></div>
+              <div class="lane-skill" data-skill="3" title="Skill 3 applies Compress Time (no Temporal Rift)"><span class="lane-num">3</span><span class="lane-tag">buff</span></div>
+              <div class="lane-skill locked-skill" data-skill="4" title="Skill 4 spends 4 Temporal Rift stacks (Nuke)"><span class="lane-num">4</span><span class="lane-count"></span><span class="lane-tag">nuke</span></div>
+              <div class="lane-skill" data-skill="5" title="Skill 5 adds +1 Temporal Rift"><span class="lane-num">5</span><span class="lane-tag">+rift</span></div>
+              <div class="lane-skill" data-skill="6">6</div>
+            </div>
+            <div class="counter-meter" aria-live="polite">
+              <span class="cm-label">Aura <code>Temporal Rift</code></span>
+              <div class="cm-pips"><i></i><i></i><i></i><i></i></div>
+              <span class="cm-value">0 / 4</span>
+            </div>
+            <div class="aura-row">
+              <span class="aura-pill" data-aura="compress"><span class="dot"></span> Compress Time <span class="aura-val">active</span></span>
+              <span class="aura-pill locked" data-aura="nuke"><span class="dot"></span> Skill 4 <span class="aura-val">locked · rift &lt; 4</span></span>
+            </div>
+            <div class="bot-meta" style="margin-top:10px;font-size:12px">
+              <span>Mode:</span><span style="color:var(--success)">Rotating · auto-matched to TimeKeeper / TimeKiller</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+
+      <section class="doc-section reveal" id="steps">
+        <h2><span class="sec-num">03</span> Step by step</h2>
+        <ol>
+          <li><strong>Open the editor.</strong> In the top bar go to <strong>Tools → Smart Combat</strong>. The <em>Smart Combat Config</em> window opens with the profile list on the left and the editor on the right.</li>
+          <li><strong>Create the profile.</strong> Equip TimeKeeper in game (or just type the name), then click <strong>+ Add</strong> in the left panel. If the equipped class is not already in the list, the new profile is named after it — otherwise rename it in <strong>Name</strong> to exactly <code>TimeKeeper</code>. You can also click <strong>Use Equipped</strong> to fill the exact class name.
+            <br /><em>Tip:</em> AQW sometimes shows the class with a different spelling. Add <code>TimeKiller</code> to <strong>Aliases</strong> (comma-separated) so both names match.</li>
+          <li><strong>Pick the mode: Rotating.</strong> Use the segmented switch <strong>Rotating | Priority</strong> and choose <strong>Rotating</strong>. Rotating means: run any matching priority overrides first, then continue pressing Skill 2 → 5 in order (Skill 1 is the auto-attack and stays always active). In the UI the rules section is called <strong>Priority Overrides (Before Rotation)</strong>.
+            <br /><em>When to choose Priority instead?</em> When your combo is a fixed sequence driven by auras (like Chrono ShadowSlayer: reload → open rift → stack → nuke) where you never want the default 1→5 rotation.</li>
+          <li><strong>Add the buff-refresh rule.</strong> In <em>Priority Overrides (Before Rotation)</em>, click <strong>+ Add Rule</strong>:
+            <ul>
+              <li>Skill dropdown: choose <strong>Skill 3</strong> (the buff).</li>
+              <li>Logic: leave <strong>All (AND)</strong> — it matters when a rule has two or more conditions; with one condition both work.</li>
+              <li><strong>Counter</strong>: leave <strong>None</strong> — we do not need to count anything for this rule.</li>
+              <li>Click <strong>+ Cond</strong> and fill it in:
+                <ul>
+                  <li>Condition type: <strong>Self Aura</strong>.</li>
+                  <li>Aura name: <code>Compress Time</code> (type the buff name exactly as shown in the game tooltip; capital letters and spaces do not matter).</li>
+                  <li>Operator: <code>&lt;=</code> and value: <code>0</code> — “the aura is absent or has 0 stacks”.</li>
+                </ul>
+              </li>
+            </ul>
+          </li>
+          <li><strong>Add the Skill 3 skip guard.</strong> <em>Compress Time</em> lasts <strong>10 seconds</strong>, and Skill 3 is its only source. Rotating mode would otherwise press Skill 3 again while the buff is already up and waste cooldown/MP. In <em>Skill Guards (Block Skill When)</em>, click <strong>+ Add Guard</strong>:
+            <ul>
+              <li>Block: <strong>Skill 3</strong>.</li>
+              <li>Logic: <strong>All (AND)</strong>.</li>
+              <li>Click <strong>+ Cond</strong>: condition type <strong>Self Aura</strong>, aura name <code>Compress Time</code>, operator <code>&gt;</code>, value <code>0</code>.</li>
+            </ul>
+            This means: while Compress Time is active (more than 0 seconds left), Skill 3 is skipped by the rotation. As soon as the aura expires (&lt;= 0), the guard turns off and the override rule above casts Skill 3 for a fresh 10 seconds.</li>
+          <li><strong>Add the nuke guard.</strong> In <em>Skill Guards (Block Skill When)</em>, click <strong>+ Add Guard</strong>:
+            <ul>
+              <li>Block: <strong>Skill 4</strong> (the nuke).</li>
+              <li>Logic: <strong>All (AND)</strong>.</li>
+              <li>Click <strong>+ Cond</strong>: condition type <strong>Self Aura</strong>, aura name <code>Temporal Rift</code>, operator <code>&lt;</code>, value <code>4</code>.</li>
+            </ul>
+            This means: while Temporal Rift stacks are fewer than 4, Skill 4 is skipped by the rotation. Once the aura reaches 4 stacks (or more), the guard turns off and the rotation is allowed to cast Skill 4.</li>
+          <li><strong>Save and apply.</strong> The <strong>Save</strong> button shows <code>Save *</code> when there are unsaved changes. Click <strong>Save</strong> — the status line shows <em>Saved &amp; applied.</em> and the profile immediately takes effect on the next combat tick. A green <code>*</code> next to the class name in the left list means the profile matches your currently equipped class.</li>
+          <li><strong>Test it.</strong> Click <strong>Auto Attack</strong> in the top bar (or use Maid with <em>Use Smart Combat</em>). Watch your buffs: <em>Compress Time</em> should stay up, Skill 3 should only cast when it drops, <em>Temporal Rift</em> should stack to 4 before Skill 4 fires. If something feels off, tweak the numbers and press <strong>Save</strong> again — no restart needed.</li>
+        </ol>
+      </section>
+
+      <section class="doc-section reveal" id="editor-parts">
+        <h2><span class="sec-num">04</span> What each part of the editor means</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>UI element</th><th>Meaning</th></tr></thead>
+            <tbody>
+              <tr><td><strong>Name</strong> / <strong>Aliases</strong></td><td>The AQW class name(s) this profile auto-attaches to. <strong>Use Equipped</strong> copies your current class name.</td></tr>
+              <tr><td><strong>Mode: Rotating</strong></td><td>Run priority overrides first, then rotate Skill 2 → 5, skipping skills on cooldown or blocked by guards (Skill 1 is the always-on auto-attack).</td></tr>
+              <tr><td><strong>Mode: Priority</strong></td><td>Only run the listed rules top to bottom; if no rule matches, cast nothing. The <strong>Wait</strong> checkbox (<code>stop_if_unready</code>) makes a rule wait for its skill instead of falling through.</td></tr>
+              <tr><td><strong>+ Add Rule</strong></td><td>An override that casts a chosen skill when its conditions are true. With no conditions it always matches.</td></tr>
+              <tr><td><strong>+ Add Guard</strong></td><td>Blocks a chosen skill whenever its conditions are true — a safety or “not yet ready” check.</td></tr>
+              <tr><td><strong>All (AND)</strong> / <strong>Any (OR)</strong></td><td>How multiple conditions in one rule/guard combine.</td></tr>
+              <tr><td><strong>Counter</strong></td><td>Optional internal counter updated when the rule fires: <code>Increment</code> adds a delta, <code>Set</code> assigns a value. Used for combos like “press this 4 times then nuke”.</td></tr>
+              <tr><td><strong>Skill 1–6</strong></td><td>The skill slot. Skill 5 uses <code>forceUseSkill</code>; Skill 6 is your equipped potion / scroll.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="doc-section reveal" id="json">
+        <h2><span class="sec-num">05</span> Same profile as JSON (TimeKeeper)</h2>
+        <p>This is exactly what saving the TimeKeeper profile writes into <code>smart_combat.json</code>. You can copy it to share, back up, or paste into the file (arrays of profiles) instead of clicking through the editor:</p>
+        <div class="code-block">
+          <div class="code-head"><span>smart_combat.json — TimeKeeper</span><button class="code-copy"><span class="copy-label">Copy</span></button></div>
+<pre><code>[
+  {
+    "name": "TimeKeeper",
+    "aliases": ["TimeKiller"],
+    "mode": "Rotating",
+    "rules": [
+      {
+        "skill_idx": 2,
+        "match_any": false,
+        "conditions": [
+          { "kind": "SelfAura", "key": "Compress Time", "op": "Le", "value": 0 }
+        ],
+        "stop_if_unready": false,
+        "counter_action": "None"
+      }
+    ],
+    "guards": [
+      {
+        "skill_idx": 3,
+        "match_any": false,
+        "conditions": [
+          { "kind": "SelfAura", "key": "Temporal Rift", "op": "Lt", "value": 4 }
+        ]
+      },
+      {
+        "skill_idx": 2,
+        "match_any": false,
+        "conditions": [
+          { "kind": "SelfAura", "key": "Compress Time", "op": "Gt", "value": 0 }
+        ]
+      }
+    ]
+  }
+]</code></pre>
+        </div>
+        <div class="callout callout-tip">
+          <div class="ic">💡</div>
+          <div><strong>Remember the offset:</strong> the editor shows <strong>Skill 3</strong> for the rule &amp; its skip guard and <strong>Skill 4</strong> for the nuke guard — in JSON those are <code>skill_idx: 2</code> and <code>skill_idx: 3</code> (UI number = <code>skill_idx</code> + 1).</div>
+        </div>
+      </section>
+
+      <section class="doc-section reveal" id="tweaks">
+        <h2><span class="sec-num">06</span> Try it yourself: small tweaks</h2>
+        <ul>
+          <li><strong>Want to cast the nuke at 3 stacks instead of 4?</strong> Open the guard and change the value from <code>4</code> to <code>3</code>, then Save.</li>
+          <li><strong>Want to refresh Compress Time a bit early?</strong> The buff lasts 10 seconds and shows no stacks; the simple guard (<code>Compress Time &gt; 0</code>) skips Skill 3 for the entire duration. If you prefer a shorter refresh window, remove Skill 3 from the rotation entirely and let only the override rule handle it.</li>
+          <li><strong>Want a defensive guard?</strong> Add a guard that blocks Skill 4 when <code>HP % &lt; 40</code> so you hold the nuke while low.</li>
+        </ul>
+        <div class="callout callout-info" style="margin-top:16px">
+          <div class="ic">📚</div>
+          <div>Want the complete reference — all 12 built-in profiles, condition types, counters, and advanced combos? Read the <a href="docs.html#auto-attack-combo">Smart Combat docs</a>.</div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-brand">
+          <a class="brand" href="index.html">
+            <img src="assets/img/grimlite-icon.png" alt="Grimlite Ri icon" />
+            <span>Grimlite <b>Ri</b></span>
+          </a>
+          <p>Grimlite-Li rebuilt in Rust + Ruffle + egui for AdventureQuest Worlds. Built for Rust performance, smooth Ruffle FPS, and multi-platform support. Open source under GPL-3.0-or-later.</p>
+        </div>
+        <div class="footer-col">
+          <h4>Documentation</h4>
+          <a href="docs.html#features">Features</a>
+          <a href="docs.html#usage">How to Use</a>
+          <a href="docs.html#auto-attack-combo">Auto Attack Combo</a>
+          <a href="smart-combat-tutorial.html">Smart Combat Tutorial</a>
+          <a href="docs.html#maid">Maid Remake</a>
+        </div>
+        <div class="footer-col">
+          <h4>Resources</h4>
+          <a href="downloads.html">Download Bots</a>
+          <a href="downloads.html#how-to-install">How to Install Bots</a>
+          <a href="https://github.com/Froztt13/Grimlite-Ri/releases" target="_blank" rel="noopener">Releases</a>
+          <a href="https://github.com/Froztt13/Grimlite-Ri" target="_blank" rel="noopener">Source Code</a>
+        </div>
+        <div class="footer-col">
+          <h4>Community</h4>
+          <a href="https://github.com/Froztt13/Grimlite-Ri/issues" target="_blank" rel="noopener">GitHub Issues</a>
+          <a href="docs.html#faq">FAQ</a>
+          <a href="docs.html#troubleshooting">Troubleshooting</a>
+          <a href="docs.html#disclaimer">Disclaimer</a>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <span>© 2026 Grimlite Ri contributors · GPL-3.0-or-later</span>
+        <span>AdventureQuest Worlds © Artix Entertainment, LLC. Not affiliated with or endorsed by Artix Entertainment.</span>
+      </div>
+    </div>
+  </footer>
+
+  <button id="to-top" aria-label="Back to top">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>
+  </button>
+  <div id="toast"></div>
+
+  <script src="assets/js/main.js"></script>
+</body>
+</html>

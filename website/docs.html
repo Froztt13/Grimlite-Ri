@@ -1,0 +1,910 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Documentation — Grimlite Ri</title>
+  <meta name="description" content="Complete Grimlite Ri documentation: Rust performance, smooth Ruffle FPS, multi-platform support, how to use, Smart Combat Auto Attack Combo, Maid Remake, .gbot runner, tools, Lua plugins, Android & headless." />
+  <link rel="icon" type="image/png" href="assets/img/grimlite-icon.png" />
+  <link rel="stylesheet" href="assets/css/style.css" />
+</head>
+<body>
+  <div id="reading-progress"></div>
+
+  <header class="site-header">
+    <div class="container nav">
+      <a class="brand" href="index.html" aria-label="Grimlite Ri">
+        <img src="assets/img/grimlite-icon.png" alt="Grimlite Ri icon" />
+        <span>Grimlite <b>Ri</b></span>
+        <span class="ver">v0.5.3</span>
+      </a>
+      <button class="nav-toggle" aria-label="Menu" aria-expanded="false">
+        <span></span><span></span><span></span>
+      </button>
+      <nav class="nav-links">
+        <a href="index.html">Home</a>
+        <a href="docs.html">Docs</a>
+        <a href="smart-combat-tutorial.html">Tutorial</a>
+        <a href="downloads.html">Download Bots</a>
+        <a href="https://github.com/Froztt13/Grimlite-Ri" target="_blank" rel="noopener">GitHub</a>
+        <a class="nav-cta" href="downloads.html">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          Download
+        </a>
+      </nav>
+    </div>
+  </header>
+
+  <section class="docs-hero">
+    <div class="container">
+      <div class="badge"><span class="dot"></span> Documentation · Beta</div>
+      <h1>The complete <span style="color:var(--accent-brand)">Grimlite Ri</span> guide</h1>
+      <p>Everything you need to know about the features, how to use the app, Auto Attack Combo (Smart Combat), Maid Remake, <code>.gbot</code> scripts, tools, and plugins — written for AQW players, not just developers.</p>
+    </div>
+  </section>
+
+  <div class="container docs-layout">
+    <!-- ================= SIDEBAR ================= -->
+    <aside class="docs-sidebar" aria-label="Table of contents">
+      <div class="sidebar-group">
+        <div class="sidebar-title">Getting Started</div>
+        <nav class="sidebar-nav">
+          <a href="#features">01 · Features</a>
+          <a href="#installation">02 · Installation &amp; Login</a>
+          <a href="#usage">03 · How to Use</a>
+        </nav>
+      </div>
+      <div class="sidebar-group">
+        <div class="sidebar-title">Core Features</div>
+        <nav class="sidebar-nav">
+          <a href="#auto-attack-combo">04 · Auto Attack Combo</a>
+          <a href="smart-combat-tutorial.html">Smart Combat Tutorial →</a>
+          <a href="#maid">05 · Maid Remake</a>
+          <a href="#bot-manager">06 · Bot Manager &amp; .gbot</a>
+        </nav>
+      </div>
+      <div class="sidebar-group">
+        <div class="sidebar-title">Advanced</div>
+        <nav class="sidebar-nav">
+          <a href="#tools">07 · Tools</a>
+          <a href="#options">08 · Options &amp; Low Resource</a>
+          <a href="#plugins">09 · Lua 5.4 Plugins</a>
+          <a href="#android-headless">10 · Android &amp; Headless</a>
+          <a href="#download-bot">11 · Download Bots</a>
+        </nav>
+      </div>
+      <div class="sidebar-group">
+        <div class="sidebar-title">Help</div>
+        <nav class="sidebar-nav">
+          <a href="#faq">12 · FAQ</a>
+          <a href="#troubleshooting">13 · Troubleshooting</a>
+          <a href="#disclaimer">14 · Disclaimer</a>
+        </nav>
+      </div>
+    </aside>
+
+    <!-- ================= CONTENT ================= -->
+    <main class="docs-main">
+
+      <!-- 01 FEATURES -->
+      <section class="doc-section reveal" id="features">
+        <h2><span class="sec-num">01</span> Features</h2>
+        <p class="lead"><strong>Grimlite Ri</strong> is a full <strong>Rust + Ruffle (ruffle-aqw) + egui</strong> revamp of Grimlite-Li, built around three core advantages: <strong>Rust performance</strong>, <strong>smooth Ruffle FPS</strong>, and <strong>multi-platform support</strong> (Windows, macOS, Linux, Android, and Headless) — with no Adobe Flash Player required.</p>
+
+        <div class="docs-pillar-grid">
+          <div class="docs-pillar">
+            <div class="dp-icon">⚡</div>
+            <b>Rust Performance</b>
+            <span>The bot engine, <code>.gbot</code> runner, packet pipeline, and plugin runtime are written in Rust — low CPU/RAM usage, single-pass JSON packet parsing, and fast hot paths even with many tabs.</span>
+          </div>
+          <div class="docs-pillar">
+            <div class="dp-icon">📈</div>
+            <b>Smooth Ruffle FPS</b>
+            <span>Ruffle rendering is tuned for gameplay: GPU drawing via wgpu (Metal / DX12 / Vulkan / OpenGL), frame interpolation 60–120 Hz, and frame pacing controls for fluid animation.</span>
+          </div>
+          <div class="docs-pillar">
+            <div class="dp-icon">🖥️📱</div>
+            <b>Multi-Platform Support</b>
+            <span>One codebase for Windows x64, macOS Apple Silicon, Linux x64, Android arm64-v8a, and a 0% GPU Headless mode for multi-account farming.</span>
+          </div>
+        </div>
+
+        <div class="card-grid">
+          <div class="mini-card"><div class="mc-icon">⚡</div><b>Auto Attack Combo</b><span>Per-class combo profiles that activate automatically for the class you are playing (Smart Combat).</span></div>
+          <div class="mini-card"><div class="mc-icon">📜</div><b>.gbot Runner</b><span>Full Grimlite-Li / Grimoire compatibility: $type + $values format and all main commands.</span></div>
+          <div class="mini-card"><div class="mc-icon">🛡️</div><b>Maid Remake</b><span>Follower/party support engine: follow, copy walk, heal, buffs, class presets, Ultra Boss modes.</span></div>
+          <div class="mini-card"><div class="mc-icon">🧩</div><b>Lua 5.4 Plugins</b><span>Single-file .lua addons with their own worker thread, packet hooks, and declarative UI.</span></div>
+          <div class="mini-card"><div class="mc-icon">🖥️</div><b>Multi-Tab &amp; Multi-Account</b><span>Run several accounts at once in one window, plus Accounts multi-launch.</span></div>
+          <div class="mini-card"><div class="mc-icon">🌙</div><b>Low Resource Mode</b><span>Pause Flash rendering while bots and networking keep running, with telemetry &amp; quest overlay.</span></div>
+          <div class="mini-card"><div class="mc-icon">🧰</div><b>Complete Toolset</b><span>Fast Travel, Loader/Grabber, Packets (Sniffer/Spammer/Tamperer), Hotkeys, Cosmetics.</span></div>
+          <div class="mini-card"><div class="mc-icon">🤖</div><b>Headless &amp; Android</b><span>grimlite-headless at 0% GPU for multi-account AFK farming; arm64-v8a APK for phones.</span></div>
+          <div class="mini-card"><div class="mc-icon">🔄</div><b>Software Updater</b><span>Daily check against GitHub Releases, or manual from the About menu.</span></div>
+        </div>
+
+        <h3>Safety &amp; botting comfort</h3>
+        <ul>
+          <li><strong>Anti-Counter Attack</strong> — detects the <em>“prepares a counter attack”</em> message and the <code>Counter Attack</code> aura, then pauses combat automatically until the aura fades. Configurable in <b>Options → Anti Counter</b>, the bot <b>Options</b> tab, and Maid's <b>Anti Counter</b>.</li>
+          <li><strong>Anti-Mod / Staff Detection</strong> — watches <code>initUserDatas</code>, <code>initUserData</code>, <code>moveToArea</code>, and <code>uotls</code> packets. When a player with <code>intAccessLevel ≥ 30</code> (Game Staff / Moderator) is detected, an alert shows name, access level, nametag color, map, and time; emergency actions run automatically: stop Bot, Auto Attack &amp; Maid, disable auto-relogin, then log out.</li>
+          <li><strong>Auto Relogin &amp; Restart on AFK / Death</strong> — server selection, relogin delay (1000–20000 ms), relogin on AFK, restart bot on AFK, and restart upon death.</li>
+          <li><strong>Boosts</strong> — list of boosts activated automatically; checked on start and every 10 seconds.</li>
+          <li><strong>Auto Quest List</strong> — accept-first coordination: quests are accepted before being worked on, safe alongside Maid.</li>
+        </ul>
+
+        <h3>Why Grimlite Ri — three core advantages</h3>
+        <ul>
+          <li><strong>Rust performance</strong> — the entire bot engine runs in Rust: single-pass JSON packet parsing, a persistent Flash action worker with cached GPU texture views, allocation-free hot paths, virtualized Logs &amp; Sniffer views, and SWF disk caching (<code>HttpCache</code>).</li>
+          <li><strong>Smooth Ruffle FPS</strong> — GPU rendering through <b>wgpu</b> (Metal on macOS, DX12 on Windows, Vulkan/OpenGL on Linux, Vulkan/OpenGL ES on Android), <b>frame interpolation</b> (60–120 Hz on Android), Stage FPS control, and display-synced pacing keep the game fluid. No Adobe Flash Player required.</li>
+          <li><strong>Multi-platform support</strong> — Windows x64, macOS Apple Silicon, Linux x64, Android arm64-v8a, and Headless mode share the same scripts, Maid configs, and plugins.</li>
+          <li><b>Low Resource Mode</b> suspends Flash rendering (headless-style) while bots, scripts, and networking stay active — great for long sessions or multi-account. Lag Killer is enabled automatically while Low Resource is active.</li>
+          <li><b>Headless</b> mode uses Ruffle's <code>NullRenderer</code>: 0% GPU, 2 FPS in-game, multi-account dashboard with room number and per-tab inventory search.</li>
+        </ul>
+      </section>
+
+      <!-- 02 INSTALLATION -->
+      <section class="doc-section reveal" id="installation">
+        <h2><span class="sec-num">02</span> Installation &amp; Login</h2>
+        <h3>Download a build</h3>
+        <p>Grab the latest build from <a href="https://github.com/Froztt13/Grimlite-Ri/releases" target="_blank" rel="noopener">GitHub Releases</a>:</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Platform</th><th>Package</th><th>Notes</th></tr></thead>
+            <tbody>
+              <tr><td><strong>Windows x64</strong></td><td><code>grimlite-ri-*-windows-x64.zip</code><br /><code>grimlite-headless-*-windows-x64.zip</code></td><td>Extract and run <code>grimlite-ri.exe</code>. The desktop ZIP includes the <code>bots/</code> folder.</td></tr>
+              <tr><td><strong>macOS (Apple Silicon)</strong></td><td><code>grimlite-ri-*-macos-arm64.zip</code><br /><code>grimlite-headless-*-macos-arm64.zip</code></td><td>Contains <code>Grimlite Ri.app</code> + <code>bots/</code>; headless comes as <code>Grimlite Ri Headless.app</code>.</td></tr>
+              <tr><td><strong>Linux x64</strong></td><td><code>grimlite-ri-*-linux-x64.tar.gz</code><br /><code>grimlite-headless-*-linux-x64.tar.gz</code></td><td>Extract, then optionally run <code>./install-desktop.sh</code> to add an app menu entry (no root needed). Defaults to Vulkan with OpenGL fallback; headless can use <code>GRIMLITE_RENDERER=glow</code>.</td></tr>
+              <tr><td><strong>Android (arm64-v8a)</strong></td><td><code>grimlite-ri-*-android-arm64-v8a.apk</code></td><td>Requires OpenGL ES 3.0. Future updates can be downloaded directly inside the app.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Logging in to AQW</h3>
+        <ol>
+          <li>Launch the app and log in with your AQW username &amp; password (pick a server: Artix, Gravelyn, Yorumi, Espada, Twilly, Twig, Sepulchure, Safiria, Galanoth, Alteon, Swordhaven (EU), Sir Ver, Yokai (SEA)).</li>
+          <li>Open the <strong>Accounts</strong> menu to save accounts (username, password, server). Saved accounts support search, drag-to-reorder, and <strong>Multi-Launch</strong>: select several accounts (or check <em>All</em>) and click <strong>Launch</strong> — each account opens in its own tab.</li>
+          <li>In the top tab bar, the <kbd>+</kbd> button opens additional accounts/tabs for running multiple accounts at once.</li>
+        </ol>
+        <div class="callout callout-tip">
+          <div class="ic">💡</div>
+          <div><strong>Multi-account + Maid:</strong> one account acts as the leader, while the other accounts run <a href="#maid">Maid Remake</a> with Target set to the leader's username.</div>
+        </div>
+      </section>
+
+      <!-- 03 USAGE -->
+      <section class="doc-section reveal" id="usage">
+        <h2><span class="sec-num">03</span> How to Use</h2>
+        <p class="lead">The typical daily flow: log in → load a <code>.gbot</code> or turn on Auto Attack (combo) → add Maid for party support.</p>
+
+        <h3>Top navigation bar</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Menu / Button</th><th>Purpose</th></tr></thead>
+            <tbody>
+              <tr><td><strong>Accounts</strong></td><td>Manage saved accounts, multi-launch, add/edit accounts. Only shown before logging in.</td></tr>
+              <tr><td><strong>Bot</strong></td><td>Open/close the <b>Bot Manager</b> (<code>.gbot</code> editor &amp; runner).</td></tr>
+              <tr><td><strong>Tools</strong></td><td>Fast Travel, Loader / Grabber, Hotkeys, Floating Keys, Cosmetics, Smart Combat, Logs.</td></tr>
+              <tr><td><strong>Packets</strong></td><td>Sniffer, Spammer, Tamperer / Interceptor.</td></tr>
+              <tr><td><strong>Plugins</strong></td><td>Plugin Manager for Lua addons + windows for active plugin UIs.</td></tr>
+              <tr><td><strong>Options</strong></td><td>Game Options window (game helpers, speed/FPS, Low Resource Mode, Android graphics, Lag Killer wallpaper, spawn point).</td></tr>
+              <tr><td><strong>Maid</strong></td><td>Quick start/stop checkbox + open the Maid Remake window.</td></tr>
+              <tr><td><strong>Bank</strong></td><td>Open the in-game bank.</td></tr>
+              <tr><td><strong>Start Bot / Botting</strong></td><td>Run or stop the currently loaded <code>.gbot</code> script.</td></tr>
+              <tr><td><strong>Auto Attack</strong></td><td>Toggle the scriptless combat loop that uses <a href="#auto-attack-combo">Smart Combat</a> + Anti-Counter. Infinite Range is enabled automatically when it starts.</td></tr>
+              <tr><td><strong>Low Resource Mode</strong></td><td>Toggle paused Flash rendering for the active tab (see <a href="#options">Options</a>).</td></tr>
+              <tr><td><strong>Cell / Pad / x</strong></td><td>Quick cell &amp; pad movement controls; the <code>x</code> button refreshes the cell list and re-syncs position.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Running a .gbot script</h3>
+        <ol>
+          <li>Open <strong>Bot → Bots</strong> tab.</li>
+          <li>In the <em>Bot Files</em> tree, click a <code>.gbot</code> file to load it. <kbd>Ctrl</kbd> / <kbd>⌘</kbd> + click inserts a <code>LoadBot</code> command into the active script. Or click <strong>Load .gbot...</strong> to choose a file from disk.</li>
+          <li>Click <strong>Start Bot</strong> in the top bar. Progress and logs appear in the bottom-left panel (Script) and the <strong>Logs</strong> window.</li>
+          <li>Click <strong>Botting</strong> (the same button) to stop, or use <strong>Suicide</strong> / the <code>Stop</code> command from the script.</li>
+        </ol>
+
+        <h3>Choosing the right botting tool</h3>
+        <div class="card-grid">
+          <div class="mini-card"><div class="mc-icon">⚡</div><b>Auto Attack</b><span>No script needed. Enables Infinite Range, targets a random monster (<code>*</code>), and casts skills using your class's Smart Combat profile. Great for fast grinding or casual farming.</span></div>
+          <div class="mini-card"><div class="mc-icon">📜</div><b>.gbot Script</b><span>For branching flows: quests, maps, shops, dialogs, conditionals, label loops, Auto Quest List. All Bot Manager commands run in sequence.</span></div>
+          <div class="mini-card"><div class="mc-icon">🛡️</div><b>Maid Remake</b><span>For party/ultra content: follow the leader, stay in the right cell, Safe Skill healing, buffs during attack stop, Special Anims taunt, Auto Potion.</span></div>
+        </div>
+
+        <h3>Default hotkeys</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Key</th><th>Action</th></tr></thead>
+            <tbody>
+              <tr><td><kbd>F1</kbd></td><td>Start / Stop Bot</td></tr>
+              <tr><td><kbd>F2</kbd></td><td>Toggle Auto Attack</td></tr>
+              <tr><td><kbd>F3</kbd></td><td>Open Bank</td></tr>
+              <tr><td><kbd>F4</kbd></td><td>Toggle Lag Killer</td></tr>
+              <tr><td><kbd>R</kbd></td><td>Maid: toggle Unfollow / Lock Cell (while Maid is running &amp; Global Hotkey is on)</td></tr>
+              <tr><td><kbd>T</kbd></td><td>Maid: toggle Stop Attack / Lock Cell (while Maid is running)</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>All hotkeys are remappable (F1–F12, 1–0, etc.) in <strong>Tools → Hotkeys</strong>. Available actions: Start/Stop Bot, Toggle Auto Attack, Start/Stop Maid, Open Bank, Toggle Lag Killer, Toggle Infinite Range, Toggle Low Resource Mode, and toggle windows for Bot Manager / Maid / Fast Travel / Loader / Cosmetics / Sniffer / Spammer.</p>
+      </section>
+
+      <!-- 04 AUTO ATTACK COMBO -->
+      <section class="doc-section reveal" id="auto-attack-combo">
+        <h2><span class="sec-num">04</span> Auto Attack Combo — Smart Combat</h2>
+        <p class="lead"><strong>Auto Attack Combo</strong> is how Smart Combat in Grimlite Ri automatically selects the right combo rotation for whatever class you are playing — no manual selection when you switch classes or weapons. On every combat tick, the engine reads the class name from the game, matches it against a profile (<code>Name</code> or <code>Aliases</code>), reads <em>HP, MP, self auras, target auras, skill 1–6 cooldowns, and custom counters</em>, then picks the next skill.</p>
+
+        <h3>Where is Smart Combat used?</h3>
+        <ul>
+          <li><strong>Auto Attack</strong> (top bar button): calls <code>cast_smart_skill</code> every loop iteration.</li>
+          <li><strong>.gbot scripts</strong>: when the <b>Skill Rotation</b> list is empty inside a <code>Kill</code>/combat loop, the script falls back to Smart Combat.</li>
+          <li><strong>Maid Remake</strong>: check <strong>Use Smart Combat</strong> in the <em>Combat &amp; Specials</em> tab — Smart Combat overrides Preset, Skills, Special Anims &amp; Taunt Cycle.</li>
+        </ul>
+
+        <h3>How Auto Attack Combo works</h3>
+        <ol>
+          <li>Flash returns a combat snapshot in one <code>getCombatState</code> call (class name, HP/MP, target, counter attack, skill ready flags, all auras).</li>
+          <li>The class name is matched <em>case-insensitively</em> against the profile's <code>name</code> and <code>aliases</code> list (e.g. <code>Chrono ShadowHunter</code> → <code>Chrono ShadowSlayer</code> profile, <code>Kings Echo</code> → <code>King's Echo</code>, <code>Ranger</code> → <code>Master Ranger</code>).</li>
+          <li>When the class name changes (class/weapon swap), the engine automatically resets the rotation index and profile counters. No matching profile → falls back to a plain Skill 1–5 rotation.</li>
+          <li>The profile runs according to its <strong>Mode</strong>:
+            <ul>
+              <li><strong>Priority</strong> — rules are checked top to bottom; the first rule whose conditions match and whose skill is ready is cast immediately. If none match, nothing is cast. The <em>Wait</em> option (<code>stop_if_unready</code>) stops the search when that rule's skill is on cooldown (waits for that skill).</li>
+              <li><strong>Rotating</strong> — priority rules run first when they match; otherwise rotates Skill 1 → 5, skipping skills on cooldown or blocked by a guard.</li>
+            </ul>
+          </li>
+          <li><strong>Skill Guards</strong> block specific skills while their conditions are true (e.g. HP &lt; 60% blocks offensive skills, or Safeguard not active). Guards apply in both modes.</li>
+          <li>Skill selection can update a <strong>Counter</strong> (<code>None</code> / <code>Increment</code> / <code>Set</code> with a counter name and delta/value), enabling multi-step combos like “stack 4 times then nuke”.</li>
+        </ol>
+
+        <div class="combo-demo" id="combo-demo" data-state="idle">
+          <div class="combo-panel">
+            <h4>Rules (example: Chrono ShadowSlayer — Priority)</h4>
+            <div class="rule-row" data-rule="0"><span class="idx">#1</span> Skill 5 · Counter rift ≥ 4 · Wait · Set rift = 0</div>
+            <div class="rule-row" data-rule="1"><span class="idx">#2</span> Skill 2 · Self Aura “Rounds Empty” &gt; 0 · Wait</div>
+            <div class="rule-row" data-rule="2"><span class="idx">#3</span> Skill 3 · Self Aura “Temporal Rift” &lt; 1 · Wait</div>
+            <div class="rule-row" data-rule="3"><span class="idx">#4</span> Skill 4 · (always) · Increment rift +1</div>
+            <div class="combo-status">▶ Waiting for combat…</div>
+          </div>
+          <div class="combo-panel">
+            <h4>Skill chosen by the engine</h4>
+            <div class="skill-lane">
+              <div class="lane-skill" data-skill="1">1</div>
+              <div class="lane-skill" data-skill="2">2</div>
+              <div class="lane-skill" data-skill="3">3</div>
+              <div class="lane-skill" data-skill="4"><span class="lane-num">4</span><span class="lane-count"></span></div>
+              <div class="lane-skill" data-skill="5">5</div>
+              <div class="lane-skill" data-skill="6">6</div>
+            </div>
+            <div class="counter-meter" aria-live="polite">
+              <span class="cm-label">Counter <code>rift</code></span>
+              <div class="cm-pips"><i></i><i></i><i></i><i></i></div>
+              <span class="cm-value">0 / 4</span>
+            </div>
+            <div class="bot-meta" style="margin-top:10px;font-size:12px">
+              <span>Auto Attack:</span><span style="color:var(--success)">class matched by name or alias</span>
+            </div>
+            <div class="bot-meta" style="font-size:12px;margin-top:4px">
+              <span>Counter attack active:</span><span style="color:var(--danger)">casting paused</span>
+            </div>
+          </div>
+        </div>
+
+        <h3>12 built-in profiles (ready to Auto Attack)</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Class (Name)</th><th>Aliases</th><th>Mode</th><th>Main behavior</th></tr></thead>
+            <tbody>
+              <tr><td>Chrono ShadowSlayer</td><td>Chrono ShadowHunter</td><td><span class="badge badge-neutral">Priority</span></td><td>Reload Skill 2 on <em>Rounds Empty</em>; open Skill 3 while <em>Temporal Rift</em> &lt; 1; stack Skill 4 (counter <code>rift</code>) to 4 → Skill 5 (nuke), reset counter.</td></tr>
+              <tr><td>Arcana Invoker</td><td>—</td><td><span class="badge badge-neutral">Priority</span></td><td>Draw Skill 2 without <em>The World</em>/<em>The Fool</em>, or with <em>Judgement</em> active; Skill 3 &amp; 4; Skill 3 while <em>Judgement</em> &gt; 0 or MP &gt; 50; nuke Skill 2 while <em>End of The World</em> &gt; 10.</td></tr>
+              <tr><td>Void Highlord</td><td>—</td><td><span class="badge badge-neutral">Rotating</span></td><td>Guard HP &lt; 60% blocks Skill 2 &amp; 4 (favors survivability skills).</td></tr>
+              <tr><td>Scarlet Sorceress</td><td>—</td><td><span class="badge badge-neutral">Rotating</span></td><td>Guard HP &lt; 50% blocks Skill 2 &amp; 5.</td></tr>
+              <tr><td>Dragon of Time</td><td>—</td><td><span class="badge badge-neutral">Rotating</span></td><td>Guard HP &lt; 50% blocks Skill 2 &amp; 4.</td></tr>
+              <tr><td>Lich</td><td>—</td><td><span class="badge badge-neutral">Rotating</span></td><td>Guard HP &lt; 70% blocks Skill 5; guard MP &gt; 40 blocks Skill 4.</td></tr>
+              <tr><td>ArchPaladin</td><td>—</td><td><span class="badge badge-neutral">Rotating</span></td><td>Guard HP &gt; 60% blocks Skill 3 (heal only at low HP).</td></tr>
+              <tr><td>Hollowborn Vindicator</td><td>—</td><td><span class="badge badge-neutral">Rotating</span></td><td>Without <em>Safeguard</em>: block Skill 2 &amp; 4. With <em>Safeguard</em>: block Skill 3 while no <em>Decay</em>, block Skill 5 while <em>Decay</em> is active.</td></tr>
+              <tr><td>King's Echo</td><td>Kings Echo</td><td><span class="badge badge-neutral">Rotating</span></td><td>Block Skill 4 while the <em>Waiting For Corvak</em> aura is active.</td></tr>
+              <tr><td>Master Ranger</td><td>Ranger</td><td><span class="badge badge-neutral">Rotating</span></td><td>Prioritize Skill 4 when <em>Marks</em> (self or target) ≥ 6; block Skill 4 when <em>Marks</em> &lt; 6; block Skill 5 while <em>Vampiric Shot</em> is active.</td></tr>
+              <tr><td>Kathool Adept</td><td>—</td><td><span class="badge badge-neutral">Rotating</span></td><td>Prioritize Skill 4 when <em>Feeding</em> ≥ 5; block Skill 4 when <em>Feeding</em> &lt; 5.</td></tr>
+              <tr><td>TimeKeeper</td><td>TimeKiller</td><td><span class="badge badge-neutral">Rotating</span></td><td>Recast Skill 3 only when <em>Compress Time</em> is inactive (≤ 0); skip Skill 3 while the 10 s aura is active (&gt; 0); block Skill 4 (nuke) until <em>Temporal Rift</em> stacks reach 4. Skill 2 &amp; 5 each add +1 <em>Temporal Rift</em> stack; Skill 3 applies <em>Compress Time</em> (10 s, no rift stack); skill 4 spends 4 stacks and resets rift to 0 (nuke). Skill rotates 2 → 5 (Skill 1 is auto-attack).</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="callout callout-info">
+          <div class="ic">ℹ️</div>
+          <div>Skill numbering in the editor is <strong>Skill 1–6</strong> (engine slots 0–5). <strong>Skill 5</strong> is invoked through <code>forceUseSkill</code> (force cast), and <strong>Skill 6</strong> is the equipped <strong>potion / scroll</strong>. Example: a rule with <code>skill_idx: 4</code> in JSON shows as <strong>Skill 5</strong> in the UI.</div>
+        </div>
+
+
+        <div class="callout callout-info tutorial-cta">
+          <div class="ic">🧭</div>
+          <div>
+            <strong>New to Smart Combat?</strong> Follow the standalone, beginner-friendly tutorial with an interactive animated demo of the <strong>TimeKeeper</strong> config:
+            <a href="smart-combat-tutorial.html">Open the Smart Combat Config Tutorial →</a>
+          </div>
+        </div>
+
+        <h3>Editing &amp; creating your own profiles</h3>
+        <p>Open <strong>Tools → Smart Combat</strong> (the <em>Smart Combat Config</em> window):</p>
+        <ol>
+          <li><strong>Left panel:</strong> search classes, click <strong>+ Add</strong> for a new profile (it uses the currently equipped class name if available), <strong>Duplicate</strong>, <strong>Delete</strong>, or <strong>Reset All</strong> to restore the built-in presets. A green <code>*</code> marks the profile matching your equipped class.</li>
+          <li><strong>Class Profile:</strong> set <strong>Name</strong> (must exactly match the AQW class name, or click <strong>Use Equipped</strong>), choose <strong>Mode</strong> (Rotating / Priority), and <strong>Aliases</strong> separated by commas (e.g. <code>Chrono ShadowHunter</code>).</li>
+          <li><strong>Priority Rules / Priority Overrides:</strong> click <strong>+ Add Rule</strong>. Each rule has:
+            <ul>
+              <li>the <strong>Skill 1–6</strong> to cast,</li>
+              <li>condition logic <strong>All (AND)</strong> or <strong>Any (OR)</strong>,</li>
+              <li><strong>Wait</strong> (Priority mode only): if the skill is not ready, stop checking further rules and wait for this skill,</li>
+              <li><strong>Counter</strong> action after the skill is chosen: <code>Increment</code> or <code>Set</code> with a counter name and delta/value,</li>
+              <li><strong>+ Cond</strong> to add conditions.</li>
+            </ul>
+          </li>
+          <li><strong>Skill Guards (Block Skill When):</strong> click <strong>+ Add Guard</strong>, pick the blocked skill and its conditions. Guards override both priority rules and rotation.</li>
+          <li>Use <code>^</code> / <code>v</code> to reorder rules and <code>x</code> to delete. Click <strong>Save</strong> (marked <code>*</code> when there are changes). <strong>Reset Class</strong> restores that class to its built-in preset.</li>
+        </ol>
+
+        <h4>Available condition types</h4>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Condition</th><th>Left-hand value</th><th>Notes</th></tr></thead>
+            <tbody>
+              <tr><td><code>HP %</code></td><td>current HP percentage</td><td>Operators: <code>&lt;</code>, <code>&lt;=</code>, <code>==</code>, <code>&gt;=</code>, <code>&gt;</code></td></tr>
+              <tr><td><code>MP</code></td><td>MP value</td><td>Compare against a number</td></tr>
+              <tr><td><code>Self Aura</code></td><td>stack/value of an aura on yourself</td><td>Enter the <strong>aura name</strong> (spaces/dashes/underscores are ignored &amp; case-insensitive)</td></tr>
+              <tr><td><code>Target Aura</code></td><td>stack/value of an aura on the target</td><td>Defaults to 0 when there is no target</td></tr>
+              <tr><td><code>Counter</code></td><td>internal counter value</td><td>Changed by a rule's Counter action</td></tr>
+              <tr><td><code>Skill Ready (1-6)</code></td><td>1 when ready, 0 on cooldown</td><td>Pick the skill number in the value field</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h4>Example <code>smart_combat.json</code></h4>
+        <p>Profiles are stored at <code>&lt;app_data_dir&gt;/Grimlite-Ri/smart_combat.json</code> and can be backed up/shared. The format is an array of profiles:</p>
+        <div class="code-block">
+          <div class="code-head"><span>smart_combat.json (example: custom combo)</span><button class="code-copy"><span class="copy-label">Copy</span></button></div>
+<pre><code>[
+  {
+    "name": "Chrono ShadowSlayer",
+    "aliases": ["Chrono ShadowHunter"],
+    "mode": "Priority",
+    "rules": [
+      {
+        "skill_idx": 4,
+        "match_any": false,
+        "conditions": [
+          { "kind": "Counter", "key": "rift", "op": "Ge", "value": 4 }
+        ],
+        "stop_if_unready": true,
+        "counter_action": { "Set": { "name": "rift", "value": 0 } }
+      },
+      {
+        "skill_idx": 2,
+        "conditions": [
+          { "kind": "SelfAura", "key": "Rounds Empty", "op": "Gt", "value": 0 }
+        ],
+        "stop_if_unready": true
+      },
+      {
+        "skill_idx": 3,
+        "conditions": [
+          { "kind": "SelfAura", "key": "Temporal Rift", "op": "Lt", "value": 1 }
+        ],
+        "stop_if_unready": true
+      },
+      {
+        "skill_idx": 3,
+        "conditions": [],
+        "counter_action": { "Increment": { "name": "rift", "delta": 1 } }
+      }
+    ],
+    "guards": []
+  }
+]</code></pre>
+        </div>
+        <div class="callout callout-warn">
+          <div class="ic">✍️</div>
+          <div>Prefer editing through the <strong>Smart Combat Config</strong> window so the JSON shape for <code>counter_action</code> and the <code>kind</code>/<code>op</code> enums always matches what the deserializer expects.</div>
+        </div>
+
+        <h3>Tips for reliable Auto Attack combos</h3>
+        <ul>
+          <li><strong>The class name must match exactly.</strong> Check the class name in game (or click <strong>Use Equipped</strong>) and add spelling variants under <strong>Aliases</strong>.</li>
+          <li><strong>Use <code>Priority</code> for aura-driven combos</strong> (reload → open rift → stack → nuke). Enable <strong>Wait</strong> on opener rules so the engine does not “jump” to another skill while waiting on cooldown.</li>
+          <li><strong>Rotating + Guards</strong> suits classes that simply cast 1–5 in order with HP/MP safety guards.</li>
+          <li><strong>Aura names</strong> come from the buff/debuff tooltip in game; letter case and spaces do not matter.</li>
+          <li><strong>Skill 6 (potion/scroll)</strong> can be selected in rules/guards; make sure the potion is equipped.</li>
+          <li>When there is no target or a monster is in <em>Counter Attack</em>, the engine will not cast any skill.</li>
+        </ul>
+      </section>
+
+      <!-- 05 MAID -->
+      <section class="doc-section reveal" id="maid">
+        <h2><span class="sec-num">05</span> Maid Remake</h2>
+        <p class="lead">Maid Remake is a follower/party support engine compatible with Grimlite-Li JSON configs. Great for Ultra Bosses, party farming, or supporting a leader.</p>
+
+        <h3>Opening &amp; running</h3>
+        <ol>
+          <li>Click <strong>Maid</strong> in the top bar (or the checkbox next to it to start/stop directly).</li>
+          <li>Set the <strong>Target</strong>: click <strong>Me</strong> to follow yourself, <strong>↻</strong> to refresh the player list in the map, or type a username manually.</li>
+          <li>Click <strong>Start Maid</strong>. Infinite Range is automatically enabled when Maid starts.</li>
+          <li>Use <strong>Load</strong> / <strong>Save</strong> to load/save a <code>MaidConfig</code> (<code>.json</code>).</li>
+        </ol>
+        <p>The Maid window has 3 tabs: <strong>Main</strong>, <strong>Combat &amp; Specials</strong>, and <strong>Maps &amp; Relog</strong>.</p>
+
+        <h3>Main tab — Target &amp; Following</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Option</th><th>Purpose</th></tr></thead>
+            <tbody>
+              <tr><td><strong>Copy Walk</strong></td><td>Mirrors the target's X/Y movement.</td></tr>
+              <tr><td><strong>Anti Counter</strong></td><td>Pauses attack when a monster prepares a counter (auto-resumes when the aura fades, with a 6-second safety timer).</td></tr>
+              <tr><td><strong>Attack Priority</strong></td><td>Comma-separated target priority list. Accepts monster names or IDs: <code>Monster1, id:2, Monster2</code>.</td></tr>
+              <tr><td><strong>Preset Ultra Boss</strong></td><td>Ultra Boss mechanic mode (table below) — automatically fills Attack Priority, Special Msg, Force Skill #5, and equips <em>Scroll of Enrage</em>.</td></tr>
+              <tr><td><strong>Special Anims</strong></td><td>List of combat animation messages that trigger <strong>Force Skill #</strong> (0–5, default 5, 700 ms pause before &amp; 250 ms after). Each entry has an <em>All</em> / <em>Odd</em> / <em>Even</em> parity.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h4>Ultra Boss Preset modes</h4>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Mode</th><th>Target priority</th><th>Special Msg</th><th>Notes</th></tr></thead>
+            <tbody>
+              <tr><td>None</td><td>—</td><td>—</td><td>Does not equip Scroll of Enrage.</td></tr>
+              <tr><td>Auto Potion</td><td>—</td><td>—</td><td>Every 3 s equips &amp; uses an available potion (Felicitous Philtre, Potent Malice/Honor Potion) via Skill 5.</td></tr>
+              <tr><td>Asc.Solstice P1 / P2</td><td><code>Ascended Solstice</code></td><td><code>sun converges|1</code> / <code>sun converges|2</code></td><td>P1 fires on odd counts, P2 on even counts.</td></tr>
+              <tr><td>Asc.Midnight P1 / P2</td><td><code>Ascended Midnight</code></td><td><code>moon converges|1</code> / <code>|2</code></td><td>Equips Scroll of Enrage every 5 s.</td></tr>
+              <tr><td>Ast.Empyrean P1 / P2</td><td><code>Astral Empyrean</code></td><td><code>behold our starfire|1</code> / <code>|2</code></td><td>Count-based parity.</td></tr>
+              <tr><td>Gramiel L1 / L2</td><td><code>id.2,crystal</code></td><td><code>shattering</code></td><td>Only triggers for the Grace Crystal with MonMapID 2; auto-targets the Grace Crystal. Plus auto-taunt when Grace Crystals are gone &amp; no Focus/Vendetta aura (map <code>ultragramiel</code>).</td></tr>
+              <tr><td>Gramiel R1 / R2</td><td><code>id.3,crystal</code></td><td><code>shattering</code></td><td>Same as L1/L2 but for MonMapID 3.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Combat &amp; Specials tab</h3>
+        <ul>
+          <li><strong>Use Smart Combat</strong> — overrides Preset, Skills, Safe Skill, and Special Anims with <a href="#auto-attack-combo">Smart Combat</a> rules (see section 04).</li>
+          <li><strong>Preset</strong> — 15 choices: <code>None</code>, <code>EC</code> (Eternal Chronomancer), <code>DOT</code> (Dragon of Time), <code>LC</code> (LightCaster), <code>LOO</code> (Lord of Order), <code>SC</code> (StoneCrusher), <code>AP</code> (ArchPaladin), <code>CCMD</code> (Chrono Commandant), <code>SSOT</code> (ShadowStalker of Time), <code>NCM</code> (NeChronomancer), <code>TK</code> (TimeKeeper), <code>AI</code> (Arcana Invoker), <code>AM</code> (ArchMage), <code>CSH</code> (Gunslinger), <code>CSHv2</code> (Normal). Presets fill <em>Skills</em>, <em>Safe Skill</em>, <em>Buff</em>, and <em>Wait Skill</em> like Grimlite-Li. Presets <code>AP</code>, <code>AM</code>, <code>AI</code>, and <code>CSH</code>/<code>CSHv2</code> also have <strong>aura-aware SpecialCombo</strong>: AP maintains <em>Righteous Seal</em> (Skill 3), AM maintains <em>Corporeal Ascension</em> (Skill 4), AI casts Skill 4 while <em>The World</em> is active, CSH reloads Skill 1 when <em>Rounds</em> are empty.</li>
+          <li><strong>Skills</strong> — comma-separated skill order, e.g. <code>1,2,3,4</code>. <strong>Delay</strong> 80–5000 ms between casts. <strong>Wait Skill</strong>: wait for each skill in the rotation to come off cooldown (up to ~2.5 s).</li>
+          <li><strong>Safe Skill (Auto Heal)</strong> — check <em>Enable</em>, set <em>HP &lt;=</em> percentage, and the heal skill list (e.g. <code>2,3</code>). Only active when not using Smart Combat.</li>
+          <li><strong>Buff When Attack Stopped</strong> — while Stop Attack is active (hotkey <kbd>T</kbd> or party <code>.stop</code>), Maid stops attacking and casts the buff list (e.g. <code>1,2,3</code>).</li>
+        </ul>
+
+        <h3>Maps &amp; Relog tab</h3>
+        <ul>
+          <li><strong>Locked Map Handler</strong> — list in <code>map-room;Cell;Pad</code> format (e.g. <code>whitemap-100000;Enter;Spawn</code>). If Maid fails to reach the target map, it tries alternative maps in round-robin order. The <strong>Grab</strong> button adds the current position.</li>
+          <li><strong>Whitelist Map</strong> — list of <code>map;cell</code> or <code>map;all</code> entries allowed for the handler.</li>
+          <li><strong>Relogin</strong> — <em>Relog Delay</em> 1000–30000 ms, <em>Stop if Goto Fails</em> + <em>Max Fails</em> to stop Maid after repeated failed attempts to reach the target.</li>
+        </ul>
+
+        <h3>Party commands &amp; auto-accept</h3>
+        <p>Maid always accepts party invitations automatically, and listens to <code>/p</code> (party) chat commands starting with a dot:</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Command</th><th>Action</th></tr></thead>
+            <tbody>
+              <tr><td><code>.tp map</code></td><td>Join map (for <code>tercessuinotlim</code> it first moves to cell <code>m22/Left</code>).</td></tr>
+              <tr><td><code>.join map</code></td><td>Join map at <code>Enter/Spawn</code>.</td></tr>
+              <tr><td><code>.acc id1,id2</code></td><td>Accept quests (accept-first).</td></tr>
+              <tr><td><code>.turnin id</code></td><td>Complete quest.</td></tr>
+              <tr><td><code>.target Username</code></td><td>Change the follow target.</td></tr>
+              <tr><td><code>.start</code> / <code>.stop</code></td><td>Start / stop Maid.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Example MaidConfig JSON</h3>
+        <div class="code-block">
+          <div class="code-head"><span>my_maid.json</span><button class="code-copy"><span class="copy-label">Copy</span></button></div>
+<pre><code>{
+  "Target": "LeaderUsername",
+  "SkillList": "1,2,3,4",
+  "SafeSkill": true,
+  "SafeSkillList": "2,3",
+  "SafeSkillHP": 60,
+  "SkillDelay": 150,
+  "WaitSkill": false,
+  "BuffStopAttack": true,
+  "BuffStopAttackList": "1,2,3",
+  "AntiCounter": true,
+  "CopyWalk": false,
+  "AttackPriority": true,
+  "AttackPriorityMonster": "Ascended Midnight, id:2",
+  "SpecialMsg": "moon converges|2,gather|2",
+  "SpecialAct": 5,
+  "UltraBossExtra": 4,
+  "LockedZoneHandler": true,
+  "LockedZoneHandlerMaps": "templeshrine-9099;Enter;Spawn",
+  "GlobalHotkey": true,
+  "ClassPreset": "None",
+  "UseSmartCombat": false
+}</code></pre>
+        </div>
+        <p>Ready-made configs for Ascended Eclipse &amp; Gramiel are in the <code>bots/Maid/</code> folder — see <a href="downloads.html#cat-maid">Download Bots</a>.</p>
+      </section>
+
+      <!-- 06 BOT MANAGER -->
+      <section class="doc-section reveal" id="bot-manager">
+        <h2><span class="sec-num">06</span> Bot Manager &amp; .gbot</h2>
+        <p class="lead">Bot Manager is the visual editor for <code>.gbot</code> scripts: the left side lists Commands / Skills / Quests / Drops / Items, the right side has builder tabs. Double-click an item in the list to open the detached <strong>Command Editor</strong>.</p>
+
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Tab</th><th>Contents</th></tr></thead>
+            <tbody>
+              <tr><td><strong>Combat</strong></td><td><code>Kill</code> / <code>Attack</code> once, <code>Leave combat</code>, <code>Rest fully</code>, <code>KillFor</code> (Items / Temp items, Hunt monster, qty <code>*</code> = any).</td></tr>
+              <tr><td><strong>Skills</strong></td><td>Quick Skill Rotation (1–4 / All 1-4), <strong>Safe Skill Rule</strong> (slot, HP/MP, ≤/≥, % threshold), Skill Delay, <code>UseSkill</code> command (monster, slot, Wait, Force), <strong>Skill Set</strong> label &amp; <code>SkillSet</code> switcher.</td></tr>
+              <tr><td><strong>Map</strong></td><td><code>Join</code> (map, cell, pad), <code>Walk</code> (X/Y), <code>MoveToCell</code> (jump cell/pad), <code>SetSpawn</code>.</td></tr>
+              <tr><td><strong>Item</strong></td><td><code>GetDrop</code>, <code>LoadShop</code>, <code>Buy</code> (name/ID, qty, by ID), <code>Sell</code>, <code>Equip</code>, <code>BankTransfer</code> (UnBankItems / BankingItems), <code>MapItem</code>, <code>Whitelist</code>; <em>Enable Pickup</em>, <em>Pickup All Drops</em>, <em>Reject Unlisted Drops</em>, <em>Pickup AC-tagged</em> rules.</td></tr>
+              <tr><td><strong>Quest</strong></td><td><code>AcceptQuest</code>, <code>CompleteQuest</code> (reward ID <code>-1</code> = any, qty), <strong>Auto-Quest List</strong> (<code>AddQuestList</code> / <code>RemoveQuestList</code>).</td></tr>
+              <tr><td><strong>Misc</strong></td><td><code>Label</code> / <code>GotoLabel</code>, <code>Delay</code>, <code>Beep</code> (alert sound), <code>SetFPS</code>, <code>Provoke</code>, <code>Packet</code>, Bot Controls (Start/Pause/Stop).</td></tr>
+              <tr><td><strong>Misc 2</strong></td><td><strong>Conditional Statement</strong> (skips the next command if FALSE), <code>ClientMessage</code> / warning message, <strong>Load Bot / Return</strong> (nested call stack), <code>Int</code> temp integer, <code>Index</code> (Up/Down/Goto — jumps to a command index), <strong>Special Handlers</strong>, <code>LoadMap</code> (.swf).</td></tr>
+              <tr><td><strong>Options</strong></td><td>Auto Relogin (server, relogin on AFK, delay), Boosts, Bot Behavior (Bot delay, Skill delay, restart on death/AFK, invent on start, bank on stop, exit combat before rest/quest), live Game Options (Infinite attack range, Provoke, Enemy magnet, Lag killer, Hide players, Disable FX, Skip cutscenes, Walk speed, Follow player, Anti counter attack).</td></tr>
+              <tr><td><strong>Bots</strong></td><td>Load/Save <code>.gbot</code>, Author, Description, <strong>Bot Files</strong> tree (bundled or custom folder via <strong>Set Folder</strong>), search, and clipboard.</td></tr>
+              <tr><td><strong>Info</strong></td><td>Summary of Command / Skill / Quest / Drop counts and a keyboard shortcut list.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Conditional Statement</h3>
+        <p>Statements evaluate conditions in the <em>Item</em>, <em>Map</em>, <em>Quest</em>, <em>Monster</em>, <em>Combat</em>, <em>Player</em>, <em>Aura</em>, and <em>Misc</em> categories. Examples: “Item is not in inventory”, “Map is not”, “Quest not in progress”, “Monsters greater than”, “Health less than”, “Target health between”, “Player in my cell”, “Player aura greater than”, “Special Anims”, “In combat”. If the condition is <strong>FALSE</strong>, the command right after it is skipped.</p>
+
+        <h3>Variables &amp; expressions</h3>
+        <ul>
+          <li><code>{PLAYERNAME}</code> is replaced with the character username.</li>
+          <li><code>[name]</code> reads a string variable (<code>SetVar</code>) or integer (<code>Int</code>), nested up to 5 levels.</li>
+          <li>Simple arithmetic expressions <code>+ - * /</code> inside text (e.g. <code>[count+1]</code>) are evaluated automatically.</li>
+        </ul>
+
+        <h3>Minimal .gbot format</h3>
+        <div class="code-block">
+          <div class="code-head"><span>example.gbot (Grimlite-Li / Grimoire JSON)</span><button class="code-copy"><span class="copy-label">Copy</span></button></div>
+<pre><code>{
+  "$type": "Grimoire.Botting.Configuration, Grimoire",
+  "Author": "You",
+  "Description": "Simple example bot",
+  "Commands": {
+    "$type": "System.Collections.Generic.List`1[[Grimoire.Botting.IBotCommand, Grimoire]], mscorlib",
+    "$values": [
+      {
+        "$type": "Grimoire.Botting.Commands.Map.CmdJoin, Grimoire",
+        "Map": "watchtower-a",
+        "Cell": "Frame9",
+        "Pad": "Left"
+      },
+      {
+        "$type": "Grimoire.Botting.Commands.Combat.CmdKillFor, Grimoire",
+        "Monster": "*",
+        "ItemName": "Pristine Blades of Order",
+        "Quantity": "1",
+        "ItemType": 0,
+        "Hunt": true
+      }
+    ]
+  }
+}</code></pre>
+        </div>
+        <p>Grimlite Ri also accepts a plain JSON array for <code>$values</code>. Unrecognized commands are preserved as-is (<em>Unknown</em>) so the file still loads without losing data.</p>
+      </section>
+
+      <!-- 07 TOOLS -->
+      <section class="doc-section reveal" id="tools">
+        <h2><span class="sec-num">07</span> Tools</h2>
+
+        <h3>Fast Travel</h3>
+        <ul>
+          <li><strong>Presets</strong> — custom fast-travel entries (name, map, cell, pad) you can add/edit/remove, including Tercessuinotlim examples (Nulgath &amp; Swindle).</li>
+          <li><strong>Map Bypasser</strong> — <em>Unlock Map (Story Quest ID)</em> sends an <code>updateQuest</code> packet for the story quest ID; <em>Bypass All Storylines</em> fills <code>strQuests..strQuests7</code> with <code>Z</code> (log out and back in to restore original progression).</li>
+          <li><strong>Awe Shop</strong> — opens Awe enhancement shops directly: Lucky, Thief, Hybrid, Healer, Fighter, Wizard.</li>
+        </ul>
+
+        <h3>Loader / Grabber</h3>
+        <ul>
+          <li><strong>Loader:</strong> Hair shop, Shop, Quest (batch IDs <code>1,2,3</code>, count 1–30, <strong>Accept</strong> button to force-accept the quest batch, <strong>Ghost</strong> option), and Armor customizer.</li>
+          <li><strong>Grabber:</strong> Shop items, Quest IDs, Quest items &amp; drop rates, Inventory items, Temp inventory items, Bank items, Monsters, All Monsters — sorted by Name or ID.</li>
+          <li>The results panel supports filtering and right-click actions: copy name/ID, open wiki, load shop/quest, accept/complete quest, add to Auto-Quest List, etc.</li>
+        </ul>
+
+        <h3>Packets</h3>
+        <ul>
+          <li><strong>Sniffer (Packet Logger):</strong> Client/Server filters, search, auto-scroll, a simple packet spammer (%xt%zm%...%), copy packet, and send to Spammer.</li>
+          <li><strong>Spammer &amp; Sender:</strong> packet queue with delay in ms and client/server send option, plus sending raw packets directly.</li>
+          <li><strong>Tamperer / Interceptor:</strong> rules by direction (Outbound/Inbound), <em>If contains</em>, and action <em>Block</em> or <em>Replace text</em> → <em>With text</em>. Each rule can be enabled/disabled.</li>
+        </ul>
+
+        <h3>Hotkeys</h3>
+        <p>Create key → action bindings, enable/disable each binding, and save automatically to <code>hotkeys.json</code>. Defaults: <kbd>F1</kbd> Start/Stop Bot, <kbd>F2</kbd> Auto Attack, <kbd>F3</kbd> Bank, <kbd>F4</kbd> Lag Killer.</p>
+
+        <h3>Cosmetics</h3>
+        <p>Client-side visuals only: <strong>Alignment</strong> (Good / Evil / Chaos / Undecided), <strong>Access</strong> (Member / Non-Mem / Moderator), <strong>Client Overrides</strong> (username, guild, level), Mute/Unmute chat toggle, and Male/Female swap.</p>
+
+        <h3>Logs</h3>
+        <p>Log window with three tabs: <strong>Debug</strong> (internal bot, plugin, and Maid logs), <strong>Script</strong> (output of the <code>Log</code> command), and <strong>Chat</strong>. Includes text filtering and auto-scroll.</p>
+
+        <h3>Floating Keys (mobile &amp; mouse)</h3>
+        <p>Floating virtual buttons over the canvas that can be dragged, locked, resized (30–76 px), and given custom opacity (0.25–0.78), labels, and keys. On Android they appear as the Quick Controls panel.</p>
+      </section>
+
+      <!-- 08 OPTIONS -->
+      <section class="doc-section reveal" id="options">
+        <h2><span class="sec-num">08</span> Options &amp; Low Resource Mode</h2>
+        <p class="lead">The <strong>Options</strong> window (and the Bot Manager <em>Options</em> tab) share the same options engine (<code>OptionsStore</code>), so values stay in sync. Gameplay options are applied once when a <code>.gbot</code> is loaded and remain live according to the checkbox state.</p>
+
+        <h3>Gameplay</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Option</th><th>Purpose</th></tr></thead>
+            <tbody>
+              <tr><td><strong>Infinite Range</strong></td><td>Attack monsters from unlimited range.</td></tr>
+              <tr><td><strong>Enemy Magnet</strong></td><td>Pull monsters close to your character.</td></tr>
+              <tr><td><strong>Skip Cutscenes</strong></td><td>Skip cutscenes.</td></tr>
+              <tr><td><strong>Anti Counter</strong></td><td>Pause combat during Counter Attack.</td></tr>
+              <tr><td><strong>Provoke Monsters</strong></td><td>Provoke monsters to attack you.</td></tr>
+              <tr><td><strong>Lag Killer</strong></td><td>Replaces heavy backgrounds/visuals to reduce lag; supports a custom wallpaper (PNG/JPG, auto-cropped to 960×550 and cached).</td></tr>
+              <tr><td><strong>Hide Players</strong></td><td>Hide other players.</td></tr>
+              <tr><td><strong>Disable FX / Anims</strong></td><td>Turn off animation effects.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Speed &amp; FPS</h3>
+        <ul>
+          <li><strong>Walk Speed</strong> — slider 4–40 (default 8).</li>
+          <li><strong>Stage FPS</strong> — slider 10–60.</li>
+        </ul>
+
+        <h3>Low Resource Mode</h3>
+        <p>Toggle <strong>Disable Flash Render</strong>. When active, Flash rendering is suspended and replaced with a lightweight 1 Hz overlay showing: Bot / Auto Attack / Maid status, HP-MP, map/cell, room number, and active quest progress — with a button to restore normal rendering. Lag Killer is enabled automatically during this mode. Great for long sessions, multi-account, or Android in the background (on Android, background tabs automatically switch to low resource after 60 seconds).</p>
+
+        <h3>Graphics &amp; Memory (Android)</h3>
+        <ul>
+          <li><strong>Graphics API:</strong> Auto / Vulkan / OpenGL ES (changes require an app restart).</li>
+          <li><strong>Render Scale:</strong> 540p / 660p / Native.</li>
+          <li><strong>Frame Interpolation (60–120 Hz Smoothness)</strong>, <strong>Show Rendered FPS</strong>, and the <strong>Free Memory Now</strong> button.</li>
+        </ul>
+
+        <h3>Spawn Point</h3>
+        <p>Shows the current cell and a button to save the spawn point (<code>setSpawnPoint</code>).</p>
+      </section>
+
+      <!-- 09 PLUGINS -->
+      <section class="doc-section reveal" id="plugins">
+        <h2><span class="sec-num">09</span> Lua 5.4 Plugins</h2>
+        <p class="lead">Addons are single <code>.lua</code> files that run identically on every platform. Each plugin has its own worker thread, so <code>sleep()</code>, Flash calls, and packet hooks never block the game or UI.</p>
+
+        <h3>Installing a plugin</h3>
+        <ol>
+          <li>Open <strong>Plugins → Plugin Manager...</strong></li>
+          <li>Click <strong>Browse &amp; Load...</strong> and pick a <code>.lua</code> file. The plugin is validated, copied into <code>&lt;app_data_dir&gt;/Grimlite-Ri/plugins/</code>, loaded immediately, and its UI window opens.</li>
+          <li><strong>Reload</strong> re-reads the plugin after editing; <strong>Unload</strong> stops and removes it from the plugins folder.</li>
+          <li>Ready-to-use examples live in <code>plugins/examples/</code>: <code>silencer.lua</code> (Ultra Speaker prep &amp; auto-taunt), <code>packet_watcher.lua</code>, <code>welcomer.lua</code>, <code>message_taunter.lua</code>.</li>
+        </ol>
+
+        <h3>Minimal plugin example</h3>
+        <div class="code-block">
+          <div class="code-head"><span>my_addon.lua</span><button class="code-copy"><span class="copy-label">Copy</span></button></div>
+<pre><code>plugin = {
+    name = "Hello Grimlite",
+    author = "YourName",
+    version = "1.0.0",
+    description = "Minimal example plugin",
+    tick_ms = 500,
+}
+
+local counter = 0
+
+function ui()
+    return {
+        { type = "card", title = "My Plugin", items = {
+            { type = "label", text = "Clicks: " .. tostring(counter), strong = true },
+            { type = "button", label = "Say Hello", primary = true, on_click = "on_hello", width = 100 },
+        }},
+    }
+end
+
+function on_hello()
+    counter = counter + 1
+    log("Hello from " .. player.username() .. " (click #" .. counter .. ")")
+    storage.set("clicks", counter)
+end</code></pre>
+        </div>
+
+        <h3>Callbacks &amp; API overview</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Callback</th><th>When it runs</th></tr></thead>
+            <tbody>
+              <tr><td><code>on_load()</code> / <code>on_unload()</code></td><td>When the plugin is loaded / before the worker stops.</td></tr>
+              <tr><td><code>on_tick()</code></td><td>Periodically every <code>tick_ms</code> (100–10000 ms).</td></tr>
+              <tr><td><code>on_packet(direction, raw)</code></td><td>On every AQW packet (<code>"in"</code> server→client, <code>"out"</code> client→server).</td></tr>
+              <tr><td><code>ui()</code></td><td>Builds the declarative egui window (card, row, label, input, checkbox, toggle, segmented, button, slider, separator, list).</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <ul>
+          <li><strong>Globals:</strong> <code>log(msg)</code>, <code>sleep(ms)</code>, <code>ui_state.get/set(id, val)</code>.</li>
+          <li><strong>storage:</strong> <code>get/set/remove/clear</code> — persisted to <code>plugins/data/&lt;id&gt;.json</code>.</li>
+          <li><strong>player:</strong> state (username, map, cell, pad, room_id, hp/mp, level, class_name, target, position), movement (<code>join_map</code>, <code>jump</code>, <code>walk_to</code>, <code>set_spawn_point</code>), combat (<code>attack</code>, <code>set_auto_attack</code>, <code>use_skill</code>, <code>force_use_skill</code>, <code>skill_available</code>, <code>get_aura</code>), inventory/quests (<code>has_item</code>, <code>is_equipped</code>, <code>equip_item</code>, <code>equip_potion</code>, <code>accept_quest</code>, <code>complete_quest</code>).</li>
+          <li><strong>options:</strong> <code>set_infinite_range</code>, <code>set_lag_killer</code>, <code>set_hide_players</code>, <code>set_disable_animations</code>, <code>set_provoke_monsters</code>, <code>set_enemy_magnet</code>, <code>set_skip_cutscenes</code>, <code>set_walk_speed</code>, <code>set_fps</code>, <code>set_low_resource</code>.</li>
+          <li><strong>packet:</strong> <code>send_server(raw)</code>, <code>send_client(raw)</code>. <strong>flash:</strong> <code>flash.call(method, ...args)</code>, <code>flash.get_object(path)</code>.</li>
+        </ul>
+        <p>The full reference is in <code>docs/PLUGINS.md</code> in the repository.</p>
+      </section>
+
+      <!-- 10 ANDROID & HEADLESS -->
+      <section class="doc-section reveal" id="android-headless">
+        <h2><span class="sec-num">10</span> Android &amp; Headless</h2>
+
+        <h3>Android (arm64-v8a)</h3>
+        <ul>
+          <li>Touch UI: collapsible left icon rail with flyout menus, <strong>Quick Controls</strong>, floating keys, and a native IME text bar above the keyboard.</li>
+          <li>Files/folders are picked via the SAF picker; custom bots folders &amp; plugins can be selected from the device.</li>
+          <li>Separate render thread + async present, 60–120 Hz frame interpolation, render scale presets 540p / 660p / Native, and hardware GPU blit.</li>
+          <li>Background botting via a foreground service. After 60 seconds in the background, tabs automatically switch to low resource (auto-headless).</li>
+          <li>App updates: download the APK directly from the About menu / updater.</li>
+        </ul>
+
+        <h3>Headless (Desktop)</h3>
+        <p><code>grimlite-headless</code> is a multi-account dashboard with no game window (Ruffle <code>NullRenderer</code>): 0% GPU and 2 FPS in-game. Great for running many AFK accounts at once. Features: per-account tabs, room number, per-tab inventory with search, quest list, live packet log, bot controls, and Maid.</p>
+        <ul>
+          <li>Packages are available for Windows, macOS (Apple Silicon), and Linux.</li>
+          <li>On Linux with an older OpenGL-only GPU or VM: run <code>GRIMLITE_RENDERER=glow ./grimlite-headless</code>.</li>
+          <li>Build desktop/headless from source:</li>
+        </ul>
+        <div class="code-block">
+          <div class="code-head"><span>build from source</span><button class="code-copy"><span class="copy-label">Copy</span></button></div>
+<pre><code># macOS (Apple Silicon)
+./scripts/build-macos-app.sh --release
+./scripts/build-macos-headless-app.sh --release
+
+# Linux x64
+./scripts/build-linux.sh --release --target all
+
+# Windows x64 (PowerShell)
+./scripts/build-windows-exe.ps1 -Profile release -Target all
+
+# Android APK
+./scripts/build-android-apk.sh --release
+
+# Directly with cargo
+cargo build --release -p grimlite-ri
+cargo build --release -p grimlite-headless</code></pre>
+        </div>
+        <p>Building requires Rust <code>1.99.1</code> (see <code>rust-toolchain.toml</code>), and Java 17+/21 for Gradle/Android.</p>
+      </section>
+
+      <!-- 11 DOWNLOAD BOTS -->
+      <section class="doc-section reveal" id="download-bot">
+        <h2><span class="sec-num">11</span> Download Bots</h2>
+        <p class="lead">The <a href="downloads.html">Download Bots</a> page holds the entire <code>bots/</code> folder: <strong>82 files</strong> (68 of them <code>.gbot</code>) in <strong>11 categories</strong> — downloadable per file, per category (ZIP), or all at once in a single ZIP.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Category</th><th>Count</th><th>Contents</th></tr></thead>
+            <tbody>
+              <tr><td><strong>Archmage</strong></td><td>10</td><td>ArchMage questline: Tapping Into the Arcane, Aethereal Flow, Tracing Ley Lines, Thaumaturgy, Book of Magus/Fire/Ice/Aether/Arcana, Unbound Thread.</td></tr>
+              <tr><td><strong>Darkon</strong></td><td>16</td><td>Darkon storyline, Banana quests, class quests (Dawn Before Dusk, Dusk Before Dawn, Love and Loss, Your Graden), etc.</td></tr>
+              <tr><td><strong>Echo's King</strong></td><td>2</td><td>Alden's Liberation Armor, Royal Dragon Sword.</td></tr>
+              <tr><td><strong>Kathool</strong></td><td>5</td><td>Kathool zone JSON configs (reference notes, not .gbot).</td></tr>
+              <tr><td><strong>Lord of Order</strong></td><td>10</td><td>Lord of Order class quests 1–10.</td></tr>
+              <tr><td><strong>Legion Revenant</strong></td><td>4</td><td>DarkToken, LF1_Li, LF2_Li, LF3_Li.</td></tr>
+              <tr><td><strong>Lae / Dark Knight</strong></td><td>11</td><td>A Dark Knight series, Grace Orb, Vindicator Crest, Hollow Soul farm, etc.</td></tr>
+              <tr><td><strong>Maid Remake</strong></td><td>10</td><td>Ascended Eclipse &amp; Gramiel JSON configs, AscendEclipse.gbot, role notes.</td></tr>
+              <tr><td><strong>Malgor</strong></td><td>6</td><td>Acquiescence, Elemental Core, Garish Remnant, Prismatic Seams, Unbound Thread, Willpower.</td></tr>
+              <tr><td><strong>Verus DoomKnight</strong></td><td>7</td><td>Verus DoomKnight class quests 9411–9419.</td></tr>
+              <tr><td><strong>General</strong></td><td>1</td><td>Combat_Trophy_Captain_Only_new.gbot.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Detailed installation steps are on the download page: <a href="downloads.html#how-to-install">How to install bots</a>.</p>
+      </section>
+
+      <!-- 12 FAQ -->
+      <section class="doc-section reveal" id="faq">
+        <h2><span class="sec-num">12</span> FAQ</h2>
+        <div class="accordion" data-single>
+          <div class="acc-item open">
+            <button class="acc-head">What is the difference between Auto Attack, .gbot, and Maid?<span class="chev">▾</span></button>
+            <div class="acc-body"><div class="acc-inner"><div><strong>Auto Attack</strong> = instant scriptless combat loop using your class's Smart Combat combo. <strong>.gbot</strong> = branching scripts for complex quest/map/item flows. <strong>Maid</strong> = follower/party engine for supporting a leader and handling ultra boss mechanics. They can be used in turn; do not run Auto Attack and a combat script at the same time on the same tab.</div></div></div>
+          </div>
+          <div class="acc-item">
+            <button class="acc-head">Do Grimlite-Li / Grimoire .gbot scripts work?<span class="chev">▾</span></button>
+            <div class="acc-body"><div class="acc-inner"><div>Yes. Grimlite Ri supports the <code>$type</code> + <code>$values</code> format and plain JSON arrays, including the main Grimlite-Li commands, nested <code>LoadBot</code>/<code>Return</code>, Boosts, conditional statements, and Special Handlers.</div></div></div>
+          </div>
+          <div class="acc-item">
+            <button class="acc-head">How does the combo know which class I am using?<span class="chev">▾</span></button>
+            <div class="acc-body"><div class="acc-inner"><div>On every combat tick, Smart Combat reads the class name from the game and matches it against profile <code>name</code> / <code>aliases</code>. If it matches, the profile activates immediately; when the class changes, counters and rotation reset automatically. Details in <a href="#auto-attack-combo">section 04</a>.</div></div></div>
+          </div>
+          <div class="acc-item">
+            <button class="acc-head">Why is my combo not casting anything?<span class="chev">▾</span></button>
+            <div class="acc-body"><div class="acc-inner"><div>Check: (1) there is no target yet or the monster is still in <em>Counter Attack</em>; (2) the class name does not match the profile — click <strong>Use Equipped</strong> in the editor; (3) you are in Priority mode and no rule matches / the skill is on cooldown with <strong>Wait</strong> enabled; (4) a guard is blocking the skill; (5) an aura name is misspelled or its value is 0; (6) in Maid, <strong>Use Smart Combat</strong> is not checked or Maid has not been started.</div></div></div>
+          </div>
+          <div class="acc-item">
+            <button class="acc-head">Where are my settings files stored?<span class="chev">▾</span></button>
+            <div class="acc-body"><div class="acc-inner"><div>In the app data folder <code>&lt;app_data_dir&gt;/Grimlite-Ri/</code> (e.g. <code>~/Library/Caches/Grimlite-Ri</code> on macOS, <code>~/.cache/Grimlite-Ri</code> on Linux, the app cache folder on Windows/Android). It contains <code>smart_combat.json</code>, <code>hotkeys.json</code>, <code>floating_keys.json</code>, and the <code>plugins/</code> folder.</div></div></div>
+          </div>
+          <div class="acc-item">
+            <button class="acc-head">How do I update Grimlite Ri?<span class="chev">▾</span></button>
+            <div class="acc-body"><div class="acc-inner"><div>The <strong>About</strong> menu has a Software Updater that checks GitHub Releases once a day or on demand. Desktop supports in-place updates; Android downloads the new APK directly. You can also download manually from the Releases page.</div></div></div>
+          </div>
+          <div class="acc-item">
+            <button class="acc-head">Can the Kathool/*.json files be run directly?<span class="chev">▾</span></button>
+            <div class="acc-body"><div class="acc-inner"><div>Not yet — their format differs from <code>.gbot</code> and is currently not read by the <code>.gbot</code> loader. Use them as quest/item-whitelist references, or convert them to <code>.gbot</code>.</div></div></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 13 TROUBLESHOOTING -->
+      <section class="doc-section reveal" id="troubleshooting">
+        <h2><span class="sec-num">13</span> Troubleshooting</h2>
+        <ul>
+          <li><strong>Bot will not start:</strong> make sure you are logged in and the character is in-game (not on the login screen). Check the <em>Info</em> tab to confirm the command count is &gt; 0.</li>
+          <li><strong>Script stops on its own:</strong> check Logs → Debug/Script tabs. The bot also stops automatically on death (unless <em>Restart upon death</em> is on), logout, or when Anti-Mod detects staff.</li>
+          <li><strong>Maid is not following the target:</strong> make sure the target username is correct &amp; in the same map (or a goto-able map), <em>Unfollow</em> (hotkey <kbd>R</kbd>) is not active, and <em>Locked Map Handler</em> has the right alternative maps.</li>
+          <li><strong>Lag Killer wallpaper does not appear:</strong> pick the image again via <strong>Options → Lag Killer Wallpaper → Choose...</strong> and click <strong>Clear</strong> if the cache is broken.</li>
+          <li><strong>Android feels heavy:</strong> lower Render Scale (540p), pick OpenGL ES or Vulkan to match your device, enable Low Resource Mode, or use <strong>Free Memory Now</strong>.</li>
+          <li><strong>Linux headless crashes on a VM / old GPU:</strong> run with <code>GRIMLITE_RENDERER=glow ./grimlite-headless</code>.</li>
+          <li><strong>Plugin error:</strong> open Plugin Manager — the <em>Lua Error</em> message appears on the plugin card. Click <strong>Reload</strong> after fixing the file.</li>
+        </ul>
+      </section>
+
+      <!-- 14 DISCLAIMER -->
+      <section class="doc-section reveal" id="disclaimer">
+        <h2><span class="sec-num">14</span> Disclaimer &amp; License</h2>
+        <div class="callout callout-danger">
+          <div class="ic">⚠️</div>
+          <div><strong>AdventureQuest Worlds (AQW)</strong> and all its assets are trademarks &amp; copyrights of <strong>Artix Entertainment, LLC</strong>. Grimlite Ri is an independent open-source project and is not affiliated with, endorsed by, or sponsored by Artix Entertainment. Use at your own risk — botting may violate AQW's Terms of Service and risk account bans.</div>
+        </div>
+        <ul>
+          <li><strong>License:</strong> Grimlite Ri is licensed under the <strong>GNU GPL v3.0 or later (GPL-3.0-or-later)</strong>.</li>
+          <li><strong>Credits:</strong> Grimlite-Li, grimlite-li-swf, ruffle-aqw (Froztt13 / muktiarafi, Mugetsu &amp; Turu patches), Ruffle, egui, wgpu.</li>
+          <li><strong>Source:</strong> <a href="https://github.com/Froztt13/Grimlite-Ri" target="_blank" rel="noopener">github.com/Froztt13/Grimlite-Ri</a></li>
+        </ul>
+      </section>
+
+    </main>
+  </div>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-brand">
+          <a class="brand" href="index.html">
+            <img src="assets/img/grimlite-icon.png" alt="Grimlite Ri icon" />
+            <span>Grimlite <b>Ri</b></span>
+          </a>
+          <p>Grimlite-Li rebuilt in Rust + Ruffle + egui for AdventureQuest Worlds. Built for Rust performance, smooth Ruffle FPS, and multi-platform support. Open source under GPL-3.0-or-later.</p>
+        </div>
+        <div class="footer-col">
+          <h4>Documentation</h4>
+          <a href="docs.html#features">Features</a>
+          <a href="docs.html#usage">How to Use</a>
+          <a href="docs.html#auto-attack-combo">Auto Attack Combo</a>
+          <a href="docs.html#maid">Maid Remake</a>
+          <a href="docs.html#plugins">Lua Plugins</a>
+        </div>
+        <div class="footer-col">
+          <h4>Resources</h4>
+          <a href="downloads.html">Download Bots</a>
+          <a href="downloads.html#how-to-install">How to Install Bots</a>
+          <a href="https://github.com/Froztt13/Grimlite-Ri/releases" target="_blank" rel="noopener">Releases</a>
+          <a href="https://github.com/Froztt13/Grimlite-Ri" target="_blank" rel="noopener">Source Code</a>
+        </div>
+        <div class="footer-col">
+          <h4>Community</h4>
+          <a href="https://github.com/Froztt13/Grimlite-Ri/issues" target="_blank" rel="noopener">GitHub Issues</a>
+          <a href="docs.html#faq">FAQ</a>
+          <a href="docs.html#troubleshooting">Troubleshooting</a>
+          <a href="docs.html#disclaimer">Disclaimer</a>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <span>© 2026 Grimlite Ri contributors · GPL-3.0-or-later</span>
+        <span>AdventureQuest Worlds © Artix Entertainment, LLC. Not affiliated with or endorsed by Artix Entertainment.</span>
+      </div>
+    </div>
+  </footer>
+
+  <button id="to-top" aria-label="Back to top">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>
+  </button>
+  <div id="toast"></div>
+
+  <script src="assets/js/main.js"></script>
+</body>
+</html>

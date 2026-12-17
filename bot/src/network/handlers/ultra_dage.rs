@@ -32,7 +32,7 @@ impl SpecialPacketHandler for UltraDageHandler {
         if outbound {
             return;
         }
-        if let Some(zone_set) = extract_zone_set(&message.content) {
+        if let Some(zone_set) = extract_zone_set(message) {
             let (x, y) = Self::zone_coords(&zone_set);
             bot.spawn_flash_action("walkTo", vec![FlashArg::from(x), FlashArg::from(y)]);
         }

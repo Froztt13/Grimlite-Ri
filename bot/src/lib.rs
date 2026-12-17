@@ -30,7 +30,8 @@ use crate::spammer::PacketSpammer;
 use crate::state::{GameState, PlayerSnapshot, StatePacketInterceptor};
 use crate::tamper::TamperEngine;
 use parking_lot::{Mutex, RwLock};
-use std::sync::Arc;
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Weak};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -61,6 +62,8 @@ pub struct Bot {
     inv_syncing: AtomicBool,
     hide_players_from_game: AtomicBool,
     jump_gen: std::sync::atomic::AtomicU64,
+    /// Single persistent worker executing fire-and-forget Flash actions in order.
+    action_tx: Sender<(&'static str, Vec<FlashArg>)>,
 }
 
 impl Bot {
@@ -87,6 +90,8 @@ impl Bot {
         capture.add_interceptor(tamper.clone());
         capture.start();
 
+        let (action_tx, action_rx) = mpsc::channel::<(&'static str, Vec<FlashArg>)>();
+
         let bot = Arc::new(Self {
             host: RwLock::new(None),
             capture,
@@ -110,9 +115,27 @@ impl Bot {
             inv_syncing: AtomicBool::new(false),
             hide_players_from_game: AtomicBool::new(false),
             jump_gen: std::sync::atomic::AtomicU64::new(0),
+            action_tx,
         });
 
         let weak_bot = Arc::downgrade(&bot);
+        {
+            let worker_bot: Weak<Bot> = weak_bot.clone();
+            let _ = std::thread::Builder::new()
+                .name("grimlite-action".into())
+                .spawn(move || {
+                    while let Ok((name, args)) = action_rx.recv() {
+                        let Some(bot) = worker_bot.upgrade() else {
+                            break;
+                        };
+                        if let Some(flash) = bot.flash()
+                            && let Err(e) = flash.call_str(name, &args)
+                        {
+                            bot.logs.push_debug(format!("[Action {name}] {e}"));
+                        }
+                    }
+                });
+        }
         special_handler.attach_bot(weak_bot.clone());
         maid_router.attach_bot(weak_bot.clone());
         {
@@ -174,18 +197,13 @@ impl Bot {
         bot
     }
 
-    /// Runs a one-off Flash call on a background thread so the UI thread never blocks.
+    /// Queues a one-off Flash call on the persistent action worker so the UI thread never
+    /// blocks and no OS thread is spawned per action.
     pub fn spawn_flash_action(self: &Arc<Self>, name: &'static str, args: Vec<FlashArg>) {
-        let bot = Arc::clone(self);
-        let _ = std::thread::Builder::new()
-            .name("grimlite-action".into())
-            .spawn(move || {
-                if let Some(flash) = bot.flash() {
-                    if let Err(e) = flash.call_str(name, &args) {
-                        bot.logs.push_debug(format!("[Action {name}] {e}"));
-                    }
-                }
-            });
+        if let Err(e) = self.action_tx.send((name, args)) {
+            self.logs
+                .push_debug(format!("[Action {name}] worker stopped: {e}"));
+        }
     }
 
     /// Spawns a background auto-login sequence for this tab's Flash player:
@@ -381,8 +399,9 @@ impl Bot {
                     if bot.jump_gen.load(Ordering::Acquire) != jump_id {
                         return;
                     }
-                    let snap = bot.state.snapshot();
-                    if !snap.cell.is_empty() && !snap.cell.eq_ignore_ascii_case(&target_cell) {
+                    let (cell_now, pad_now) =
+                        bot.read_player(|p| (p.cell.clone(), p.pad.clone()));
+                    if !cell_now.is_empty() && !cell_now.eq_ignore_ascii_case(&target_cell) {
                         continue;
                     }
                     let avail = query_available_pads(&flash);
@@ -391,10 +410,10 @@ impl Bot {
                     }
                     *bot.state.available_pads.write() = avail.clone();
 
-                    let cur_pad = if snap.pad.is_empty() {
+                    let cur_pad = if pad_now.is_empty() {
                         initial_pad.as_str()
                     } else {
-                        snap.pad.as_str()
+                        pad_now.as_str()
                     };
                     if !avail.contains(&cur_pad.to_ascii_lowercase()) {
                         let safe_pad = choose_fallback_pad(&avail);
@@ -557,7 +576,7 @@ impl Bot {
     }
 
     pub fn is_logged_in(&self) -> bool {
-        self.state.snapshot().logged_in
+        self.state.is_logged_in()
     }
 
     pub fn set_host(self: &Arc<Self>, host: Arc<dyn FlashHost>) {
@@ -704,7 +723,7 @@ impl Bot {
                     if !bot.is_game_loaded() {
                         continue;
                     }
-                    let logged_in = bot.state.snapshot().logged_in;
+                    let logged_in = bot.state.is_logged_in();
                     let just_logged_in = logged_in && !was_logged_in;
                     was_logged_in = logged_in;
 

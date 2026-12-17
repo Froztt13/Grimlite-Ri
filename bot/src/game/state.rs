@@ -104,11 +104,17 @@ pub struct GameState {
     pub last_animation_message: RwLock<String>,
     pub enemy_auras: RwLock<HashMap<(i32, String), std::time::Instant>>,
     pub afk: std::sync::atomic::AtomicBool,
+    logged_in: std::sync::atomic::AtomicBool,
 }
 
 impl GameState {
     pub fn is_afk(&self) -> bool {
         self.afk.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Lock-free login state mirror, kept in sync with `PlayerSnapshot::logged_in`.
+    pub fn is_logged_in(&self) -> bool {
+        self.logged_in.load(std::sync::atomic::Ordering::Acquire)
     }
 
     pub fn set_afk(&self, val: bool) {
@@ -119,10 +125,22 @@ impl GameState {
         self.player.read().clone()
     }
 
+    /// Cached lowercase username for case-insensitive packet matching (e.g. `ct` ticks).
+    pub fn username_lower(&self) -> String {
+        let username = self.player.read().username.clone();
+        if username.is_ascii() {
+            username.to_ascii_lowercase()
+        } else {
+            username.to_lowercase()
+        }
+    }
+
     pub fn update_player(&self, snap: PlayerSnapshot) {
         if !snap.logged_in {
             self.set_afk(false);
         }
+        self.logged_in
+            .store(snap.logged_in, std::sync::atomic::Ordering::Release);
         *self.player.write() = snap;
     }
 
@@ -165,27 +183,30 @@ impl GameState {
     }
 
     pub fn cell_list(&self) -> Vec<String> {
-        let mut cells = Vec::new();
-        let mut push_unique = |c: &str| {
+        fn push_cell(cells: &mut Vec<String>, seen: &mut HashSet<String>, c: &str) {
             let trimmed = c.trim();
-            if !trimmed.is_empty()
-                && !cells
-                    .iter()
-                    .any(|x: &String| x.eq_ignore_ascii_case(trimmed))
-            {
+            if trimmed.is_empty() {
+                return;
+            }
+            if seen.insert(trimmed.to_ascii_lowercase()) {
                 cells.push(trimmed.to_string());
             }
-        };
+        }
+
+        let mut cells = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
         for c in self.map_cells.read().iter() {
-            push_unique(c);
+            push_cell(&mut cells, &mut seen, c);
         }
-        let cur = self.player.read().cell.clone();
-        push_unique(&cur);
+        {
+            let player = self.player.read();
+            push_cell(&mut cells, &mut seen, &player.cell);
+        }
         for m in self.monsters.read().iter() {
-            push_unique(&m.cell);
+            push_cell(&mut cells, &mut seen, &m.cell);
         }
-        push_unique("Enter");
-        push_unique("Blank");
+        push_cell(&mut cells, &mut seen, "Enter");
+        push_cell(&mut cells, &mut seen, "Blank");
         cells
     }
 
@@ -270,6 +291,8 @@ impl GameState {
     }
 
     pub fn reset_session(&self) {
+        self.logged_in
+            .store(false, std::sync::atomic::Ordering::Release);
         *self.player.write() = PlayerSnapshot::default();
         *self.user_id.write() = 0;
         *self.room_id.write() = 0;
@@ -313,7 +336,9 @@ impl Interceptor for StatePacketInterceptor {
         }
         let text = message.content.trim();
         if text.starts_with('{') {
-            self.handle_json_packet(text);
+            if let Some(root) = message.parsed_json() {
+                self.handle_json_packet(root);
+            }
         } else if text.starts_with("%xt%") {
             self.handle_xt_packet(text);
         }
@@ -321,10 +346,7 @@ impl Interceptor for StatePacketInterceptor {
 }
 
 impl StatePacketInterceptor {
-    fn handle_json_packet(&self, text: &str) {
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(text) else {
-            return;
-        };
+    fn handle_json_packet(&self, v: &serde_json::Value) {
         let Some(o) = v.get("b").and_then(|b| b.get("o")) else {
             return;
         };
@@ -1038,7 +1060,7 @@ impl StatePacketInterceptor {
             }
             "ct" => {
                 // Update player HP/MP from combat ticks
-                let uname = self.state.player.read().username.to_lowercase();
+                let uname = self.state.username_lower();
                 if let Some(p_map) = o.get("p").and_then(|p| p.as_object()) {
                     if let Some(me) = p_map.get(&uname) {
                         let mut p = self.state.player.write();
@@ -1108,63 +1130,91 @@ impl StatePacketInterceptor {
     }
 
     fn handle_xt_packet(&self, text: &str) {
-        let parts: Vec<&str> = text.split('%').collect();
-        if parts.len() < 4 {
+        // %xt%<cmd>%<room>%<payload>%... — fields start after the room number.
+        let mut it = text.split('%');
+        let (Some(_), Some(_), Some(cmd)) = (it.next(), it.next(), it.next()) else {
             return;
-        }
-        match parts[2] {
+        };
+        let mut fields = it.skip(1);
+        match cmd {
             "loginResponse" => {
                 // %xt%loginResponse%-1%true%<userId>%<username>%...
-                if parts.len() >= 7 && parts[4].eq_ignore_ascii_case("true") {
-                    if let Ok(uid) = parts[5].parse::<i32>() {
+                let (Some(ok), Some(uid), Some(username)) =
+                    (fields.next(), fields.next(), fields.next())
+                else {
+                    return;
+                };
+                if ok.eq_ignore_ascii_case("true") {
+                    if let Ok(uid) = uid.parse::<i32>() {
                         *self.state.user_id.write() = uid;
                     }
                     let mut p = self.state.player.write();
                     p.logged_in = true;
-                    p.username = parts[6].to_string();
+                    self.state
+                        .logged_in
+                        .store(true, std::sync::atomic::Ordering::Release);
+                    p.username = username.to_string();
                     p.alive = true;
                     self.state.set_afk(false);
                     self.logs
                         .push_debug(format!("[Login] Connected as {}", p.username));
                 }
             }
-            "uotls" if parts.len() >= 6 => {
+            "uotls" => {
                 // %xt%uotls%-1%<username>%afk:true%
+                let (Some(user), Some(movement)) = (fields.next(), fields.next()) else {
+                    return;
+                };
                 let my_user = self.state.player.read().username.clone();
-                if !my_user.is_empty() && parts[4].eq_ignore_ascii_case(&my_user) {
-                    if parts[5].contains("afk:true") {
+                if !my_user.is_empty() && user.eq_ignore_ascii_case(&my_user) {
+                    if movement.contains("afk:true") {
                         self.state.set_afk(true);
-                    } else if parts[5].contains("afk:false") {
+                    } else if movement.contains("afk:false") {
                         self.state.set_afk(false);
                     }
                 }
             }
-            "chatm" if parts.len() >= 6 => {
-                let formatted = format!("{}{}", parts[5], parts[4])
+            "chatm" => {
+                // %xt%chatm%<room>%<channel>~<message>%<sender>%...
+                let (Some(body), Some(sender)) = (fields.next(), fields.next()) else {
+                    return;
+                };
+                let formatted = format!("{sender}{body}")
                     .replace("zone~", ": ")
                     .replace("guild~", "[GUILD]: ")
                     .replace("party~", "[PARTY]: ");
                 self.logs.push_chat(formatted);
             }
-            "whisper" if parts.len() >= 7 => {
-                let my_user = self.state.player.read().username.clone();
-                let prefix = if parts[6].eq_ignore_ascii_case(&my_user) {
-                    format!("From {}", parts[5])
-                } else {
-                    format!("To {}", parts[6])
+            "whisper" => {
+                // %xt%whisper%<room>%<message>%<sender>%<target>%...
+                let (Some(message), Some(sender), Some(target)) =
+                    (fields.next(), fields.next(), fields.next())
+                else {
+                    return;
                 };
-                self.logs.push_chat(format!("{prefix}: {}", parts[4]));
+                let my_user = self.state.player.read().username.clone();
+                let prefix = if target.eq_ignore_ascii_case(&my_user) {
+                    format!("From {sender}")
+                } else {
+                    format!("To {target}")
+                };
+                self.logs.push_chat(format!("{prefix}: {message}"));
             }
-            "message" if parts.len() >= 5 => {
-                self.logs.push_chat(parts[4]);
+            "message" => {
+                if let Some(message) = fields.next() {
+                    self.logs.push_chat(message);
+                }
             }
-            "warning" if parts.len() >= 5 => {
-                self.logs
-                    .push_debug(format!("[Server Warning] {}", parts[4]));
-                self.logs.push_chat(format!("[Warning] {}", parts[4]));
+            "warning" => {
+                if let Some(message) = fields.next() {
+                    self.logs.push_debug(format!("[Server Warning] {message}"));
+                    self.logs.push_chat(format!("[Warning] {message}"));
+                }
             }
-            "server" if parts.len() >= 5 => {
-                self.logs.push_debug(format!("[Server] {}", parts[4]));
+            "server" => {
+                if let Some(message) = fields.next() {
+                    self.logs.push_debug(format!("[Server] {message}"));
+                }
             }
             _ => {}
         }
@@ -1274,5 +1324,24 @@ mod tests {
         );
         interceptor.intercept(&mut abs_msg, false);
         assert_eq!(state.inventory_list()[0].qty, 8);
+    }
+
+    #[test]
+    fn parses_xt_login_and_chat_packets() {
+        let state = Arc::new(GameState::default());
+        let logs = Arc::new(LogBuffer::default());
+        let interceptor = StatePacketInterceptor::new(state.clone(), logs.clone());
+
+        let mut login = MessageInfo::new("%xt%loginResponse%-1%true%42%Hero%");
+        interceptor.intercept(&mut login, false);
+        assert!(state.is_logged_in());
+        assert_eq!(state.snapshot().username, "Hero");
+        assert_eq!(state.user_id(), 42);
+
+
+        let mut chat = MessageInfo::new("%xt%chatm%100%zone~Hello%Hero%");
+        interceptor.intercept(&mut chat, false);
+        let line = logs.chat_lines().pop().unwrap();
+        assert!(line.ends_with("] Hero: Hello"), "unexpected chat line: {line}");
     }
 }

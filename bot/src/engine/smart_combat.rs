@@ -4,10 +4,11 @@
 //! (`SmartClassProfile`) persisted to `<app_data_dir>/smart_combat.json`, while preserving
 //! full parity with the built-in class combos (CSH, Arcana Invoker, VHL, HBV, etc.).
 
+use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use parking_lot::RwLock;
+use std::sync::OnceLock;
 
 /// Maximum 0-based skill slot index supported by Smart Combat (`0..=5` for Skills 1-6).
 pub const MAX_SKILL_IDX: usize = 5;
@@ -41,10 +42,66 @@ fn default_max_hp() -> i32 {
 }
 
 pub fn normalize_aura_key(name: &str) -> String {
-    name.chars()
-        .filter(|c| !c.is_whitespace() && *c != '-' && *c != '_')
-        .map(|c| c.to_ascii_lowercase())
-        .collect()
+    let mut out = String::with_capacity(name.len());
+    out.extend(
+        name.chars()
+            .filter(|c| !c.is_whitespace() && *c != '-' && *c != '_')
+            .map(|c| c.to_ascii_lowercase()),
+    );
+    out
+}
+
+/// Stack buffer used to normalize lookup keys without heap allocation in the common ASCII case.
+struct KeyBuf {
+    stack: [u8; 64],
+    heap: String,
+}
+
+impl KeyBuf {
+    fn new() -> Self {
+        Self {
+            stack: [0; 64],
+            heap: String::new(),
+        }
+    }
+
+    fn aura(&mut self, name: &str) -> &str {
+        let mut len = 0usize;
+        let mut ascii_fast = true;
+        for b in name.bytes() {
+            if b.is_ascii_whitespace() || b == b'-' || b == b'_' {
+                continue;
+            }
+            if !b.is_ascii() || len >= self.stack.len() {
+                ascii_fast = false;
+                break;
+            }
+            self.stack[len] = b.to_ascii_lowercase();
+            len += 1;
+        }
+        if ascii_fast {
+            // SAFETY: every byte written is ASCII.
+            return unsafe { std::str::from_utf8_unchecked(&self.stack[..len]) };
+        }
+        self.heap.clear();
+        self.heap.push_str(&normalize_aura_key(name));
+        &self.heap
+    }
+
+    fn counter(&mut self, name: &str) -> &str {
+        let trimmed = name.trim();
+        if trimmed.len() <= self.stack.len() && trimmed.is_ascii() {
+            for (i, b) in trimmed.bytes().enumerate() {
+                self.stack[i] = b.to_ascii_lowercase();
+            }
+            // SAFETY: every byte written is ASCII.
+            return unsafe { std::str::from_utf8_unchecked(&self.stack[..trimmed.len()]) };
+        }
+        self.heap.clear();
+        self.heap
+            .extend(trimmed.chars().flat_map(char::to_lowercase));
+        &self.heap
+    }
 }
 
 impl CombatState {
@@ -54,16 +111,29 @@ impl CombatState {
     }
 
     pub fn self_aura(&self, name: &str) -> i32 {
-        let key = normalize_aura_key(name);
-        self.self_auras.get(&key).copied().unwrap_or(0)
+        if self.self_auras.is_empty() {
+            return 0;
+        }
+        let mut key = KeyBuf::new();
+        let norm = key.aura(name);
+        self.self_auras
+            .get(norm)
+            .or_else(|| self.self_auras.get(name))
+            .copied()
+            .unwrap_or(0)
     }
 
     pub fn target_aura(&self, name: &str) -> i32 {
-        if !self.has_target {
+        if !self.has_target || self.target_auras.is_empty() {
             return 0;
         }
-        let key = normalize_aura_key(name);
-        self.target_auras.get(&key).copied().unwrap_or(0)
+        let mut key = KeyBuf::new();
+        let norm = key.aura(name);
+        self.target_auras
+            .get(norm)
+            .or_else(|| self.target_auras.get(name))
+            .copied()
+            .unwrap_or(0)
     }
 
     pub fn normalized_class(&self) -> String {
@@ -74,11 +144,31 @@ impl CombatState {
         self.ready.get(skill_idx).copied().unwrap_or(false)
     }
 
+    /// Normalizes all aura map keys in place once after deserialization so rule evaluation can
+    /// do allocation-free lookups for the common already-normalized keys.
+    pub fn normalize_auras(&mut self) {
+        rekey_auras(&mut self.self_auras);
+        rekey_auras(&mut self.target_auras);
+    }
+
     /// Evaluates class-specific HP/MP/aura safety guards against the built-in default presets.
     pub fn can_use_skill(&self, skill_idx: usize) -> bool {
-        let defaults = default_class_profiles();
-        let profile = find_matching_profile(&defaults, &self.class_name);
+        let profile = find_matching_profile(default_class_profiles(), &self.class_name);
         is_skill_allowed_by_profile(self, &HashMap::new(), profile, skill_idx)
+    }
+}
+
+fn rekey_auras(map: &mut HashMap<String, i32>) {
+    if map.is_empty() {
+        return;
+    }
+    let needs_rekey = map.keys().any(|k| normalize_aura_key(k) != *k);
+    if !needs_rekey {
+        return;
+    }
+    let old = std::mem::take(map);
+    for (k, v) in old {
+        *map.entry(normalize_aura_key(&k)).or_insert(0) += v;
     }
 }
 
@@ -211,12 +301,53 @@ impl SmartCondition {
     }
 
     pub fn eval(&self, state: &CombatState, counters: &HashMap<String, i32>) -> bool {
+        let mut key = KeyBuf::new();
+        self.eval_with_buf(state, counters, &mut key)
+    }
+
+    fn eval_with_buf(
+        &self,
+        state: &CombatState,
+        counters: &HashMap<String, i32>,
+        key: &mut KeyBuf,
+    ) -> bool {
         let lhs = match self.kind {
             ConditionKind::HpPct => state.hp_pct(),
             ConditionKind::Mp => state.mp,
-            ConditionKind::SelfAura => state.self_aura(&self.key),
-            ConditionKind::TargetAura => state.target_aura(&self.key),
-            ConditionKind::Counter => counters.get(&normalize_counter_key(&self.key)).copied().unwrap_or(0),
+            ConditionKind::SelfAura => {
+                if state.self_auras.is_empty() {
+                    0
+                } else {
+                    let norm = key.aura(&self.key);
+                    state
+                        .self_auras
+                        .get(norm)
+                        .or_else(|| state.self_auras.get(&self.key))
+                        .copied()
+                        .unwrap_or(0)
+                }
+            }
+            ConditionKind::TargetAura => {
+                if !state.has_target || state.target_auras.is_empty() {
+                    0
+                } else {
+                    let norm = key.aura(&self.key);
+                    state
+                        .target_auras
+                        .get(norm)
+                        .or_else(|| state.target_auras.get(&self.key))
+                        .copied()
+                        .unwrap_or(0)
+                }
+            }
+            ConditionKind::Counter => {
+                let norm = key.counter(&self.key);
+                counters
+                    .get(norm)
+                    .or_else(|| counters.get(&self.key))
+                    .copied()
+                    .unwrap_or(0)
+            }
             ConditionKind::SkillReady => {
                 let idx = self.value.saturating_sub(1) as usize;
                 let ready = i32::from(state.is_skill_ready(idx));
@@ -322,10 +453,15 @@ fn eval_conditions(
     if conditions.is_empty() {
         return true;
     }
+    let mut key = KeyBuf::new();
     if match_any {
-        conditions.iter().any(|c| c.eval(state, counters))
+        conditions
+            .iter()
+            .any(|c| c.eval_with_buf(state, counters, &mut key))
     } else {
-        conditions.iter().all(|c| c.eval(state, counters))
+        conditions
+            .iter()
+            .all(|c| c.eval_with_buf(state, counters, &mut key))
     }
 }
 
@@ -398,16 +534,18 @@ impl SmartCombatState {
     }
 
     pub fn counter(&self, name: &str) -> i32 {
+        let mut key = KeyBuf::new();
+        let norm = key.counter(name);
         self.counters
-            .get(&normalize_counter_key(name))
+            .get(norm)
+            .or_else(|| self.counters.get(name.trim()))
             .copied()
             .unwrap_or(0)
     }
 
     /// Evaluates using the built-in default presets (convenient for tests/headless fallback).
     pub fn choose_skill(&mut self, state: &CombatState) -> Option<usize> {
-        let defaults = default_class_profiles();
-        let profile = find_matching_profile(&defaults, &state.class_name);
+        let profile = find_matching_profile(default_class_profiles(), &state.class_name);
         self.choose_skill_with(state, profile)
     }
 
@@ -493,7 +631,8 @@ impl Default for SmartCombatStore {
 
 impl SmartCombatStore {
     pub fn new() -> Self {
-        let loaded = load_profiles_from_disk().unwrap_or_else(default_class_profiles);
+        let loaded = load_profiles_from_disk()
+            .unwrap_or_else(|| default_class_profiles().to_vec());
         Self {
             profiles: RwLock::new(loaded),
         }
@@ -514,6 +653,13 @@ impl SmartCombatStore {
         find_matching_profile(&guard, class_name).cloned()
     }
 
+    /// Runs `f` with the matching profile borrowed under the read lock (no clone).
+    pub fn with_profile<R>(&self, class_name: &str, f: impl FnOnce(Option<&SmartClassProfile>) -> R) -> R {
+        let guard = self.profiles.read();
+        let profile = find_matching_profile(&guard, class_name);
+        f(profile)
+    }
+
     pub fn save_profiles(&self, profiles: Vec<SmartClassProfile>) -> Result<(), String> {
         save_profiles_to_disk(&profiles)?;
         *self.profiles.write() = profiles;
@@ -522,8 +668,8 @@ impl SmartCombatStore {
 
     pub fn reset_defaults(&self) -> Result<Vec<SmartClassProfile>, String> {
         let defaults = default_class_profiles();
-        self.save_profiles(defaults.clone())?;
-        Ok(defaults)
+        self.save_profiles(defaults.to_vec())?;
+        Ok(defaults.to_vec())
     }
 }
 
@@ -551,7 +697,13 @@ fn save_profiles_to_disk(profiles: &[SmartClassProfile]) -> Result<(), String> {
 }
 
 /// Canonical Single Source of Truth for all built-in Smart Combat class profiles.
-pub fn default_class_profiles() -> Vec<SmartClassProfile> {
+/// Allocated once and shared for the lifetime of the process.
+pub fn default_class_profiles() -> &'static [SmartClassProfile] {
+    static DEFAULTS: OnceLock<Vec<SmartClassProfile>> = OnceLock::new();
+    DEFAULTS.get_or_init(build_default_class_profiles).as_slice()
+}
+
+fn build_default_class_profiles() -> Vec<SmartClassProfile> {
     vec![
         SmartClassProfile {
             name: "Chrono ShadowSlayer".into(),
@@ -836,6 +988,30 @@ pub fn default_class_profiles() -> Vec<SmartClassProfile> {
                 match_any: false,
                 conditions: vec![SmartCondition::self_aura("Feeding", CompareOp::Lt, 5)],
             }],
+        },
+        SmartClassProfile {
+            name: "TimeKeeper".into(),
+            aliases: vec!["TimeKiller".into()],
+            mode: RotationMode::Rotating,
+            rules: vec![SmartRule {
+                skill_idx: 2,
+                match_any: false,
+                conditions: vec![SmartCondition::self_aura("Compress Time", CompareOp::Le, 0)],
+                stop_if_unready: false,
+                counter_action: CounterAction::None,
+            }],
+            guards: vec![
+                SmartGuard {
+                    skill_idx: 3,
+                    match_any: false,
+                    conditions: vec![SmartCondition::self_aura("Temporal Rift", CompareOp::Lt, 4)],
+                },
+                SmartGuard {
+                    skill_idx: 2,
+                    match_any: false,
+                    conditions: vec![SmartCondition::self_aura("Compress Time", CompareOp::Gt, 0)],
+                },
+            ],
         },
     ]
 }

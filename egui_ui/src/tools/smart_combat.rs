@@ -233,7 +233,7 @@ impl SmartCombatWindow {
         let mut save_clicked = false;
 
         let prof_name = self.profiles[self.selected_idx].name.clone();
-        let has_default = find_matching_profile(&default_class_profiles(), &prof_name).is_some();
+        let has_default = find_matching_profile(default_class_profiles(), &prof_name).is_some();
 
         // Top metadata bar
         theme::card(ui, "Class Profile", |ui| {
@@ -402,8 +402,8 @@ impl SmartCombatWindow {
             self.dirty = true;
         }
         if reset_this_class {
-            let defaults = default_class_profiles();
-            if let Some(def) = find_matching_profile(&defaults, &prof_name).cloned() {
+            if let Some(def) = find_matching_profile(default_class_profiles(), &prof_name).cloned()
+            {
                 self.profiles[self.selected_idx] = def;
                 self.last_selected_for_buf = None;
                 self.dirty = true;

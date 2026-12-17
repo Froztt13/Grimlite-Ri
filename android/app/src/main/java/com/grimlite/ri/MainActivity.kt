@@ -4,11 +4,14 @@ import android.Manifest
 import android.app.Activity
 import android.app.GameManager
 import android.app.GameState
+import android.app.PendingIntent
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentCallbacks2
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.hardware.display.DisplayManager
 import android.net.Uri
@@ -41,6 +44,9 @@ class MainActivity : GameActivity() {
 
     @Volatile
     private var pendingSaveContent: String = ""
+
+    @Volatile
+    private var pendingUpdateApkPath: String? = null
 
     private var lastReportedGameMode: Int = Int.MIN_VALUE
 
@@ -126,6 +132,21 @@ class MainActivity : GameActivity() {
                     null
                 }
                 nativeOnDocumentSaved(tabId, kind, savedName)
+            }
+        }
+
+    private val unknownSourcesLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            val apkPath = pendingUpdateApkPath
+            pendingUpdateApkPath = null
+            if (apkPath == null) return@registerForActivityResult
+            if (packageManager.canRequestPackageInstalls()) {
+                commitApkInstallSession(apkPath)
+            } else {
+                nativeOnUpdateInstallResult(
+                    false,
+                    "Install permission was not granted. Enable 'Allow from this source' and try again.",
+                )
             }
         }
 
@@ -465,6 +486,100 @@ class MainActivity : GameActivity() {
     }
 
     /**
+     * Installs a downloaded update APK in-app via Android's [PackageInstaller] session API.
+     * Requests the "Install unknown apps" permission once if not yet granted, then resumes
+     * automatically upon returning from system settings.
+     */
+    fun installApk(apkPath: String) {
+        runOnUiThread {
+            if (!packageManager.canRequestPackageInstalls()) {
+                pendingUpdateApkPath = apkPath
+                try {
+                    val intent = Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:$packageName"),
+                    )
+                    unknownSourcesLauncher.launch(intent)
+                } catch (e: Exception) {
+                    pendingUpdateApkPath = null
+                    Log.w(TAG, "Unable to open unknown app sources settings: $e")
+                    nativeOnUpdateInstallResult(
+                        false,
+                        "Unable to open 'Install unknown apps' settings: ${e.message}",
+                    )
+                }
+                return@runOnUiThread
+            }
+            commitApkInstallSession(apkPath)
+        }
+    }
+
+    private fun commitApkInstallSession(apkPath: String) {
+        thread(name = "GrimliteApkInstall") {
+            val apkFile = File(apkPath)
+            if (!apkFile.isFile) {
+                nativeOnUpdateInstallResult(false, "Downloaded APK file not found.")
+                return@thread
+            }
+
+            var session: PackageInstaller.Session? = null
+            try {
+                val installer = packageManager.packageInstaller
+                val params = PackageInstaller.SessionParams(
+                    PackageInstaller.SessionParams.MODE_FULL_INSTALL,
+                ).apply {
+                    setAppPackageName(packageName)
+                    setSize(apkFile.length())
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        setRequireUserAction(
+                            PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED,
+                        )
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        setPackageSource(PackageInstaller.PACKAGE_SOURCE_OTHER)
+                    }
+                }
+
+                val sessionId = installer.createSession(params)
+                session = installer.openSession(sessionId)
+                apkFile.inputStream().use { input ->
+                    session.openWrite("grimlite_update.apk", 0, apkFile.length()).use { out ->
+                        input.copyTo(out)
+                        session.fsync(out)
+                    }
+                }
+
+                val callbackIntent = Intent(this, UpdateInstallReceiver::class.java)
+                val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        PendingIntent.FLAG_MUTABLE
+                    } else {
+                        0
+                    }
+                val pendingIntent = PendingIntent.getBroadcast(
+                    this,
+                    sessionId,
+                    callbackIntent,
+                    flags,
+                )
+                session.commit(pendingIntent.intentSender)
+                session.close()
+                session = null
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to commit PackageInstaller session: $e")
+                try {
+                    session?.abandon()
+                } catch (_: Exception) {
+                }
+                nativeOnUpdateInstallResult(
+                    false,
+                    "Failed to launch Android installer: ${e.message ?: e.javaClass.simpleName}",
+                )
+            }
+        }
+    }
+
+    /**
      * Copies text to the Android clipboard (`OutputCommand::CopyText`).
      */
     fun copyText(text: String) {
@@ -584,6 +699,37 @@ class MainActivity : GameActivity() {
 
         @JvmStatic
         external fun nativeSetSafeLeftInset(leftPx: Int)
+
+        fun launchInstallerConfirm(context: Context, confirmIntent: Intent) {
+            val act = instance
+            if (act != null && !act.isFinishing && !act.isDestroyed) {
+                act.runOnUiThread {
+                    try {
+                        act.startActivity(confirmIntent)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Failed to launch installer confirmation dialog: $e")
+                        nativeOnUpdateInstallResult(
+                            false,
+                            "Unable to open Android update prompt: ${e.message}",
+                        )
+                    }
+                }
+            } else {
+                try {
+                    confirmIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    context.startActivity(confirmIntent)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed to launch installer confirmation dialog from receiver: $e")
+                    nativeOnUpdateInstallResult(
+                        false,
+                        "Unable to open Android update prompt: ${e.message}",
+                    )
+                }
+            }
+        }
+
+        @JvmStatic
+        external fun nativeOnUpdateInstallResult(success: Boolean, errorMessage: String?)
 
         @JvmStatic
         external fun nativeSetRefreshMillihertz(millihertz: Int)

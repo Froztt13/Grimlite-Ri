@@ -24,7 +24,7 @@ impl SpecialPacketHandler for QueenIonaHandler {
         if outbound {
             return;
         }
-        let Some(zone_set) = extract_zone_set(&message.content) else {
+        let Some(zone_set) = extract_zone_set(message) else {
             return;
         };
         let b = bot.clone();

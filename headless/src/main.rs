@@ -801,15 +801,15 @@ impl eframe::App for HeadlessApp {
                                 // 1. Bot Controls card
                                 grimlite_egui::theme::card(ui, "Bot Controls", |ui| {
                                     let bot_running = sess.bot.runner.is_running();
-                                    let cfg = sess.bot.runner.config();
-                                    let has_cmds = !cfg.commands.is_empty();
+                                    let cmd_count = sess.bot.runner.command_count();
+                                    let has_cmds = cmd_count > 0;
                                     let loaded = sess.bot.runner.loaded_name();
 
                                     ui.horizontal(|ui| {
                                         let script_label = if loaded.is_empty() {
                                             "No .gbot loaded".to_string()
                                         } else {
-                                            format!("{loaded} ({} cmds)", cfg.commands.len())
+                                            format!("{loaded} ({cmd_count} cmds)")
                                         };
                                         ui.add(
                                             egui::Label::new(

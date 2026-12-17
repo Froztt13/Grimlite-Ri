@@ -94,6 +94,16 @@ impl MaidEngine {
         self.config.read().clone()
     }
 
+    /// Returns the configured follow target without cloning the full config.
+    pub fn follow_target(&self) -> String {
+        self.config.read().target.clone()
+    }
+
+    /// Cheap check for the global quick-hotkey flag.
+    pub fn global_hotkey_enabled(&self) -> bool {
+        self.config.read().global_hotkey
+    }
+
     pub fn set_config(&self, cfg: MaidConfig) {
         *self.config.write() = cfg;
     }

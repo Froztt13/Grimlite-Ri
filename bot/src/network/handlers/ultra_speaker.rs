@@ -81,7 +81,7 @@ impl SpecialPacketHandler for UltraSpeakerHandler {
         if outbound {
             return;
         }
-        let Some(anims) = extract_combat_anims(&message.content) else {
+        let Some(anims) = extract_combat_anims(message) else {
             return;
         };
         let Some(msg) = anims

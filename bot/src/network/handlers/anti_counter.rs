@@ -90,8 +90,8 @@ impl Interceptor for AntiCounterHandler {
         if !message.content.contains("anims") && !message.content.contains("Counter Attack") {
             return;
         }
-        if let Ok(root) = serde_json::from_str::<Value>(&message.content) {
-            self.handle_json(&root);
+        if let Some(root) = message.parsed_json() {
+            self.handle_json(root);
         }
     }
 }
