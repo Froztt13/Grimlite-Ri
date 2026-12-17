@@ -989,5 +989,29 @@ fn build_default_class_profiles() -> Vec<SmartClassProfile> {
                 conditions: vec![SmartCondition::self_aura("Feeding", CompareOp::Lt, 5)],
             }],
         },
+        SmartClassProfile {
+            name: "TimeKeeper".into(),
+            aliases: vec!["TimeKiller".into()],
+            mode: RotationMode::Rotating,
+            rules: vec![SmartRule {
+                skill_idx: 2,
+                match_any: false,
+                conditions: vec![SmartCondition::self_aura("Compress Time", CompareOp::Le, 0)],
+                stop_if_unready: false,
+                counter_action: CounterAction::None,
+            }],
+            guards: vec![
+                SmartGuard {
+                    skill_idx: 3,
+                    match_any: false,
+                    conditions: vec![SmartCondition::self_aura("Temporal Rift", CompareOp::Lt, 4)],
+                },
+                SmartGuard {
+                    skill_idx: 2,
+                    match_any: false,
+                    conditions: vec![SmartCondition::self_aura("Compress Time", CompareOp::Gt, 0)],
+                },
+            ],
+        },
     ]
 }

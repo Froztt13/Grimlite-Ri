@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Download Bots — Grimlite Ri</title>
+  <meta name="description" content="Download the Grimlite Ri & Grimlite-Li bot collection: .gbot scripts, Maid Remake JSON configs, and more — per category or as a single ZIP." />
+  <link rel="icon" type="image/png" href="assets/img/grimlite-icon.png" />
+  <link rel="stylesheet" href="assets/css/style.css" />
+</head>
+<body>
+  <div id="reading-progress"></div>
+
+  <header class="site-header">
+    <div class="container nav">
+      <a class="brand" href="index.html" aria-label="Grimlite Ri">
+        <img src="assets/img/grimlite-icon.png" alt="Grimlite Ri icon" />
+        <span>Grimlite <b>Ri</b></span>
+        <span class="ver">v0.5.3</span>
+      </a>
+      <button class="nav-toggle" aria-label="Menu" aria-expanded="false">
+        <span></span><span></span><span></span>
+      </button>
+      <nav class="nav-links">
+        <a href="index.html">Home</a>
+        <a href="docs.html">Docs</a>
+        <a href="smart-combat-tutorial.html">Tutorial</a>
+        <a href="downloads.html">Download Bots</a>
+        <a href="https://github.com/Froztt13/Grimlite-Ri" target="_blank" rel="noopener">GitHub</a>
+        <a class="nav-cta" href="downloads.html">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          Download
+        </a>
+      </nav>
+    </div>
+  </header>
+
+  <!-- ================= HERO ================= -->
+  <section class="bots-hero">
+    <div class="floating-orb orb-1" style="opacity:.6"></div>
+    <div class="container">
+      <div class="badge" style="animation:fadeUp .6s var(--ease-out) both"><span class="dot"></span> Bots Collection · from the <code style="text-transform:none">bots/</code> folder</div>
+      <h1>Download <span class="grad">Grimlite Ri Bots</span></h1>
+      <p>
+        Every script bundled with Grimlite Ri — the Grimlite-Li revamp built in Rust with Ruffle and egui for Rust performance,
+        smooth Ruffle FPS, and multi-platform support. Includes <code>.gbot</code> scripts, Maid Remake configs (<code>.json</code>),
+        and supporting files. Pick a category, grab single files, or download the full ZIP.
+      </p>
+      <div class="bots-hero-actions">
+        <a class="btn btn-primary" id="download-all" href="downloads/bots/grimlite-ri-bots-all.zip" download>
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          Download All (ZIP)
+        </a>
+        <a class="btn btn-outline" href="docs.html#download-bot">How to use in Grimlite Ri</a>
+        <a class="btn btn-outline" href="#how-to-install">How to install</a>
+      </div>
+      <div class="bots-stats">
+        <span class="bots-stat-pill"><b id="stat-files">82</b> files</span>
+        <span class="bots-stat-pill"><b id="stat-gbot">68</b> .gbot scripts</span>
+        <span class="bots-stat-pill"><b id="stat-cats">11</b> categories</span>
+        <span class="bots-stat-pill">Full ZIP: <b id="stat-zip">89.1 KB</b></span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= STICKY TOOLBAR ================= -->
+  <div class="bots-toolbar">
+    <div class="container">
+      <div class="toolbar-row">
+        <div class="search-box">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <input id="bot-search" type="search" placeholder="Search file name, description, or author..." autocomplete="off" />
+        </div>
+        <select id="type-filter" class="filter-select" aria-label="File type filter">
+          <option value="all">All types</option>
+          <option value="gbot">.gbot (Grimlite scripts)</option>
+          <option value="json">.json (Maid / configs)</option>
+          <option value="txt">.txt</option>
+        </select>
+        <select id="sort-by" class="filter-select" aria-label="Sort by">
+          <option value="category">Sort: Category</option>
+          <option value="name-asc">Name A → Z</option>
+          <option value="name-desc">Name Z → A</option>
+          <option value="size-desc">Largest first</option>
+        </select>
+        <div class="view-toggle" role="group" aria-label="View mode">
+          <button id="view-grid" class="active" title="Grid view">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
+            Grid
+          </button>
+          <button id="view-list" title="List view">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+            List
+          </button>
+        </div>
+      </div>
+      <div class="chips" id="category-chips" role="tablist" aria-label="Categories"></div>
+    </div>
+  </div>
+
+  <!-- ================= CONTENT ================= -->
+  <main class="bots-content">
+    <div class="container">
+      <div id="bots-root">
+        <noscript>
+          <div class="empty-state">
+            <div class="es-icon">⚠️</div>
+            <h3>JavaScript is required for the interactive list</h3>
+            <p>You can still download the full ZIP: <a href="downloads/bots/grimlite-ri-bots-all.zip">grimlite-ri-bots-all.zip</a></p>
+          </div>
+        </noscript>
+      </div>
+
+      <!-- How to install -->
+      <section class="doc-section" id="how-to-install" style="margin-top:34px">
+        <h2><span class="sec-num">INFO</span> How to install bots in Grimlite Ri</h2>
+        <p class="lead"><code>.gbot</code> scripts can be loaded directly from Bot Manager, or placed in the <code>bots/</code> folder so they show up in the file tree.</p>
+        <ol>
+          <li><strong>Extract the ZIP</strong> for the category you need.</li>
+          <li><strong>Optional — add to the bots folder:</strong> copy the category folder (for example <code>LOO/</code> or <code>Maid/</code>) into the <code>bots/</code> folder — the same folder bundled next to the app (on macOS it sits inside <code>Grimlite Ri.app/Contents/Resources/bots</code> or in the <code>bots/</code> folder of the ZIP).</li>
+          <li><strong>In the app:</strong> open <strong>Bot</strong> → <strong>Bots</strong> tab. Files appear in the <em>Bot Files</em> panel. Click once to load a script (loading replaces the active bot config), or <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + click to insert a <code>LoadBot</code> command into the script you are editing.</li>
+          <li>You can also click <strong>Load .gbot...</strong> to pick a file from anywhere on your computer or phone.</li>
+          <li>Click <strong>Start Bot</strong> in the top bar (or <kbd>F1</kbd> if hotkeys are enabled).</li>
+        </ol>
+
+        <h3>Maid configs (the <code>Maid/</code> folder)</h3>
+        <ul>
+          <li><strong>Maid Remake (Ultra Boss):</strong> <code>Maid/AscendedEclipse/*.json</code> (AP-Midnight-P2, LOO-Midnight-P1, LR-Solstice-P1, SC-Solstice-P2) and <code>Maid/Gramiel/*.json</code> (L1/L2/R1/R2). Load them from the <strong>Maid → Load</strong> window. The <code>.gbot</code> file in the same folder (<code>AscendEclipse.gbot</code>) is loaded like any regular script.</li>
+          <li><strong>Gramiel role guide:</strong> <code>my class ku.txt</code> explains the role split: L1 = LightCaster / Verus DoomKnight, L2 = ArchPaladin, R1 = Lord of Order, R2 = StoneCrusher.</li>
+        </ul>
+
+        <h3>About the <code>Kathool/*.json</code> files</h3>
+        <div class="callout callout-warn">
+          <div class="ic">⚠️</div>
+          <div>Files in the <code>Kathool/</code> folder use a JSON format (<code>{"name", "loop", "quests", "commands": [...]}</code>) that is <strong>not</strong> the Grimlite-Li <code>.gbot</code> format and is not read by Grimlite Ri's <code>.gbot</code> loader. Treat them as reference notes for quests and item whitelists per zone (Sunlight 9252, Twilight 9269, Midnight 9302, Abyssal 9316, Trench Observatory). To run them, convert them to <code>.gbot</code> first.</div>
+        </div>
+
+        <h3>Important notes before running</h3>
+        <ul>
+          <li>Some scripts list prerequisites in their description (e.g. <em>“Complete /citadelruins story first”</em>, <em>“Required Rank 7 Fishing”</em>, specific items/quests). Read the description on each file card.</li>
+          <li>Scripts that mention required items/vouchers do not include those items — prepare them yourself.</li>
+          <li>Maid scripts using <code>LockedZoneHandler</code>/<code>WhitelistMap</code> rely on specific rooms (e.g. <code>-9099</code>); adjust them if your room differs.</li>
+        </ul>
+      </section>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-brand">
+          <a class="brand" href="index.html">
+            <img src="assets/img/grimlite-icon.png" alt="Grimlite Ri icon" />
+            <span>Grimlite <b>Ri</b></span>
+          </a>
+          <p>Grimlite-Li rebuilt in Rust + Ruffle + egui for AdventureQuest Worlds. Built for Rust performance, smooth Ruffle FPS, and multi-platform support. Open source under GPL-3.0-or-later.</p>
+        </div>
+        <div class="footer-col">
+          <h4>Documentation</h4>
+          <a href="docs.html#features">Features</a>
+          <a href="docs.html#usage">How to Use</a>
+          <a href="docs.html#auto-attack-combo">Auto Attack Combo</a>
+          <a href="docs.html#maid">Maid Remake</a>
+          <a href="docs.html#plugins">Lua Plugins</a>
+        </div>
+        <div class="footer-col">
+          <h4>Resources</h4>
+          <a href="downloads.html">Download Bots</a>
+          <a href="downloads.html#how-to-install">How to Install Bots</a>
+          <a href="https://github.com/Froztt13/Grimlite-Ri/releases" target="_blank" rel="noopener">Releases</a>
+          <a href="https://github.com/Froztt13/Grimlite-Ri" target="_blank" rel="noopener">Source Code</a>
+        </div>
+        <div class="footer-col">
+          <h4>Community</h4>
+          <a href="https://github.com/Froztt13/Grimlite-Ri/issues" target="_blank" rel="noopener">GitHub Issues</a>
+          <a href="docs.html#faq">FAQ</a>
+          <a href="docs.html#troubleshooting">Troubleshooting</a>
+          <a href="docs.html#disclaimer">Disclaimer</a>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <span>© 2026 Grimlite Ri contributors · GPL-3.0-or-later</span>
+        <span>AdventureQuest Worlds © Artix Entertainment, LLC. Not affiliated with or endorsed by Artix Entertainment.</span>
+      </div>
+    </div>
+  </footer>
+
+  <button id="to-top" aria-label="Back to top">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>
+  </button>
+  <div id="toast"></div>
+
+  <script src="assets/data/bots-data.js"></script>
+  <script src="assets/js/main.js"></script>
+  <script src="assets/js/downloads.js"></script>
+</body>
+</html>
