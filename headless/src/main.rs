@@ -3,6 +3,9 @@
 
 #![windows_subsystem = "windows"]
 
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 mod null_engine;
 
 use crate::null_engine::HeadlessEngine;

@@ -155,6 +155,7 @@ impl MovieViewRenderer {
 pub struct MovieView {
     renderer: Arc<MovieViewRenderer>,
     texture: wgpu::Texture,
+    view: wgpu::TextureView,
     bind_group: wgpu::BindGroup,
     #[cfg(feature = "tracy_images")]
     tracy_frame_captures: crate::tracy::FrameCapturesHolder,
@@ -202,6 +203,7 @@ impl MovieView {
         Self {
             renderer,
             texture,
+            view,
             bind_group,
             #[cfg(feature = "tracy_images")]
             tracy_frame_captures,
@@ -254,9 +256,9 @@ impl RenderTarget for MovieView {
     }
 
     fn get_next_texture(&mut self) -> Option<Self::Frame> {
-        Some(MovieViewFrame(
-            self.texture.create_view(&Default::default()),
-        ))
+        // `TextureView` is a ref-counted handle; cloning avoids allocating a new RTV descriptor
+        // on DX12/Vulkan every frame (recreated automatically when `resize` rebuilds `MovieView`).
+        Some(MovieViewFrame(self.view.clone()))
     }
 
     fn submit<I: IntoIterator<Item = wgpu::CommandBuffer>>(

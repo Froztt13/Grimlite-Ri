@@ -2276,6 +2276,7 @@ dependencies = [
  "grimlite_bot",
  "grimlite_egui",
  "grimlite_frontend",
+ "mimalloc",
  "rfd",
  "ruffle_core",
  "ruffle_frontend_utils",

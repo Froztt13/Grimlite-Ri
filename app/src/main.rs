@@ -364,10 +364,12 @@ fn main() -> Result<(), Error> {
     let worker_threads = std::thread::available_parallelism()
         .map(std::num::NonZero::get)
         .unwrap_or(4);
-    let _ = rayon::ThreadPoolBuilder::new()
+    let builder = rayon::ThreadPoolBuilder::new()
         .num_threads(worker_threads)
-        .thread_name(|i| format!("grimlite-rayon-{i}"))
-        .build_global();
+        .thread_name(|i| format!("grimlite-rayon-{i}"));
+    #[cfg(windows)]
+    let builder = builder.start_handler(|_| windows::lower_worker_thread_priority());
+    let _ = builder.build_global();
 
     // AQW build: started again after a graphics change: the previous Mugetsu ends first.
     mugetsu::wait_for_restarted_from();

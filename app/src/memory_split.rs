@@ -71,8 +71,24 @@ fn allocator_committed() -> Option<u64> {
 /// Committed bytes of the process's Windows heaps, and how many heaps there are: the player's
 /// own allocations are not in them (they are mimalloc's), so this is the graphics driver's
 /// and the system libraries' share.
+///
+/// `HeapSummary` locks and walks every Win32 heap (including graphics driver heaps) on the main
+/// thread, causing periodic hitches during gameplay; only run it when diagnostic memory logging
+/// is explicitly enabled.
 #[cfg(windows)]
 fn windows_heaps() -> Option<(u64, usize)> {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let enabled = *ENABLED.get_or_init(|| {
+        crate::mugetsu::exe_flag("memory-split")
+            || crate::mugetsu::exe_flag("verbose-log")
+            || crate::mugetsu::exe_flag("heap-census")
+            || crate::mugetsu::exe_flag("heap-collect")
+            || std::env::var_os("RUFFLE_MEMORY_SPLIT").is_some()
+            || std::env::var_os("RUFFLE_HEAP_COLLECT").is_some()
+    });
+    if !enabled {
+        return None;
+    }
     use windows_sys::Win32::System::Memory::{GetProcessHeaps, HEAP_SUMMARY, HeapSummary};
     let mut heaps = [std::ptr::null_mut(); 256];
     // SAFETY: the buffer's length is passed; a summary reads a heap's own totals under the

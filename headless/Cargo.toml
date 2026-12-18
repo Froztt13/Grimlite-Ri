@@ -19,6 +19,8 @@ async-task = "4.7.1"
 dirs = "6.0"
 eframe = { version = "0.36.1", default-features = false, features = ["default_fonts", "glow", "links", "wayland", "wgpu", "x11"] }
 egui = { workspace = true }
+# Per-thread heaps to avoid Windows process heap lock contention across multi-account threads.
+mimalloc = { version = "0.1", default-features = false }
 rfd = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "time"] }
 url = { workspace = true }

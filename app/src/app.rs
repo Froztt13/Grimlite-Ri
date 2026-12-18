@@ -937,6 +937,15 @@ impl MainWindow {
                     }
                 }
 
+                // On Windows with `PresentThread`, do not queue another GUI-only present behind
+                // one still waiting on DXGI VSync; `PresentGuard` will trigger a follow-up redraw
+                // as soon as the in-flight present finishes.
+                if !rendered_movie && !uncapped && self.gui.is_present_busy() {
+                    self.gui.defer_gui_redraw();
+                    self.draw_started = started;
+                    return;
+                }
+
                 self.gui.render(event_loop, player);
                 self.perf.presents += 1;
                 self.presents_total += 1;
@@ -2058,8 +2067,14 @@ impl MainWindow {
         let gui_needs_render = self.gui.needs_render()
             && self.gui.wants_redraws()
             && (!self.no_gui || self.last_redraw.elapsed() >= Duration::from_millis(16));
-        if player_needs_render || gui_needs_render {
+        if player_needs_render {
             self.gui.window().request_redraw();
+        } else if gui_needs_render {
+            if self.gui.is_present_busy() {
+                self.gui.defer_gui_redraw();
+            } else {
+                self.gui.window().request_redraw();
+            }
         }
     }
 }

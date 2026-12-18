@@ -58,13 +58,16 @@ impl Drop for Console {
     }
 }
 
-/// AQW build (Mugetsu): runs at high priority and opts out of Windows 11's "EcoQoS" power
+/// AQW build (Mugetsu): runs above normal priority and opts out of Windows 11's "EcoQoS" power
 /// throttling, which otherwise lowers the clock speed of a process Windows considers in the
-/// background (e.g. while another window has focus) and caused frame drops. The old .NET
-/// launcher did this from outside; doing it here keeps the launcher trivial.
+/// background (e.g. while another window has focus) and caused frame drops.
+///
+/// Uses `ABOVE_NORMAL_PRIORITY_CLASS` rather than `HIGH_PRIORITY_CLASS` so background Rayon,
+/// Tokio, and DX12 shader warm-up workers do not starve Windows' Desktop Window Manager (DWM),
+/// input handling, audio, or graphics driver threads on 4-8 thread CPUs.
 pub(super) fn aqw_tune_process() {
     use windows_sys::Win32::System::Threading::{
-        GetCurrentProcess, HIGH_PRIORITY_CLASS, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        ABOVE_NORMAL_PRIORITY_CLASS, GetCurrentProcess, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
         PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_STATE,
         ProcessPowerThrottling, SetPriorityClass, SetProcessInformation,
     };
@@ -72,7 +75,7 @@ pub(super) fn aqw_tune_process() {
     // pointer and size describe a valid PROCESS_POWER_THROTTLING_STATE. Failures are ignored.
     unsafe {
         let process = GetCurrentProcess();
-        SetPriorityClass(process, HIGH_PRIORITY_CLASS);
+        SetPriorityClass(process, ABOVE_NORMAL_PRIORITY_CLASS);
         let state = PROCESS_POWER_THROTTLING_STATE {
             Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
             ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
@@ -84,6 +87,19 @@ pub(super) fn aqw_tune_process() {
             (&raw const state).cast(),
             size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32,
         );
+    }
+}
+
+/// Keeps background Rayon worker threads one priority step below the main/present threads
+/// (still above normal Windows background processes under `ABOVE_NORMAL_PRIORITY_CLASS`) so
+/// parallel command encoding and shape tessellation do not preempt frame presentation or DWM.
+pub(super) fn lower_worker_thread_priority() {
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
+    };
+    // SAFETY: GetCurrentThread returns a pseudo-handle that needs no closing; failure is ignored.
+    unsafe {
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     }
 }
 
