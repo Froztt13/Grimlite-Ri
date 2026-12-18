@@ -1756,7 +1756,7 @@ mod runtime {
     }
 
     fn resize_tab_viewport(
-        tab: &mut AndroidTab,
+        tab: &AndroidTab,
         win_w: u32,
         win_h: u32,
         ppp: f32,
@@ -1771,6 +1771,44 @@ mod runtime {
             height: drawn_h,
             scale_factor: f64::from(ppp) * render_scale,
         });
+    }
+
+    /// Suspends visual/GPU allocations for a tab that just lost focus: enables automatic Flash
+    /// Lag Killer (once logged in), flushes pooled GPU textures, and shrinks its offscreen
+    /// framebuffer + MSAA/depth attachments to a tiny 16x9 placeholder until refocused.
+    fn suspend_inactive_tab(tab: &AndroidTab) {
+        tab.bot.set_inactive_tab(true);
+        if let Some(mut p) = TabPlayerGuard::try_lock(&tab.player, &tab.segments) {
+            p.set_mouse_in_stage(false);
+            p.handle_event(PlayerEvent::MouseLeave);
+            p.handle_event(PlayerEvent::FocusLost);
+            ruffle_render_wgpu::render_thread::with_wgpu_backend::<GpuTextureTarget, _>(
+                p.renderer_mut(),
+                |r| r.aqw_trim_memory(),
+            );
+            p.set_viewport_dimensions(ViewportDimensions {
+                width: 16,
+                height: 9,
+                scale_factor: 1.0,
+            });
+        }
+    }
+
+    /// Restores full-resolution rendering and the user's Lag Killer preference when a tab becomes active.
+    fn activate_tab(
+        tab: &AndroidTab,
+        win_w: u32,
+        win_h: u32,
+        ppp: f32,
+        rail_collapsed: bool,
+        max_render_height: Option<u32>,
+    ) {
+        tab.bot.set_inactive_tab(false);
+        resize_tab_viewport(tab, win_w, win_h, ppp, rail_collapsed, max_render_height);
+        if let Some(mut p) = TabPlayerGuard::try_lock(&tab.player, &tab.segments) {
+            p.set_mouse_in_stage(true);
+            p.handle_event(PlayerEvent::FocusGained);
+        }
     }
 
     fn init_android_tls(app: &AndroidApp) {
@@ -2253,9 +2291,9 @@ mod runtime {
         let max_render_h = mobile_perf.render_preset().max_render_height();
         if *rail_collapsed != prev_collapsed {
             *cached_movie = None;
-            for tab in tabs.iter_mut() {
+            if let Some(active_tab) = tabs.get(*active_idx) {
                 resize_tab_viewport(
-                    tab,
+                    active_tab,
                     cfg.width,
                     cfg.height,
                     scale_factor,
@@ -2270,12 +2308,8 @@ mod runtime {
         let mut tab_switched = false;
         match tab_action {
             TabBarAction::NewTab => {
-                if let Some(old_tab) = tabs.get_mut(prev_active_idx)
-                    && let Some(mut p) = TabPlayerGuard::try_lock(&old_tab.player, &old_tab.segments)
-                {
-                    p.set_mouse_in_stage(false);
-                    p.handle_event(PlayerEvent::MouseLeave);
-                    p.handle_event(PlayerEvent::FocusLost);
+                if let Some(old_tab) = tabs.get(prev_active_idx) {
+                    suspend_inactive_tab(old_tab);
                 }
                 let tab = spawn_tab(
                     app,
@@ -2301,13 +2335,8 @@ mod runtime {
                 if let Some(idx) = tabs.iter().position(|t| t.id == id)
                     && idx != prev_active_idx
                 {
-                    if let Some(old_tab) = tabs.get_mut(prev_active_idx)
-                        && let Some(mut p) =
-                            TabPlayerGuard::try_lock(&old_tab.player, &old_tab.segments)
-                    {
-                        p.set_mouse_in_stage(false);
-                        p.handle_event(PlayerEvent::MouseLeave);
-                        p.handle_event(PlayerEvent::FocusLost);
+                    if let Some(old_tab) = tabs.get(prev_active_idx) {
+                        suspend_inactive_tab(old_tab);
                     }
                     *active_idx = idx;
                     *needs_game_render = true;
@@ -2320,11 +2349,15 @@ mod runtime {
                     removed.bot.stop_bot();
                     removed.bot.auto_attack.stop(removed.bot.clone());
                     removed.bot.maid.stop(&removed.bot);
-                    if *active_idx >= tabs.len() {
-                        *active_idx = tabs.len() - 1;
+                    if idx < *active_idx {
+                        *active_idx -= 1;
+                    } else if idx == *active_idx {
+                        if *active_idx >= tabs.len() {
+                            *active_idx = tabs.len() - 1;
+                        }
+                        *needs_game_render = true;
+                        tab_switched = true;
                     }
-                    *needs_game_render = true;
-                    tab_switched = true;
                 }
             }
             TabBarAction::ToggleLowResource(id) => {
@@ -2348,13 +2381,8 @@ mod runtime {
                             .bot
                             .spawn_auto_login(spec.username, spec.password, spec.server);
                     } else {
-                        if let Some(old_tab) = tabs.get_mut(*active_idx)
-                            && let Some(mut p) =
-                                TabPlayerGuard::try_lock(&old_tab.player, &old_tab.segments)
-                        {
-                            p.set_mouse_in_stage(false);
-                            p.handle_event(PlayerEvent::MouseLeave);
-                            p.handle_event(PlayerEvent::FocusLost);
+                        if let Some(old_tab) = tabs.get(*active_idx) {
+                            suspend_inactive_tab(old_tab);
                         }
                         let tab = spawn_tab(
                             app,
@@ -2393,8 +2421,8 @@ mod runtime {
             game_field.hide(app);
             *egui_ime_active = false;
             ime_reset_flag.store(true, Ordering::Release);
-            if let Some(active_tab) = tabs.get_mut(*active_idx) {
-                resize_tab_viewport(
+            if let Some(active_tab) = tabs.get(*active_idx) {
+                activate_tab(
                     active_tab,
                     cfg.width,
                     cfg.height,
@@ -2402,12 +2430,6 @@ mod runtime {
                     *rail_collapsed,
                     max_render_h,
                 );
-                if let Some(mut p) =
-                    TabPlayerGuard::try_lock(&active_tab.player, &active_tab.segments)
-                {
-                    p.set_mouse_in_stage(true);
-                    p.handle_event(PlayerEvent::FocusGained);
-                }
             }
 
             // Re-run egui immediately for the newly active tab so `egui_ctx.layer_id_at(...)`
@@ -2687,9 +2709,9 @@ mod runtime {
                                     }
                                     surface_lost.store(false, Ordering::Release);
                                 }
-                                for tab in tabs.iter_mut() {
+                                if let Some(active_tab) = tabs.get(*active_idx) {
                                     resize_tab_viewport(
-                                        tab,
+                                        active_tab,
                                         w,
                                         h,
                                         scale_factor,
@@ -2778,9 +2800,9 @@ mod runtime {
                             surface_lost.store(false, Ordering::Release);
                             *cached_movie = None;
                             let max_h = mobile_perf.render_preset().max_render_height();
-                            for tab in tabs.iter_mut() {
+                            if let Some(active_tab) = tabs.get(*active_idx) {
                                 resize_tab_viewport(
-                                    tab,
+                                    active_tab,
                                     w,
                                     h,
                                     scale_factor,
@@ -3009,9 +3031,9 @@ mod runtime {
                     }
                     if let Some(cfg) = surface_config.as_ref() {
                         let max_h = mobile_perf.render_preset().max_render_height();
-                        for tab in tabs.iter_mut() {
+                        if let Some(active_tab) = tabs.get(*active_idx) {
                             resize_tab_viewport(
-                                tab,
+                                active_tab,
                                 cfg.width,
                                 cfg.height,
                                 scale_factor,
@@ -3185,9 +3207,9 @@ mod runtime {
                 last_render_preset = current_preset;
                 if let Some(cfg) = surface_config.as_ref() {
                     let max_h = current_preset.max_render_height();
-                    for tab in tabs.iter_mut() {
+                    if let Some(active_tab) = tabs.get(active_idx) {
                         resize_tab_viewport(
-                            tab,
+                            active_tab,
                             cfg.width,
                             cfg.height,
                             scale_factor,
@@ -3320,13 +3342,20 @@ mod runtime {
                             }
                         } else {
                             let busy = !tab.bot.is_game_loaded()
+                                || tab.bot.is_auto_login_active()
                                 || tab.bot.runner.is_running()
                                 || tab.bot.auto_attack.is_running()
                                 || tab.bot.maid.is_running();
-                            let target_ms = if busy { 100.0 } else { 250.0 };
+                            let target_ms = if busy {
+                                100.0
+                            } else if tab.bot.is_logged_in() {
+                                500.0
+                            } else {
+                                1000.0
+                            };
                             tab.bg_accum_ms += tick_dt_ms;
                             if tab.bg_accum_ms >= target_ms {
-                                let step_ms = tab.bg_accum_ms.min(250.0);
+                                let step_ms = tab.bg_accum_ms.min(target_ms);
                                 tab.bg_accum_ms = 0.0;
                                 if let Some(mut p) =
                                     TabPlayerGuard::try_lock(&tab.player, &tab.segments)
@@ -3537,6 +3566,7 @@ mod runtime {
                 let mut any_botting = false;
                 for tab in tabs.iter_mut() {
                     let bot_busy = !tab.bot.is_game_loaded()
+                        || tab.bot.is_auto_login_active()
                         || tab.bot.runner.is_running()
                         || tab.bot.auto_attack.is_running()
                         || tab.bot.maid.is_running();

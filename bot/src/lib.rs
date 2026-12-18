@@ -58,6 +58,7 @@ pub struct Bot {
     pub smart_combat: Mutex<smart_combat::SmartCombatState>,
     pub smart_combat_store: Arc<smart_combat::SmartCombatStore>,
     game_loaded: AtomicBool,
+    auto_login_active: AtomicBool,
     worker_started: AtomicBool,
     inv_syncing: AtomicBool,
     hide_players_from_game: AtomicBool,
@@ -111,6 +112,7 @@ impl Bot {
             smart_combat: Mutex::new(smart_combat::SmartCombatState::default()),
             smart_combat_store: Arc::new(smart_combat::SmartCombatStore::default()),
             game_loaded: AtomicBool::new(false),
+            auto_login_active: AtomicBool::new(false),
             worker_started: AtomicBool::new(false),
             inv_syncing: AtomicBool::new(false),
             hide_players_from_game: AtomicBool::new(false),
@@ -222,10 +224,19 @@ impl Bot {
         password: String,
         server_name: String,
     ) {
+        struct AutoLoginGuard(Arc<Bot>);
+        impl Drop for AutoLoginGuard {
+            fn drop(&mut self) {
+                self.0.auto_login_active.store(false, Ordering::Release);
+            }
+        }
+
+        self.auto_login_active.store(true, Ordering::Release);
         let bot = Arc::clone(self);
         let _ = std::thread::Builder::new()
             .name("grimlite-auto-login".into())
             .spawn(move || {
+                let _guard = AutoLoginGuard(Arc::clone(&bot));
                 let start = std::time::Instant::now();
                 while !bot.is_game_loaded() {
                     if start.elapsed() > Duration::from_secs(45) {
@@ -630,6 +641,10 @@ impl Bot {
         self.game_loaded.load(Ordering::Acquire)
     }
 
+    pub fn is_auto_login_active(&self) -> bool {
+        self.auto_login_active.load(Ordering::Acquire)
+    }
+
     pub fn set_game_loaded(&self, loaded: bool) {
         self.game_loaded.store(loaded, Ordering::Release);
     }
@@ -668,6 +683,14 @@ impl Bot {
                     let _ = flash.call_bool("setLagKiller", &[FlashArg::Bool(effective)]);
                 });
         }
+    }
+
+    /// Marks this tab as unfocused behind another tab so Flash Lag Killer automatically engages
+    /// once logged in without modifying the user's persisted `lag_killer` preference.
+    pub fn set_inactive_tab(self: &Arc<Self>, inactive: bool) {
+        self.options.set_inactive_tab(inactive);
+        let effective = self.options.effective_lag_killer(self.is_logged_in());
+        self.spawn_flash_action("setLagKiller", vec![FlashArg::Bool(effective)]);
     }
 
     pub fn start_spammer(&self, packets: Vec<String>, delay_ms: u64) {

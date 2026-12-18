@@ -129,6 +129,7 @@ impl Default for BotOptions {
 pub struct OptionsStore {
     inner: RwLock<BotOptions>,
     low_resource_mode: AtomicBool,
+    inactive_tab: AtomicBool,
 }
 
 impl OptionsStore {
@@ -155,10 +156,21 @@ impl OptionsStore {
         self.low_resource_mode.store(enabled, Ordering::Release);
     }
 
+    /// Whether this tab is currently unfocused/backgrounded behind another active tab.
+    pub fn is_inactive_tab(&self) -> bool {
+        self.inactive_tab.load(Ordering::Acquire)
+    }
+
+    pub fn set_inactive_tab(&self, inactive: bool) {
+        self.inactive_tab.store(inactive, Ordering::Release);
+    }
+
     /// Returns whether Lag Killer should be active in Flash: either explicitly toggled by the
-    /// user or forced on while Low Resource Mode is active and the player is logged in.
+    /// user or forced on while Low Resource Mode or inactive-tab suspension is active and the
+    /// player is logged in.
     pub fn effective_lag_killer(&self, logged_in: bool) -> bool {
-        self.inner.read().lag_killer || (self.is_low_resource_mode() && logged_in)
+        self.inner.read().lag_killer
+            || ((self.is_low_resource_mode() || self.is_inactive_tab()) && logged_in)
     }
 
     /// Returns `true` if any active runtime gameplay toggle is enabled (for UI badge dot).
@@ -286,5 +298,18 @@ mod tests {
         store.update(|o| o.lag_killer = true);
         assert!(store.effective_lag_killer(true));
         assert!(store.effective_lag_killer(false));
+    }
+
+    #[test]
+    fn effective_lag_killer_enables_for_inactive_tab_when_logged_in() {
+        let store = OptionsStore::default();
+        assert!(!store.effective_lag_killer(true));
+
+        store.set_inactive_tab(true);
+        assert!(store.effective_lag_killer(true));
+        assert!(!store.effective_lag_killer(false));
+
+        store.set_inactive_tab(false);
+        assert!(!store.effective_lag_killer(true));
     }
 }
