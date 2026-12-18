@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.app.GameManager
 import android.app.GameState
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.ActivityNotFoundException
 import android.content.ClipData
@@ -50,6 +51,33 @@ class MainActivity : GameActivity() {
 
     private var lastReportedGameMode: Int = Int.MIN_VALUE
 
+    private var notifPromptedThisSession: Boolean = false
+    private var batteryPromptedThisSession: Boolean = false
+    private var awaitingInternalActivityResult: Boolean = false
+
+    private val notificationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            awaitingInternalActivityResult = false
+            if (granted) {
+                GrimliteService.refreshNotification()
+            }
+            checkPermissionsAndBattery()
+        }
+
+    private val notificationSettingsLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            awaitingInternalActivityResult = false
+            if (isNotificationEnabled()) {
+                GrimliteService.refreshNotification()
+            }
+            checkPermissionsAndBattery()
+        }
+
+    private val batteryOptimizationLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            awaitingInternalActivityResult = false
+        }
+
     /** Native Android EditText bar docked directly above the soft keyboard for Flash fields. */
     private val gameField by lazy {
         NativeTextFieldBar(
@@ -72,6 +100,7 @@ class MainActivity : GameActivity() {
 
     private val openDocumentLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            awaitingInternalActivityResult = false
             val tabId = pendingTabId
             val kind = pendingKind
             val uri = if (result.resultCode == Activity.RESULT_OK) result.data?.data else null
@@ -92,6 +121,7 @@ class MainActivity : GameActivity() {
 
     private val openDocumentTreeLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            awaitingInternalActivityResult = false
             val tabId = pendingTabId
             val kind = pendingKind
             val uri = if (result.resultCode == Activity.RESULT_OK) result.data?.data else null
@@ -112,6 +142,7 @@ class MainActivity : GameActivity() {
 
     private val createDocumentLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            awaitingInternalActivityResult = false
             val tabId = pendingTabId
             val kind = pendingKind
             val content = pendingSaveContent
@@ -137,6 +168,7 @@ class MainActivity : GameActivity() {
 
     private val unknownSourcesLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            awaitingInternalActivityResult = false
             val apkPath = pendingUpdateApkPath
             pendingUpdateApkPath = null
             if (apkPath == null) return@registerForActivityResult
@@ -172,6 +204,10 @@ class MainActivity : GameActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         instance = this
+        isQuitting = false
+        notifPromptedThisSession = false
+        batteryPromptedThisSession = false
+        awaitingInternalActivityResult = false
 
         window.setSoftInputMode(
             WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN or
@@ -212,7 +248,6 @@ class MainActivity : GameActivity() {
             displayListener,
             null,
         )
-        askPermissionsAndBatteryOnce()
     }
 
     override fun onResume() {
@@ -221,6 +256,7 @@ class MainActivity : GameActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             setAndroidGameState(isLoading = false, mode = GameState.MODE_GAMEPLAY_INTERRUPTIBLE)
         }
+        checkPermissionsAndBattery()
     }
 
     override fun onPause() {
@@ -228,6 +264,14 @@ class MainActivity : GameActivity() {
             setAndroidGameState(isLoading = false, mode = GameState.MODE_NONE)
         }
         super.onPause()
+    }
+
+    override fun onStop() {
+        if (!awaitingInternalActivityResult && !isChangingConfigurations) {
+            notifPromptedThisSession = false
+            batteryPromptedThisSession = false
+        }
+        super.onStop()
     }
 
     override fun onDestroy() {
@@ -291,15 +335,6 @@ class MainActivity : GameActivity() {
         mSurfaceView?.requestFocus()
     }
 
-    override fun onRequestPermissionsResult(
-        requestCode: Int,
-        permissions: Array<String>,
-        grantResults: IntArray,
-    ) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        askPermissionsAndBatteryOnce()
-    }
-
     private fun hideSystemBars() {
         WindowCompat.getInsetsController(window, window.decorView).apply {
             hide(WindowInsetsCompat.Type.systemBars())
@@ -342,43 +377,98 @@ class MainActivity : GameActivity() {
         }
     }
 
-    /**
-     * Prompts once on startup (one dialog at a time, matching Turu):
-     * 1. Notification permission on Android 13+ so the foreground bot notification is visible.
-     * 2. Unrestricted battery usage (`ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`) so Doze mode
-     *    never throttles sockets or background botting while the screen is off.
-     */
-    private fun askPermissionsAndBatteryOnce() {
-        val prefs = getSharedPreferences("grimlite_asked", MODE_PRIVATE)
-
+    private fun isNotificationEnabled(): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
-            !prefs.getBoolean("post_notifications", false)
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
-            prefs.edit().putBoolean("post_notifications", true).apply()
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIFICATIONS)
+            return false
+        }
+        return getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() != false
+    }
+
+    /**
+     * Checks on every app open (one prompt at a time, once per foreground session):
+     * 1. Notification permission so the ongoing keep-alive notification is visible.
+     * 2. Unrestricted battery usage (`ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`) so Doze mode
+     *    never throttles game sockets or background botting while minimized or screen-off.
+     */
+    private fun checkPermissionsAndBattery() {
+        if (awaitingInternalActivityResult) return
+
+        if (!isNotificationEnabled() && !notifPromptedThisSession) {
+            notifPromptedThisSession = true
+            requestNotificationPermission()
             return
         }
 
         val pm = getSystemService(PowerManager::class.java)
         if (pm != null &&
             !pm.isIgnoringBatteryOptimizations(packageName) &&
-            !prefs.getBoolean("ignore_battery_opt", false)
+            !batteryPromptedThisSession
         ) {
-            prefs.edit().putBoolean("ignore_battery_opt", true).apply()
+            batteryPromptedThisSession = true
+            requestBatteryUnrestriction()
+        }
+    }
+
+    private fun requestNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            val prefs = getSharedPreferences("grimlite_asked", MODE_PRIVATE)
+            val askedBefore = prefs.getBoolean("post_notifications", false)
+            if (!askedBefore || shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) {
+                prefs.edit().putBoolean("post_notifications", true).apply()
+                awaitingInternalActivityResult = true
+                try {
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    return
+                } catch (e: Exception) {
+                    awaitingInternalActivityResult = false
+                    Log.w(TAG, "Notification permission request failed: $e")
+                }
+            }
+        }
+
+        awaitingInternalActivityResult = true
+        try {
+            val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            }
+            notificationSettingsLauncher.launch(intent)
+        } catch (e: Exception) {
+            Log.w(TAG, "Direct notification settings failed, falling back: $e")
             try {
-                startActivity(
+                notificationSettingsLauncher.launch(
                     Intent(
-                        Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                         Uri.parse("package:$packageName"),
                     ),
                 )
-            } catch (e: Exception) {
-                Log.w(TAG, "Direct battery optimization prompt failed, falling back: $e")
-                try {
-                    startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-                } catch (_: Exception) {
-                }
+            } catch (_: Exception) {
+                awaitingInternalActivityResult = false
+                checkPermissionsAndBattery()
+            }
+        }
+    }
+
+    private fun requestBatteryUnrestriction() {
+        awaitingInternalActivityResult = true
+        try {
+            batteryOptimizationLauncher.launch(
+                Intent(
+                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:$packageName"),
+                ),
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "Direct battery optimization prompt failed, falling back: $e")
+            try {
+                batteryOptimizationLauncher.launch(
+                    Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+                )
+            } catch (_: Exception) {
+                awaitingInternalActivityResult = false
             }
         }
     }
@@ -399,9 +489,11 @@ class MainActivity : GameActivity() {
         pendingTabId = tabId
         pendingKind = kind
         runOnUiThread {
+            awaitingInternalActivityResult = true
             try {
                 openDocumentLauncher.launch(intent)
             } catch (e: ActivityNotFoundException) {
+                awaitingInternalActivityResult = false
                 Log.w(TAG, "No document picker available: $e")
                 nativeOnDocumentPicked(tabId, kind, null)
             }
@@ -417,9 +509,11 @@ class MainActivity : GameActivity() {
         pendingTabId = tabId
         pendingKind = kind
         runOnUiThread {
+            awaitingInternalActivityResult = true
             try {
                 openDocumentTreeLauncher.launch(intent)
             } catch (e: ActivityNotFoundException) {
+                awaitingInternalActivityResult = false
                 Log.w(TAG, "No folder picker available: $e")
                 nativeOnDocumentPicked(tabId, kind, null)
             }
@@ -446,9 +540,11 @@ class MainActivity : GameActivity() {
         pendingKind = kind
         pendingSaveContent = content
         runOnUiThread {
+            awaitingInternalActivityResult = true
             try {
                 createDocumentLauncher.launch(intent)
             } catch (e: ActivityNotFoundException) {
+                awaitingInternalActivityResult = false
                 Log.w(TAG, "No document saver available: $e")
                 pendingSaveContent = ""
                 nativeOnDocumentSaved(tabId, kind, null)
@@ -457,10 +553,10 @@ class MainActivity : GameActivity() {
     }
 
     /**
-     * Called from Rust (`Grimlite Engine` thread) whenever background botting state changes.
+     * Called from Rust (`Grimlite Engine` thread) whenever background keep-alive or botting state changes.
      */
-    fun updateBotService(active: Boolean, title: String, text: String) {
-        GrimliteService.update(applicationContext, active, title, text)
+    fun updateBotService(active: Boolean, hasBots: Boolean, title: String, text: String) {
+        GrimliteService.update(applicationContext, active, hasBots, title, text)
     }
 
     /**
@@ -494,6 +590,7 @@ class MainActivity : GameActivity() {
         runOnUiThread {
             if (!packageManager.canRequestPackageInstalls()) {
                 pendingUpdateApkPath = apkPath
+                awaitingInternalActivityResult = true
                 try {
                     val intent = Intent(
                         Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
@@ -501,6 +598,7 @@ class MainActivity : GameActivity() {
                     )
                     unknownSourcesLauncher.launch(intent)
                 } catch (e: Exception) {
+                    awaitingInternalActivityResult = false
                     pendingUpdateApkPath = null
                     Log.w(TAG, "Unable to open unknown app sources settings: $e")
                     nativeOnUpdateInstallResult(
@@ -660,16 +758,24 @@ class MainActivity : GameActivity() {
 
     companion object {
         private const val TAG = "GrimliteRi"
-        private const val REQ_NOTIFICATIONS = 101
 
         @Volatile
         private var instance: MainActivity? = null
+
+        @Volatile
+        var isQuitting: Boolean = false
+            private set
 
         init {
             System.loadLibrary("grimlite_android")
         }
 
+        fun markQuitting() {
+            isQuitting = true
+        }
+
         fun quitApp() {
+            isQuitting = true
             val act = instance ?: return
             act.runOnUiThread {
                 act.finishAndRemoveTask()
@@ -683,7 +789,7 @@ class MainActivity : GameActivity() {
         external fun nativeOnDocumentSaved(tabId: Long, kind: Int, name: String?)
 
         @JvmStatic
-        external fun nativeStopAllBots()
+        external fun nativeStopAllBots(): Boolean
 
         @JvmStatic
         external fun nativeTrimMemory(level: Int)

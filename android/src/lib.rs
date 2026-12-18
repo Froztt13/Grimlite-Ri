@@ -78,13 +78,14 @@ mod runtime {
         (SAFE_LEFT_PX.load(Ordering::Relaxed).max(0) as f32) / ppp.max(1.0)
     }
 
-    pub(super) fn send_global_engine_msg(msg: EngineMsg) {
+    pub(super) fn send_global_engine_msg(msg: EngineMsg) -> bool {
         if let Some(slot) = GLOBAL_ENGINE_TX.get()
             && let Ok(guard) = slot.lock()
             && let Some(tx) = guard.as_ref()
         {
-            let _ = tx.send(msg);
+            return tx.send(msg).is_ok();
         }
+        false
     }
 
     /// Performance switches enabled before any worker threads start.
@@ -1140,7 +1141,21 @@ mod runtime {
         }
     }
 
-    fn jni_update_bot_service(app: &AndroidApp, active: bool, title: &str, text: &str) {
+    #[derive(Clone, Debug, Default, PartialEq, Eq)]
+    struct ServiceNotificationState {
+        active: bool,
+        has_bots: bool,
+        title: String,
+        text: String,
+    }
+
+    fn jni_update_bot_service(
+        app: &AndroidApp,
+        active: bool,
+        has_bots: bool,
+        title: &str,
+        text: &str,
+    ) {
         let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
         let activity_raw = app.activity_as_ptr() as jni::sys::jobject;
         let res = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
@@ -1150,9 +1165,10 @@ mod runtime {
             env.call_method(
                 &*activity,
                 jni::jni_str!("updateBotService"),
-                jni::jni_sig!("(ZLjava/lang/String;Ljava/lang/String;)V"),
+                jni::jni_sig!("(ZZLjava/lang/String;Ljava/lang/String;)V"),
                 &[
                     jni::objects::JValue::Bool(active),
+                    jni::objects::JValue::Bool(has_bots),
                     jni::objects::JValue::Object(&jtitle),
                     jni::objects::JValue::Object(&jtext),
                 ],
@@ -1200,47 +1216,110 @@ mod runtime {
         jni_call_string_method(app, jni::jni_str!("installApk"), "installApk", apk_path);
     }
 
-    fn summarize_botting_status(tabs: &[AndroidTab]) -> (bool, String, String) {
-        let mut lines: Vec<String> = Vec::new();
+    fn summarize_service_status(tabs: &[AndroidTab]) -> ServiceNotificationState {
+        let mut botting_lines: Vec<String> = Vec::new();
+        let mut connected_entries: Vec<(String, String)> = Vec::new();
+
         for tab in tabs {
             let bot_on = tab.bot.runner.is_running();
             let maid_on = tab.bot.maid.is_running();
             let aa_on = tab.bot.auto_attack.is_running();
-            if !bot_on && !maid_on && !aa_on {
+            let is_botting = bot_on || maid_on || aa_on;
+
+            let (logged_in, username, map) = tab.bot.read_player(|snap| {
+                if !is_botting && !snap.logged_in {
+                    return (false, String::new(), String::new());
+                }
+                (snap.logged_in, snap.username.clone(), snap.map.clone())
+            });
+            if !is_botting && !logged_in {
                 continue;
             }
-            let snap = tab.bot.player_snapshot();
-            let who = if snap.logged_in && !snap.username.trim().is_empty() {
-                snap.username
+
+            let who = if logged_in && !username.trim().is_empty() {
+                username
             } else {
                 format!("Account #{}", tab.id)
             };
-            let mut modes = Vec::new();
-            if bot_on {
-                modes.push("Bot");
-            }
-            if maid_on {
-                modes.push("Maid");
-            }
-            if aa_on {
-                modes.push("Auto");
-            }
-            let mode_str = modes.join(" + ");
-            if !snap.map.is_empty() {
-                lines.push(format!("{who} · {} [{mode_str}]", snap.map));
+
+            if is_botting {
+                let mut modes = Vec::new();
+                if bot_on {
+                    modes.push("Bot");
+                }
+                if maid_on {
+                    modes.push("Maid");
+                }
+                if aa_on {
+                    modes.push("Auto");
+                }
+                let mode_str = modes.join(" + ");
+                if !map.is_empty() {
+                    botting_lines.push(format!("{who} · {map} [{mode_str}]"));
+                } else {
+                    botting_lines.push(format!("{who} [{mode_str}]"));
+                }
             } else {
-                lines.push(format!("{who} [{mode_str}]"));
+                connected_entries.push((who, map));
             }
         }
-        if lines.is_empty() {
-            return (false, String::new(), String::new());
+
+        let botting_count = botting_lines.len();
+        let connected_count = connected_entries.len();
+        if botting_count == 0 && connected_count == 0 {
+            return ServiceNotificationState::default();
         }
-        let title = if lines.len() == 1 {
+
+        let has_bots = botting_count > 0;
+        let title = if botting_count == 1 {
             "Grimlite Ri — Bot Running".to_string()
+        } else if botting_count > 1 {
+            format!("Grimlite Ri — {botting_count} Bots Running")
+        } else if connected_count == 1 {
+            "Grimlite Ri — Connected".to_string()
         } else {
-            format!("Grimlite Ri — {} Bots Running", lines.len())
+            format!("Grimlite Ri — {connected_count} Accounts Connected")
         };
-        (true, title, lines.join("\n"))
+
+        let mut lines = botting_lines;
+        for (who, map) in connected_entries {
+            if has_bots {
+                if !map.is_empty() {
+                    lines.push(format!("{who} · {map} [Connected]"));
+                } else {
+                    lines.push(format!("{who} [Connected]"));
+                }
+            } else if !map.is_empty() {
+                lines.push(format!("{who} · {map}"));
+            } else {
+                lines.push(format!("{who} · Session active"));
+            }
+        }
+
+        ServiceNotificationState {
+            active: true,
+            has_bots,
+            title,
+            text: lines.join("\n"),
+        }
+    }
+
+    fn sync_service_notification(
+        app: &AndroidApp,
+        tabs: &[AndroidTab],
+        last_state: &mut ServiceNotificationState,
+    ) {
+        let desired = summarize_service_status(tabs);
+        if desired != *last_state {
+            jni_update_bot_service(
+                app,
+                desired.active,
+                desired.has_bots,
+                &desired.title,
+                &desired.text,
+            );
+            *last_state = desired;
+        }
     }
 
     fn resize_tab_viewport(
@@ -2085,7 +2164,7 @@ mod runtime {
         let mut last_gpu_maint = Instant::now();
         let mut last_low_mem_trim: Option<Instant> = None;
         let mut last_notif_check = Instant::now() - Duration::from_secs(2);
-        let mut last_notif_state: (bool, String, String) = (false, String::new(), String::new());
+        let mut last_notif_state = ServiceNotificationState::default();
         let mut touch_on_ui = false;
         let mut pending_game_move: Option<(f64, f64)> = None;
         let mut perf = FramePerf::new();
@@ -2126,6 +2205,7 @@ mod runtime {
             touch_on_ui: &mut bool,
             pending_game_move: &mut Option<(f64, f64)>,
             perf: &mut FramePerf,
+            last_notif_state: &mut ServiceNotificationState,
         ) -> bool {
             match msg {
                 EngineMsg::Destroy => {
@@ -2137,6 +2217,7 @@ mod runtime {
                     if p {
                         *pending_game_move = None;
                         game_field.hide(app);
+                        sync_service_notification(app, tabs, last_notif_state);
                     } else {
                         *needs_game_render = true;
                         *ui_dirty = true;
@@ -2548,7 +2629,7 @@ mod runtime {
                         tab.bot.auto_attack.stop(tab.bot.clone());
                         tab.bot.maid.stop(&tab.bot);
                     }
-                    jni_update_bot_service(app, false, "", "");
+                    sync_service_notification(app, tabs, last_notif_state);
                     *ui_dirty = true;
                 }
                 EngineMsg::TrimMemory(level) => {
@@ -2600,6 +2681,7 @@ mod runtime {
                     &mut touch_on_ui,
                     &mut pending_game_move,
                     &mut perf,
+                    &mut last_notif_state,
                 ) {
                     return;
                 }
@@ -2700,11 +2782,7 @@ mod runtime {
 
             if now.duration_since(last_notif_check) >= Duration::from_secs(1) {
                 last_notif_check = now;
-                let desired = summarize_botting_status(&tabs);
-                if desired != last_notif_state {
-                    jni_update_bot_service(&app, desired.0, &desired.1, &desired.2);
-                    last_notif_state = desired;
-                }
+                sync_service_notification(&app, &tabs, &mut last_notif_state);
             }
 
             if paused {
@@ -3087,6 +3165,7 @@ mod runtime {
                             &mut touch_on_ui,
                             &mut pending_game_move,
                             &mut perf,
+                            &mut last_notif_state,
                         ) {
                             return;
                         }
@@ -3125,6 +3204,7 @@ mod runtime {
                                 &mut touch_on_ui,
                                 &mut pending_game_move,
                                 &mut perf,
+                                &mut last_notif_state,
                             ) {
                                 return;
                             }
@@ -3412,7 +3492,7 @@ mod runtime {
         {
             *guard = None;
         }
-        jni_update_bot_service(&app, false, "", "");
+        jni_update_bot_service(&app, false, false, "", "");
     }
 }
 
@@ -3475,8 +3555,10 @@ pub extern "C" fn Java_com_grimlite_ri_MainActivity_nativeOnDocumentSaved<'local
 pub extern "C" fn Java_com_grimlite_ri_MainActivity_nativeStopAllBots(
     _env: jni::EnvUnowned<'_>,
     _class: jni::objects::JClass<'_>,
-) {
-    runtime::send_global_engine_msg(runtime::EngineMsg::StopAllBots);
+) -> jni::sys::jboolean {
+    jni::sys::jboolean::from(runtime::send_global_engine_msg(
+        runtime::EngineMsg::StopAllBots,
+    ))
 }
 
 #[cfg(target_os = "android")]

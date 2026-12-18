@@ -17,12 +17,13 @@ import androidx.core.content.ContextCompat
 
 /**
  * Foreground keep-alive service + local ongoing notification + partial WakeLock while any
- * Grimlite Ri tab is running Bot, Maid, or Auto Attack in the background.
+ * Grimlite Ri tab is logged in or running Bot, Maid, or Auto Attack in the background.
  */
 class GrimliteService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var currentTitle: String = "Grimlite Ri"
-    private var currentText: String = "Bot running in background"
+    private var currentText: String = "Connected in background"
+    private var currentHasBots: Boolean = false
 
     override fun onCreate() {
         super.onCreate()
@@ -30,15 +31,15 @@ class GrimliteService : Service() {
         nm.createNotificationChannel(
             NotificationChannel(
                 CHANNEL_ID,
-                "Grimlite Ri Background Bot",
+                "Grimlite Ri Background Session",
                 NotificationManager.IMPORTANCE_LOW,
             ).apply {
-                description = "Keeps Grimlite Ri connected and botting while in the background"
+                description = "Keeps Grimlite Ri game connections and bots active while in the background"
                 setShowBadge(false)
             },
         )
         val pm = getSystemService(PowerManager::class.java)
-        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "grimlite:botting").apply {
+        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "grimlite:keepalive").apply {
             setReferenceCounted(false)
         }
     }
@@ -47,12 +48,15 @@ class GrimliteService : Service() {
         when (intent?.action) {
             ACTION_STOP_BOTS -> {
                 Log.i(TAG, "Notification action: Stop All Bots")
-                MainActivity.nativeStopAllBots()
-                stopKeepAlive()
-                return START_NOT_STICKY
+                if (!MainActivity.nativeStopAllBots()) {
+                    stopKeepAlive()
+                    return START_NOT_STICKY
+                }
+                return START_STICKY
             }
             ACTION_QUIT_APP -> {
                 Log.i(TAG, "Notification action: Quit Grimlite Ri")
+                MainActivity.markQuitting()
                 MainActivity.nativeStopAllBots()
                 stopKeepAlive()
                 MainActivity.quitApp()
@@ -64,10 +68,15 @@ class GrimliteService : Service() {
             }
         }
 
-        intent?.getStringExtra(EXTRA_TITLE)?.let { currentTitle = it }
-        intent?.getStringExtra(EXTRA_TEXT)?.let { currentText = it }
+        val notification = synchronized(this) {
+            intent?.getStringExtra(EXTRA_TITLE)?.let { currentTitle = it }
+            intent?.getStringExtra(EXTRA_TEXT)?.let { currentText = it }
+            if (intent?.hasExtra(EXTRA_HAS_BOTS) == true) {
+                currentHasBots = intent.getBooleanExtra(EXTRA_HAS_BOTS, false)
+            }
+            buildNotification(currentTitle, currentText, currentHasBots)
+        }
 
-        val notification = buildNotification(currentTitle, currentText)
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 startForeground(
@@ -78,19 +87,50 @@ class GrimliteService : Service() {
             } else {
                 startForeground(NOTIFICATION_ID, notification)
             }
+            activeInstance = this
+            serviceRunning = true
             wakeLock?.let { wl ->
                 if (!wl.isHeld) {
                     wl.acquire()
                 }
             }
         } catch (e: Exception) {
-            Log.w(TAG, "Failed to start foreground bot service: $e")
+            Log.w(TAG, "Failed to start foreground keep-alive service: $e")
         }
 
         return START_STICKY
     }
 
+    private fun updateNotification(title: String, text: String, hasBots: Boolean) {
+        val notification = synchronized(this) {
+            currentTitle = title
+            currentText = text
+            currentHasBots = hasBots
+            buildNotification(currentTitle, currentText, currentHasBots)
+        }
+        try {
+            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to update foreground notification: $e")
+        }
+    }
+
+    private fun refreshCurrentNotification() {
+        val notification = synchronized(this) {
+            buildNotification(currentTitle, currentText, currentHasBots)
+        }
+        try {
+            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to refresh foreground notification: $e")
+        }
+    }
+
     private fun stopKeepAlive() {
+        serviceRunning = false
+        if (activeInstance === this) {
+            activeInstance = null
+        }
         try {
             wakeLock?.let { wl ->
                 if (wl.isHeld) {
@@ -107,6 +147,10 @@ class GrimliteService : Service() {
     }
 
     override fun onDestroy() {
+        serviceRunning = false
+        if (activeInstance === this) {
+            activeInstance = null
+        }
         try {
             wakeLock?.let { wl ->
                 if (wl.isHeld) {
@@ -129,18 +173,12 @@ class GrimliteService : Service() {
         }
     }
 
-    private fun buildNotification(title: String, text: String): Notification {
+    private fun buildNotification(title: String, text: String, hasBots: Boolean): Notification {
         val openIntent = PendingIntent.getActivity(
             this,
             1,
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-        val stopBotsIntent = PendingIntent.getService(
-            this,
-            2,
-            Intent(this, GrimliteService::class.java).setAction(ACTION_STOP_BOTS),
-            PendingIntent.FLAG_IMMUTABLE,
         )
         val quitIntent = PendingIntent.getService(
             this,
@@ -149,7 +187,7 @@ class GrimliteService : Service() {
             PendingIntent.FLAG_IMMUTABLE,
         )
 
-        return Notification.Builder(this, CHANNEL_ID)
+        val builder = Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText(text)
@@ -157,7 +195,22 @@ class GrimliteService : Service() {
             .setContentIntent(openIntent)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .addAction(Notification.Action.Builder(null, "Stop Bots", stopBotsIntent).build())
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+        }
+
+        if (hasBots) {
+            val stopBotsIntent = PendingIntent.getService(
+                this,
+                2,
+                Intent(this, GrimliteService::class.java).setAction(ACTION_STOP_BOTS),
+                PendingIntent.FLAG_IMMUTABLE,
+            )
+            builder.addAction(Notification.Action.Builder(null, "Stop Bots", stopBotsIntent).build())
+        }
+
+        return builder
             .addAction(Notification.Action.Builder(null, "Quit", quitIntent).build())
             .build()
     }
@@ -169,6 +222,7 @@ class GrimliteService : Service() {
 
         private const val EXTRA_TITLE = "title"
         private const val EXTRA_TEXT = "text"
+        private const val EXTRA_HAS_BOTS = "has_bots"
 
         const val ACTION_STOP_BOTS = "com.grimlite.ri.STOP_BOTS"
         const val ACTION_QUIT_APP = "com.grimlite.ri.QUIT_APP"
@@ -177,19 +231,39 @@ class GrimliteService : Service() {
         @Volatile
         private var serviceRunning = false
 
-        fun update(context: Context, active: Boolean, title: String, text: String) {
+        @Volatile
+        private var activeInstance: GrimliteService? = null
+
+        fun refreshNotification() {
+            activeInstance?.refreshCurrentNotification()
+        }
+
+        fun update(
+            context: Context,
+            active: Boolean,
+            hasBots: Boolean,
+            title: String,
+            text: String,
+        ) {
             val appCtx = context.applicationContext
             if (active) {
+                if (MainActivity.isQuitting) return
+                val running = activeInstance
+                if (running != null) {
+                    running.updateNotification(title, text, hasBots)
+                    return
+                }
                 val intent = Intent(appCtx, GrimliteService::class.java)
                     .putExtra(EXTRA_TITLE, title)
                     .putExtra(EXTRA_TEXT, text)
+                    .putExtra(EXTRA_HAS_BOTS, hasBots)
                 try {
                     ContextCompat.startForegroundService(appCtx, intent)
                     serviceRunning = true
                 } catch (e: Exception) {
                     Log.w(TAG, "Unable to start foreground service: $e")
                 }
-            } else if (serviceRunning) {
+            } else if (serviceRunning || activeInstance != null) {
                 serviceRunning = false
                 try {
                     appCtx.stopService(Intent(appCtx, GrimliteService::class.java))
