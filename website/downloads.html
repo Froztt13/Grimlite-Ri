@@ -27,10 +27,6 @@
         <a href="smart-combat-tutorial.html">Tutorial</a>
         <a href="downloads.html">Download Bots</a>
         <a href="https://github.com/Froztt13/Grimlite-Ri" target="_blank" rel="noopener">GitHub</a>
-        <a class="nav-cta" href="downloads.html">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-          Download
-        </a>
       </nav>
     </div>
   </header>
@@ -55,10 +51,10 @@
         <a class="btn btn-outline" href="#how-to-install">How to install</a>
       </div>
       <div class="bots-stats">
-        <span class="bots-stat-pill"><b id="stat-files">82</b> files</span>
+        <span class="bots-stat-pill"><b id="stat-files">77</b> files</span>
         <span class="bots-stat-pill"><b id="stat-gbot">68</b> .gbot scripts</span>
-        <span class="bots-stat-pill"><b id="stat-cats">11</b> categories</span>
-        <span class="bots-stat-pill">Full ZIP: <b id="stat-zip">89.1 KB</b></span>
+        <span class="bots-stat-pill"><b id="stat-cats">10</b> categories</span>
+        <span class="bots-stat-pill">Full ZIP: <b id="stat-zip">86.0 KB</b></span>
       </div>
     </div>
   </section>
@@ -73,15 +69,11 @@
         </div>
         <select id="type-filter" class="filter-select" aria-label="File type filter">
           <option value="all">All types</option>
-          <option value="gbot">.gbot (Grimlite scripts)</option>
-          <option value="json">.json (Maid / configs)</option>
-          <option value="txt">.txt</option>
+          <option value="gbot">.gbot (Bots)</option>
+          <option value="json">.json (Maid configs)</option>
         </select>
-        <select id="sort-by" class="filter-select" aria-label="Sort by">
-          <option value="category">Sort: Category</option>
-          <option value="name-asc">Name A → Z</option>
-          <option value="name-desc">Name Z → A</option>
-          <option value="size-desc">Largest first</option>
+        <select id="category-filter" class="filter-select" aria-label="Category filter">
+          <option value="all">All categories</option>
         </select>
         <div class="view-toggle" role="group" aria-label="View mode">
           <button id="view-grid" class="active" title="Grid view">
@@ -94,7 +86,6 @@
           </button>
         </div>
       </div>
-      <div class="chips" id="category-chips" role="tablist" aria-label="Categories"></div>
     </div>
   </div>
 
@@ -128,12 +119,6 @@
           <li><strong>Maid Remake (Ultra Boss):</strong> <code>Maid/AscendedEclipse/*.json</code> (AP-Midnight-P2, LOO-Midnight-P1, LR-Solstice-P1, SC-Solstice-P2) and <code>Maid/Gramiel/*.json</code> (L1/L2/R1/R2). Load them from the <strong>Maid → Load</strong> window. The <code>.gbot</code> file in the same folder (<code>AscendEclipse.gbot</code>) is loaded like any regular script.</li>
           <li><strong>Gramiel role guide:</strong> <code>my class ku.txt</code> explains the role split: L1 = LightCaster / Verus DoomKnight, L2 = ArchPaladin, R1 = Lord of Order, R2 = StoneCrusher.</li>
         </ul>
-
-        <h3>About the <code>Kathool/*.json</code> files</h3>
-        <div class="callout callout-warn">
-          <div class="ic">⚠️</div>
-          <div>Files in the <code>Kathool/</code> folder use a JSON format (<code>{"name", "loop", "quests", "commands": [...]}</code>) that is <strong>not</strong> the Grimlite-Li <code>.gbot</code> format and is not read by Grimlite Ri's <code>.gbot</code> loader. Treat them as reference notes for quests and item whitelists per zone (Sunlight 9252, Twilight 9269, Midnight 9302, Abyssal 9316, Trench Observatory). To run them, convert them to <code>.gbot</code> first.</div>
-        </div>
 
         <h3>Important notes before running</h3>
         <ul>

@@ -11,7 +11,6 @@
     query: "",
     type: "all",
     category: "all",
-    sort: "category",
     view: "grid",
   };
 
@@ -50,32 +49,29 @@
     if (all && data.allZip) all.setAttribute("href", data.allZip);
   }
 
-  function renderChips() {
-    const host = $("#category-chips");
-    if (!host) return;
-    const chips = [
-      `<button class="chip ${state.category === "all" ? "active" : ""}" data-cat="all" role="tab">All <span class="cnt">${data.totals.files}</span></button>`,
+  function renderCategorySelect() {
+    const sel = $("#category-filter");
+    if (!sel) return;
+    const opts = [
+      `<option value="all">All categories (${data.totals.files})</option>`,
     ];
     data.categories.forEach((cat) => {
-      chips.push(
-        `<button class="chip ${state.category === cat.id ? "active" : ""}" data-cat="${esc(cat.id)}" role="tab">${esc(cat.title)} <span class="cnt">${cat.count}</span></button>`
+      opts.push(
+        `<option value="${esc(cat.id)}">${esc(cat.title)} (${cat.count})</option>`
       );
     });
-    host.innerHTML = chips.join("");
+    sel.innerHTML = opts.join("");
+    sel.value = state.category;
   }
 
   function filterFiles(cat) {
     const q = state.query.trim().toLowerCase();
-    let files = cat.files.filter((f) => {
+    return cat.files.filter((f) => {
       if (state.type !== "all" && f.type !== state.type) return false;
       if (!q) return true;
       const hay = `${f.name} ${f.rel} ${f.description} ${f.author} ${cat.title} ${f.type}`.toLowerCase();
       return hay.includes(q);
     });
-    if (state.sort === "name-asc") files = files.slice().sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
-    if (state.sort === "name-desc") files = files.slice().sort((a, b) => b.name.localeCompare(a.name, undefined, { numeric: true }));
-    if (state.sort === "size-desc") files = files.slice().sort((a, b) => b.size - a.size);
-    return files;
   }
 
   function fileCard(file, idx) {
@@ -161,14 +157,12 @@
         state.query = "";
         state.type = "all";
         state.category = "all";
-        state.sort = "category";
         const search = $("#bot-search");
         if (search) search.value = "";
         const typeSel = $("#type-filter");
         if (typeSel) typeSel.value = "all";
-        const sortSel = $("#sort-by");
-        if (sortSel) sortSel.value = "category";
-        renderChips();
+        const catSel = $("#category-filter");
+        if (catSel) catSel.value = "all";
         render();
       });
     }
@@ -189,8 +183,7 @@
   function bindControls() {
     const search = $("#bot-search");
     const typeSel = $("#type-filter");
-    const sortSel = $("#sort-by");
-    const chips = $("#category-chips");
+    const catSel = $("#category-filter");
 
     let t = 0;
     if (search) {
@@ -208,18 +201,9 @@
         render();
       });
     }
-    if (sortSel) {
-      sortSel.addEventListener("change", () => {
-        state.sort = sortSel.value;
-        render();
-      });
-    }
-    if (chips) {
-      chips.addEventListener("click", (e) => {
-        const chip = e.target.closest(".chip");
-        if (!chip) return;
-        state.category = chip.getAttribute("data-cat") || "all";
-        renderChips();
+    if (catSel) {
+      catSel.addEventListener("change", () => {
+        state.category = catSel.value || "all";
         render();
       });
     }
@@ -260,6 +244,6 @@
 
   setStats();
   bindControls();
-  renderChips();
+  renderCategorySelect();
   render();
 })();

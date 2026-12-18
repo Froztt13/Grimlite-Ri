@@ -27,10 +27,6 @@
         <a href="smart-combat-tutorial.html">Tutorial</a>
         <a href="downloads.html">Download Bots</a>
         <a href="https://github.com/Froztt13/Grimlite-Ri" target="_blank" rel="noopener">GitHub</a>
-        <a class="nav-cta" href="downloads.html">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-          Download
-        </a>
       </nav>
     </div>
   </header>
@@ -58,7 +54,6 @@
         <div class="sidebar-title">Core Features</div>
         <nav class="sidebar-nav">
           <a href="#auto-attack-combo">04 · Auto Attack Combo</a>
-          <a href="smart-combat-tutorial.html">Smart Combat Tutorial →</a>
           <a href="#maid">05 · Maid Remake</a>
           <a href="#bot-manager">06 · Bot Manager &amp; .gbot</a>
         </nav>
@@ -91,24 +86,6 @@
         <h2><span class="sec-num">01</span> Features</h2>
         <p class="lead"><strong>Grimlite Ri</strong> is a full <strong>Rust + Ruffle (ruffle-aqw) + egui</strong> revamp of Grimlite-Li, built around three core advantages: <strong>Rust performance</strong>, <strong>smooth Ruffle FPS</strong>, and <strong>multi-platform support</strong> (Windows, macOS, Linux, Android, and Headless) — with no Adobe Flash Player required.</p>
 
-        <div class="docs-pillar-grid">
-          <div class="docs-pillar">
-            <div class="dp-icon">⚡</div>
-            <b>Rust Performance</b>
-            <span>The bot engine, <code>.gbot</code> runner, packet pipeline, and plugin runtime are written in Rust — low CPU/RAM usage, single-pass JSON packet parsing, and fast hot paths even with many tabs.</span>
-          </div>
-          <div class="docs-pillar">
-            <div class="dp-icon">📈</div>
-            <b>Smooth Ruffle FPS</b>
-            <span>Ruffle rendering is tuned for gameplay: GPU drawing via wgpu (Metal / DX12 / Vulkan / OpenGL), frame interpolation 60–120 Hz, and frame pacing controls for fluid animation.</span>
-          </div>
-          <div class="docs-pillar">
-            <div class="dp-icon">🖥️📱</div>
-            <b>Multi-Platform Support</b>
-            <span>One codebase for Windows x64, macOS Apple Silicon, Linux x64, Android arm64-v8a, and a 0% GPU Headless mode for multi-account farming.</span>
-          </div>
-        </div>
-
         <div class="card-grid">
           <div class="mini-card"><div class="mc-icon">⚡</div><b>Auto Attack Combo</b><span>Per-class combo profiles that activate automatically for the class you are playing (Smart Combat).</span></div>
           <div class="mini-card"><div class="mc-icon">📜</div><b>.gbot Runner</b><span>Full Grimlite-Li / Grimoire compatibility: $type + $values format and all main commands.</span></div>
@@ -124,7 +101,6 @@
         <h3>Safety &amp; botting comfort</h3>
         <ul>
           <li><strong>Anti-Counter Attack</strong> — detects the <em>“prepares a counter attack”</em> message and the <code>Counter Attack</code> aura, then pauses combat automatically until the aura fades. Configurable in <b>Options → Anti Counter</b>, the bot <b>Options</b> tab, and Maid's <b>Anti Counter</b>.</li>
-          <li><strong>Anti-Mod / Staff Detection</strong> — watches <code>initUserDatas</code>, <code>initUserData</code>, <code>moveToArea</code>, and <code>uotls</code> packets. When a player with <code>intAccessLevel ≥ 30</code> (Game Staff / Moderator) is detected, an alert shows name, access level, nametag color, map, and time; emergency actions run automatically: stop Bot, Auto Attack &amp; Maid, disable auto-relogin, then log out.</li>
           <li><strong>Auto Relogin &amp; Restart on AFK / Death</strong> — server selection, relogin delay (1000–20000 ms), relogin on AFK, restart bot on AFK, and restart upon death.</li>
           <li><strong>Boosts</strong> — list of boosts activated automatically; checked on start and every 10 seconds.</li>
           <li><strong>Auto Quest List</strong> — accept-first coordination: quests are accepted before being worked on, safe alongside Maid.</li>
@@ -772,7 +748,7 @@ cargo build --release -p grimlite-headless</code></pre>
       <!-- 11 DOWNLOAD BOTS -->
       <section class="doc-section reveal" id="download-bot">
         <h2><span class="sec-num">11</span> Download Bots</h2>
-        <p class="lead">The <a href="downloads.html">Download Bots</a> page holds the entire <code>bots/</code> folder: <strong>82 files</strong> (68 of them <code>.gbot</code>) in <strong>11 categories</strong> — downloadable per file, per category (ZIP), or all at once in a single ZIP.</p>
+        <p class="lead">The <a href="downloads.html">Download Bots</a> page holds the entire <code>bots/</code> folder: <strong>77 files</strong> (68 of them <code>.gbot</code>) in <strong>10 categories</strong> — downloadable per file, per category (ZIP), or all at once in a single ZIP.</p>
         <div class="table-wrap">
           <table>
             <thead><tr><th>Category</th><th>Count</th><th>Contents</th></tr></thead>
@@ -780,7 +756,6 @@ cargo build --release -p grimlite-headless</code></pre>
               <tr><td><strong>Archmage</strong></td><td>10</td><td>ArchMage questline: Tapping Into the Arcane, Aethereal Flow, Tracing Ley Lines, Thaumaturgy, Book of Magus/Fire/Ice/Aether/Arcana, Unbound Thread.</td></tr>
               <tr><td><strong>Darkon</strong></td><td>16</td><td>Darkon storyline, Banana quests, class quests (Dawn Before Dusk, Dusk Before Dawn, Love and Loss, Your Graden), etc.</td></tr>
               <tr><td><strong>Echo's King</strong></td><td>2</td><td>Alden's Liberation Armor, Royal Dragon Sword.</td></tr>
-              <tr><td><strong>Kathool</strong></td><td>5</td><td>Kathool zone JSON configs (reference notes, not .gbot).</td></tr>
               <tr><td><strong>Lord of Order</strong></td><td>10</td><td>Lord of Order class quests 1–10.</td></tr>
               <tr><td><strong>Legion Revenant</strong></td><td>4</td><td>DarkToken, LF1_Li, LF2_Li, LF3_Li.</td></tr>
               <tr><td><strong>Lae / Dark Knight</strong></td><td>11</td><td>A Dark Knight series, Grace Orb, Vindicator Crest, Hollow Soul farm, etc.</td></tr>
@@ -822,10 +797,6 @@ cargo build --release -p grimlite-headless</code></pre>
             <button class="acc-head">How do I update Grimlite Ri?<span class="chev">▾</span></button>
             <div class="acc-body"><div class="acc-inner"><div>The <strong>About</strong> menu has a Software Updater that checks GitHub Releases once a day or on demand. Desktop supports in-place updates; Android downloads the new APK directly. You can also download manually from the Releases page.</div></div></div>
           </div>
-          <div class="acc-item">
-            <button class="acc-head">Can the Kathool/*.json files be run directly?<span class="chev">▾</span></button>
-            <div class="acc-body"><div class="acc-inner"><div>Not yet — their format differs from <code>.gbot</code> and is currently not read by the <code>.gbot</code> loader. Use them as quest/item-whitelist references, or convert them to <code>.gbot</code>.</div></div></div>
-          </div>
         </div>
       </section>
 
@@ -834,7 +805,7 @@ cargo build --release -p grimlite-headless</code></pre>
         <h2><span class="sec-num">13</span> Troubleshooting</h2>
         <ul>
           <li><strong>Bot will not start:</strong> make sure you are logged in and the character is in-game (not on the login screen). Check the <em>Info</em> tab to confirm the command count is &gt; 0.</li>
-          <li><strong>Script stops on its own:</strong> check Logs → Debug/Script tabs. The bot also stops automatically on death (unless <em>Restart upon death</em> is on), logout, or when Anti-Mod detects staff.</li>
+          <li><strong>Script stops on its own:</strong> check Logs → Debug/Script tabs. The bot also stops automatically on death (unless <em>Restart upon death</em> is on) or logout.</li>
           <li><strong>Maid is not following the target:</strong> make sure the target username is correct &amp; in the same map (or a goto-able map), <em>Unfollow</em> (hotkey <kbd>R</kbd>) is not active, and <em>Locked Map Handler</em> has the right alternative maps.</li>
           <li><strong>Lag Killer wallpaper does not appear:</strong> pick the image again via <strong>Options → Lag Killer Wallpaper → Choose...</strong> and click <strong>Clear</strong> if the cache is broken.</li>
           <li><strong>Android feels heavy:</strong> lower Render Scale (540p), pick OpenGL ES or Vulkan to match your device, enable Low Resource Mode, or use <strong>Free Memory Now</strong>.</li>

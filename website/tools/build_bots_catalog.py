@@ -39,12 +39,6 @@ CATEGORY_META = {
         "description": "Farming scripts for Echo's King rewards such as Alden's Liberation Armor and the Royal Dragon Sword.",
         "icon": "👑",
     },
-    "Kathool": {
-        "title": "Kathool",
-        "badge": "JSON Config",
-        "description": "JSON zone/quest configs for the Kathool Adept zones (Sunlight, Twilight, Midnight, Abyssal, Trench Observatory). Reference .json files, not .gbot — see the download page for usage notes.",
-        "icon": "🐙",
-    },
     "LOO": {
         "title": "Lord of Order",
         "badge": "Class Questline",
@@ -90,7 +84,7 @@ CATEGORY_META = {
 }
 
 CATEGORY_ORDER = [
-    "Archmage", "Darkon", "Echo's King", "Kathool", "LOO",
+    "Archmage", "Darkon", "Echo's King", "LOO",
     "LR", "Lae", "Maid", "Malgor", "VDK", "General",
 ]
 
