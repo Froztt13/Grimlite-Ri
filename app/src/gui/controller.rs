@@ -199,6 +199,45 @@ impl GuiController {
                 crate::mugetsu::graphics_startup_begin(true, false);
                 open(wgpu::Backends::VULKAN)?
             }
+            Ok((instance, surface, adapter, device, queue))
+                if wanted == wgpu::Backends::DX12
+                    && adapter.get_info().device_type == wgpu::DeviceType::Cpu
+                    && crate::mugetsu::saved_graphics().is_none()
+                    && crate::mugetsu::vulkan_crashed_before().is_none() =>
+            {
+                crate::mugetsu::graphics_startup_begin(true, false);
+                let has_hw_vulkan = {
+                    let probe = wgpu::Instance::new(wgpu::InstanceDescriptor {
+                        backends: wgpu::Backends::VULKAN,
+                        ..wgpu::InstanceDescriptor::new_without_display_handle()
+                    });
+                    futures::executor::block_on(probe.enumerate_adapters(wgpu::Backends::VULKAN))
+                        .into_iter()
+                        .any(|candidate| {
+                            candidate.get_info().device_type != wgpu::DeviceType::Cpu
+                        })
+                };
+                if has_hw_vulkan {
+                    tracing::warn!(
+                        "DirectX 12 selected a software adapter ({}); trying hardware Vulkan instead",
+                        adapter.get_info().name
+                    );
+                    drop((device, queue, adapter, surface, instance));
+                    match open(wgpu::Backends::VULKAN) {
+                        Ok(vulkan_opened) => vulkan_opened,
+                        Err(error) => {
+                            tracing::warn!(
+                                "Vulkan hardware fallback failed ({error}); returning to DirectX 12 software adapter"
+                            );
+                            crate::mugetsu::graphics_startup_begin(false, true);
+                            open(wgpu::Backends::DX12)?
+                        }
+                    }
+                } else {
+                    crate::mugetsu::graphics_startup_begin(false, true);
+                    (instance, surface, adapter, device, queue)
+                }
+            }
             opened => opened?,
         };
         let adapter_info = adapter.get_info();
@@ -219,6 +258,10 @@ impl GuiController {
             adapter_info.name,
             adapter_info.device_type
         );
+        if adapter_info.device_type == wgpu::DeviceType::Cpu {
+            crate::mugetsu::apply_software_adapter_defaults(&adapter_info.name);
+            window.set_title(&crate::window_title());
+        }
         if wanted.contains(wgpu::Backends::VULKAN) && adapter_info.backend != wgpu::Backend::Vulkan
         {
             aqw_warn_vulkan_fallback(&preferences, adapter_info.backend, &window, &event_loop);
@@ -281,7 +324,11 @@ impl GuiController {
             width: size.width,
             height: size.height,
             present_mode: Default::default(),
-            desired_maximum_frame_latency: 2,
+            desired_maximum_frame_latency: if crate::mugetsu::is_software_adapter() {
+                1
+            } else {
+                2
+            },
             alpha_mode: Default::default(),
             view_formats: Default::default(),
         };

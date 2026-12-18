@@ -596,20 +596,14 @@ fn memory_watch(player: &mut ruffle_core::Player) {
     // small, 3 minutes above `mugetsu::shape_store_mb`, 2 minutes above twice that. What is
     // on screen is drawn every picture and is never among them.
     if crate::mugetsu::shape_eviction_enabled()
-        && watch
-            .last_sweep
-            .is_none_or(|t| t.elapsed() >= Duration::from_secs(60))
+        && watch.last_sweep.is_none_or(|t| {
+            t.elapsed() >= Duration::from_secs(crate::mugetsu::shape_eviction_interval_secs())
+        })
     {
         watch.last_sweep = Some(Instant::now());
         let store_mb = (ruffle_render_wgpu::perf_counters::live().1.max(0) as u64) >> 20;
         let soft_mb = crate::mugetsu::shape_store_mb();
-        let unused_secs = if soft_mb == 0 || store_mb <= soft_mb {
-            600
-        } else if store_mb <= soft_mb * 2 {
-            180
-        } else {
-            120
-        };
+        let unused_secs = crate::mugetsu::shape_eviction_unused_secs(store_mb, soft_mb);
         let freed = ruffle_core::evict_unused_shapes(unused_secs);
         if freed > 0 {
             let now_mb = (ruffle_render_wgpu::perf_counters::live().1.max(0) as u64) >> 20;
@@ -692,7 +686,7 @@ fn memory_watch(player: &mut ruffle_core::Player) {
                 after >> 20
             );
         }
-    } else if watch.pressure {
+    } else if watch.pressure && !crate::mugetsu::is_software_adapter() {
         if usage < budget / 100 * 65 {
             let low_since = *watch.low_since.get_or_insert_with(Instant::now);
             if low_since.elapsed() >= Duration::from_secs(60) {

@@ -508,7 +508,12 @@ impl MenuSettings {
 /// Holds the limit in MB while one is set; no file means none.
 const MEMORY_LIMIT_FILE: &str = "mugetsu-memory-limit.txt";
 
+/// Default memory limit (MB) applied in memory when running on a software graphics adapter
+/// (`wgpu::DeviceType::Cpu`) and the user has not explicitly configured a limit.
+const SOFTWARE_DEFAULT_MEMORY_LIMIT_MB: u32 = 640;
+
 static MEMORY_LIMIT_MB: AtomicU32 = AtomicU32::new(0);
+static MEMORY_LIMIT_USER_SET: AtomicBool = AtomicBool::new(false);
 
 /// Reads the saved limit. (`RUFFLE_TEST_MEMORY_LIMIT_MB=<n>`, testing: instead of it.)
 pub fn load_memory_limit() {
@@ -517,10 +522,12 @@ pub fn load_memory_limit() {
         .or_else(|| {
             config_dir().and_then(|dir| std::fs::read_to_string(dir.join(MEMORY_LIMIT_FILE)).ok())
         });
+    let user_set = saved.is_some();
     let mb = saved
         .and_then(|text| text.trim().parse::<u32>().ok())
         .unwrap_or(0);
     MEMORY_LIMIT_MB.store(mb, Ordering::Relaxed);
+    MEMORY_LIMIT_USER_SET.store(user_set, Ordering::Relaxed);
 }
 
 /// The memory limit in MB; 0 when there is none.
@@ -530,12 +537,20 @@ pub fn memory_limit_mb() -> u32 {
 
 pub fn set_memory_limit_mb(mb: u32) {
     MEMORY_LIMIT_MB.store(mb, Ordering::Relaxed);
+    MEMORY_LIMIT_USER_SET.store(true, Ordering::Relaxed);
     let Some(dir) = config_dir() else {
         return;
     };
     let path = dir.join(MEMORY_LIMIT_FILE);
     if mb == 0 {
-        let _ = std::fs::remove_file(path);
+        if is_software_adapter() {
+            // Persist explicit "Off" choice on software adapters so restart does not
+            // re-apply the automatic software default.
+            let _ = std::fs::create_dir_all(&dir);
+            let _ = std::fs::write(path, "0\n");
+        } else {
+            let _ = std::fs::remove_file(path);
+        }
     } else {
         let _ = std::fs::create_dir_all(&dir);
         let _ = std::fs::write(path, mb.to_string());
@@ -677,20 +692,24 @@ impl Performance {
     }
 }
 
-/// Holds "balanced" or "fast" while Performance mode is on; no file means off.
+/// Holds "balanced" or "fast" while Performance mode is on; no file means off (or "off" when
+/// explicitly disabled on a software graphics adapter).
 const PERFORMANCE_FILE: &str = "mugetsu-performance.txt";
 
 static PERFORMANCE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+static PERFORMANCE_USER_SET: AtomicBool = AtomicBool::new(false);
 
 /// Reads the saved choice. (`RUFFLE_TEST_PERFORMANCE=balanced|fast`, testing: instead of it.)
 pub fn load_performance() {
     let saved = std::env::var("RUFFLE_TEST_PERFORMANCE").ok().or_else(|| {
         config_dir().and_then(|dir| std::fs::read_to_string(dir.join(PERFORMANCE_FILE)).ok())
     });
+    let user_set = saved.is_some();
     let level = saved
         .as_deref()
         .map_or(Performance::Off, Performance::from_saved);
     PERFORMANCE.store(level as u8, Ordering::Relaxed);
+    PERFORMANCE_USER_SET.store(user_set, Ordering::Relaxed);
 }
 
 pub fn performance() -> Performance {
@@ -699,14 +718,21 @@ pub fn performance() -> Performance {
 
 pub fn set_performance(level: Performance) {
     PERFORMANCE.store(level as u8, Ordering::Relaxed);
+    PERFORMANCE_USER_SET.store(true, Ordering::Relaxed);
     let Some(dir) = config_dir() else {
         return;
     };
     let path = dir.join(PERFORMANCE_FILE);
     let text = match level {
         Performance::Off => {
-            let _ = std::fs::remove_file(path);
-            return;
+            if is_software_adapter() {
+                // Persist explicit "Off" choice on software adapters so restart does not
+                // re-apply the automatic software default.
+                "off\n"
+            } else {
+                let _ = std::fs::remove_file(path);
+                return;
+            }
         }
         Performance::Balanced => "balanced\n",
         Performance::Fast => "fast\n",
@@ -1159,11 +1185,137 @@ pub fn apply_drawing_switches() {
 /// own files and settings (frame interpolation may just have been turned on).
 static SET_HERE: OnceLock<Vec<&'static str>> = OnceLock::new();
 
+/// Whether the active graphics adapter is a CPU software rasterizer (e.g. Microsoft Basic
+/// Render Driver / WARP).
+static SOFTWARE_ADAPTER: AtomicBool = AtomicBool::new(false);
+
+/// Default shape-geometry soft thresholds (MB) before unused shapes are evicted earlier.
+const SOFTWARE_SHAPE_STORE_MB: u64 = 64;
+const BUILT_IN_SHAPE_STORE_MB: u64 = 128;
+const DISCRETE_SHAPE_STORE_MB: u64 = 256;
+
+/// Returns whether the active wgpu adapter is a software adapter (`wgpu::DeviceType::Cpu`).
+pub fn is_software_adapter() -> bool {
+    SOFTWARE_ADAPTER.load(Ordering::Relaxed)
+}
+
+/// Resolves the effective `(Performance, memory_limit_mb)` for a software adapter without
+/// overriding explicit user preferences.
+fn resolve_software_defaults(
+    aqw: bool,
+    perf_user_set: bool,
+    current_perf: Performance,
+    mem_user_set: bool,
+    current_mem_mb: u32,
+) -> (Performance, u32) {
+    if !aqw {
+        return (current_perf, current_mem_mb);
+    }
+    let perf = if perf_user_set {
+        current_perf
+    } else {
+        Performance::Fast
+    };
+    let mem_mb = if mem_user_set {
+        current_mem_mb
+    } else {
+        SOFTWARE_DEFAULT_MEMORY_LIMIT_MB
+    };
+    (perf, mem_mb)
+}
+
+/// Applies low-overhead defaults when running on a software graphics adapter
+/// (`wgpu::DeviceType::Cpu`, such as Microsoft Basic Render Driver / WARP).
+///
+/// All overrides are applied in memory only so saved user configuration is preserved if the
+/// same profile is later used on a system with a hardware GPU.
+pub fn apply_software_adapter_defaults(adapter_name: &str) {
+    SOFTWARE_ADAPTER.store(true, Ordering::Relaxed);
+    // Treat software adapters as shared-RAM low-power graphics so the Quality Low tip and
+    // Performance offer also activate when needed.
+    let _ = BUILT_IN_GRAPHICS.set(adapter_name.to_owned());
+    // Clamp wgpu's TexturePool idle budget (512 -> 64 MB) and LayerCache (256 -> 32 MB), which
+    // otherwise live in system RAM on WARP because ruffle_render_wgpu only detects IntegratedGpu.
+    ruffle_render_wgpu::set_memory_pressure(true);
+
+    let (perf, mem_mb) = resolve_software_defaults(
+        plays_aqw(),
+        PERFORMANCE_USER_SET.load(Ordering::Relaxed),
+        performance(),
+        MEMORY_LIMIT_USER_SET.load(Ordering::Relaxed),
+        memory_limit_mb(),
+    );
+    PERFORMANCE.store(perf as u8, Ordering::Relaxed);
+    MEMORY_LIMIT_MB.store(mem_mb, Ordering::Relaxed);
+
+    add_title_note("software graphics");
+    tracing::info!(
+        "Software graphics adapter detected ({adapter_name}); low-overhead mode enabled \
+        (texture pool <= 64 MB, layer cache <= 32 MB, shape store <= {} MB, performance {:?}, \
+        memory limit {} MB)",
+        shape_store_mb(),
+        perf,
+        mem_mb,
+    );
+}
+
+/// Default initial `StageQuality` when none was explicitly passed on the command line.
+/// Software adapters start at `Low` to avoid heavy soft-edge tessellation and MSAA overhead.
+pub fn default_stage_quality() -> ruffle_render::quality::StageQuality {
+    if is_software_adapter() {
+        ruffle_render::quality::StageQuality::Low
+    } else {
+        ruffle_render::quality::StageQuality::High
+    }
+}
+
+fn default_shape_store_mb(software: bool, built_in: bool) -> u64 {
+    if software {
+        SOFTWARE_SHAPE_STORE_MB
+    } else if built_in {
+        BUILT_IN_SHAPE_STORE_MB
+    } else {
+        DISCRETE_SHAPE_STORE_MB
+    }
+}
+
+fn compute_shape_eviction_unused_secs(software: bool, store_mb: u64, soft_mb: u64) -> u32 {
+    if soft_mb == 0 {
+        return 600;
+    }
+    if software {
+        if store_mb <= soft_mb {
+            180
+        } else if store_mb <= soft_mb * 2 {
+            120
+        } else {
+            60
+        }
+    } else if store_mb <= soft_mb {
+        600
+    } else if store_mb <= soft_mb * 2 {
+        180
+    } else {
+        120
+    }
+}
+
+/// How often (`app::memory_watch`) sweeps unused tessellated shapes, in seconds.
+pub fn shape_eviction_interval_secs() -> u64 {
+    if is_software_adapter() { 30 } else { 60 }
+}
+
+/// How long a shape must remain undrawn before eviction, given current `store_mb` and `soft_mb`.
+pub fn shape_eviction_unused_secs(store_mb: u64, soft_mb: u64) -> u32 {
+    compute_shape_eviction_unused_secs(is_software_adapter(), store_mb, soft_mb)
+}
+
 /// Whether shapes not drawn for a while have their GPU geometry freed (see
 /// `app::memory_watch`). A `no-shape-eviction` file next to the exe turns it off.
 /// How much shape geometry (MB) is kept before unused shapes are freed sooner than after
-/// 10 minutes (see `app::memory_watch`): 256 MB, 128 MB on built-in graphics, whose memory
-/// is the system's RAM. `RUFFLE_SHAPE_STORE_MB` sets it (0: always 10 minutes, as it was).
+/// 10 minutes (see `app::memory_watch`): 256 MB, 128 MB on built-in graphics, 64 MB on a
+/// software adapter, whose memory is the system's RAM. `RUFFLE_SHAPE_STORE_MB` sets it
+/// (0: always 10 minutes, as it was).
 pub fn shape_store_mb() -> u64 {
     static OVERRIDE: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
     if let Some(mb) = OVERRIDE.get_or_init(|| {
@@ -1173,13 +1325,8 @@ pub fn shape_store_mb() -> u64 {
     }) {
         return *mb;
     }
-    // (Known once the graphics chip is: this is asked a minute into the session at the
-    // earliest.)
-    if BUILT_IN_GRAPHICS.get().is_some() {
-        128
-    } else {
-        256
-    }
+    // (Known once the graphics chip is: this is asked at least 30-60 s into the session.)
+    default_shape_store_mb(is_software_adapter(), BUILT_IN_GRAPHICS.get().is_some())
 }
 
 pub fn shape_eviction_enabled() -> bool {
@@ -1792,6 +1939,68 @@ mod tests {
         }
         assert!(!vars.contains(&"RUFFLE_LEAN_POOLS"));
         assert_eq!(vars.len(), NEW.len() + 3);
+    }
+}
+
+#[cfg(test)]
+mod software_adapter_tests {
+    use super::{
+        Performance, SOFTWARE_DEFAULT_MEMORY_LIMIT_MB, compute_shape_eviction_unused_secs,
+        default_shape_store_mb, resolve_software_defaults,
+    };
+
+    #[test]
+    fn software_defaults_apply_when_unset_for_aqw() {
+        let (perf, mem_mb) = resolve_software_defaults(true, false, Performance::Off, false, 0);
+        assert_eq!(perf, Performance::Fast);
+        assert_eq!(mem_mb, SOFTWARE_DEFAULT_MEMORY_LIMIT_MB);
+    }
+
+    #[test]
+    fn software_defaults_respect_explicit_user_overrides() {
+        assert_eq!(
+            resolve_software_defaults(true, true, Performance::Off, true, 0),
+            (Performance::Off, 0)
+        );
+        assert_eq!(
+            resolve_software_defaults(true, true, Performance::Balanced, false, 0),
+            (Performance::Balanced, SOFTWARE_DEFAULT_MEMORY_LIMIT_MB)
+        );
+        assert_eq!(
+            resolve_software_defaults(true, false, Performance::Off, true, 1024),
+            (Performance::Fast, 1024)
+        );
+        assert_eq!(
+            resolve_software_defaults(false, false, Performance::Off, false, 0),
+            (Performance::Off, 0)
+        );
+    }
+
+    #[test]
+    fn shape_store_budget_scales_by_adapter_tier() {
+        assert_eq!(default_shape_store_mb(true, true), 64);
+        assert_eq!(default_shape_store_mb(true, false), 64);
+        assert_eq!(default_shape_store_mb(false, true), 128);
+        assert_eq!(default_shape_store_mb(false, false), 256);
+    }
+
+    #[test]
+    fn shape_eviction_unused_secs_tightens_on_software_adapter() {
+        assert_eq!(compute_shape_eviction_unused_secs(true, 32, 64), 180);
+        assert_eq!(compute_shape_eviction_unused_secs(true, 100, 64), 120);
+        assert_eq!(compute_shape_eviction_unused_secs(true, 150, 64), 60);
+        assert_eq!(compute_shape_eviction_unused_secs(true, 150, 0), 600);
+
+        assert_eq!(compute_shape_eviction_unused_secs(false, 128, 128), 600);
+        assert_eq!(compute_shape_eviction_unused_secs(false, 200, 128), 180);
+        assert_eq!(compute_shape_eviction_unused_secs(false, 300, 128), 120);
+    }
+
+    #[test]
+    fn performance_from_saved_parses_explicit_off() {
+        assert_eq!(Performance::from_saved("off\n"), Performance::Off);
+        assert_eq!(Performance::from_saved("balanced\n"), Performance::Balanced);
+        assert_eq!(Performance::from_saved("fast\n"), Performance::Fast);
     }
 }
 
