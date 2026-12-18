@@ -185,8 +185,15 @@ impl Bot {
                     username: username.to_string(),
                     access_level,
                     color,
-                    map,
+                    map: map.clone(),
                     timestamp: chrono::Local::now().format("%H:%M:%S").to_string(),
+                });
+                b.state.push_alert(crate::game::state::BotAlert {
+                    kind: crate::game::state::BotAlertKind::StaffDetected,
+                    title: "Game Staff Detected".to_string(),
+                    body: format!(
+                        "{username} (Access {access_level}) in {map} — bots stopped & logged out"
+                    ),
                 });
             }));
         }
@@ -577,6 +584,35 @@ impl Bot {
 
     pub fn is_logged_in(&self) -> bool {
         self.state.is_logged_in()
+    }
+
+    /// Drains queued alert events, resolving dropped items against the live drop whitelist.
+    pub fn drain_alerts(&self) -> Vec<crate::game::state::BotAlert> {
+        let raw = self.state.drain_alerts();
+        if raw.is_empty() {
+            return raw;
+        }
+        let mut out = Vec::with_capacity(raw.len());
+        self.runner.with_config(|cfg| {
+            for alert in raw {
+                if alert.kind == crate::game::state::BotAlertKind::ItemDropped {
+                    let whitelisted = cfg
+                        .drops
+                        .iter()
+                        .any(|d| d.trim().eq_ignore_ascii_case(alert.title.trim()));
+                    if whitelisted {
+                        out.push(crate::game::state::BotAlert {
+                            kind: crate::game::state::BotAlertKind::WhitelistDrop,
+                            title: "Whitelisted Drop".to_string(),
+                            body: alert.body,
+                        });
+                    }
+                } else {
+                    out.push(alert);
+                }
+            }
+        });
+        out
     }
 
     pub fn set_host(self: &Arc<Self>, host: Arc<dyn FlashHost>) {

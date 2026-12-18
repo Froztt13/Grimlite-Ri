@@ -23,6 +23,7 @@ import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.util.Log
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.WindowManager
 import androidx.activity.OnBackPressedCallback
@@ -78,21 +79,21 @@ class MainActivity : GameActivity() {
             awaitingInternalActivityResult = false
         }
 
-    /** Native Android EditText bar docked directly above the soft keyboard for Flash fields. */
+    /** Native Android EditText bar docked directly above the soft keyboard for Flash & egui fields. */
     private val gameField by lazy {
         NativeTextFieldBar(
             this,
             object : NativeTextFieldBar.FieldTarget {
-                override fun edited(text: String, start: Int, end: Int) {
-                    nativeOnGameFieldEdited(text, start, end)
+                override fun edited(sessionId: Int, text: String, start: Int, end: Int) {
+                    nativeOnGameFieldEdited(sessionId, text, start, end)
                 }
 
-                override fun enter() {
-                    nativeOnGameFieldEnter()
+                override fun enter(sessionId: Int) {
+                    nativeOnGameFieldEnter(sessionId)
                 }
 
-                override fun closed() {
-                    nativeOnGameFieldClosed()
+                override fun closed(sessionId: Int) {
+                    nativeOnGameFieldClosed(sessionId)
                 }
             },
         )
@@ -248,6 +249,13 @@ class MainActivity : GameActivity() {
             displayListener,
             null,
         )
+        handleIncomingFileIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingFileIntent(intent)
     }
 
     override fun onResume() {
@@ -309,24 +317,33 @@ class MainActivity : GameActivity() {
         return super.dispatchTouchEvent(event)
     }
 
-    /** Called from Rust (`Grimlite Engine`) when a Flash text field gains focus. */
-    fun showGameField(text: String, start: Int, end: Int, password: Boolean, maxChars: Int) {
+    /** Called from Rust (`Grimlite Engine`) when a Flash or egui text field gains focus. */
+    fun showGameField(
+        sessionId: Int,
+        text: String,
+        start: Int,
+        end: Int,
+        password: Boolean,
+        maxChars: Int,
+        hint: String,
+    ) {
         runOnUiThread {
-            gameField.show(text, start, end, password, maxChars, "Type in the game")
+            val resolvedHint = hint.ifBlank { if (password) "Enter password" else "Type text" }
+            gameField.show(sessionId, text, start, end, password, maxChars, resolvedHint)
         }
     }
 
-    /** Called from Rust (`Grimlite Engine`) when the focused Flash text field's contents change. */
-    fun updateGameField(text: String, start: Int, end: Int) {
+    /** Called from Rust (`Grimlite Engine`) when the focused text field's contents change. */
+    fun updateGameField(sessionId: Int, text: String, start: Int, end: Int) {
         runOnUiThread {
-            gameField.update(text, start, end)
+            gameField.update(sessionId, text, start, end)
         }
     }
 
-    /** Called from Rust (`Grimlite Engine`) when the Flash text field loses focus. */
-    fun hideGameField() {
+    /** Called from Rust (`Grimlite Engine`) when the text field loses focus. */
+    fun hideGameField(sessionId: Int) {
         runOnUiThread {
-            gameField.hide(false)
+            gameField.hide(false, sessionId)
         }
     }
 
@@ -560,6 +577,55 @@ class MainActivity : GameActivity() {
     }
 
     /**
+     * Posts a high-priority local alert notification (disconnect, whisper, whitelisted drop, etc.).
+     */
+    fun postAlertNotification(title: String, text: String) {
+        GrimliteService.postAlert(applicationContext, title, text)
+    }
+
+    /**
+     * Performs a subtle tactile haptic tap (e.g. when pressing floating skill keys).
+     */
+    fun performHapticTap() {
+        runOnUiThread {
+            val view = mSurfaceView ?: window?.decorView ?: return@runOnUiThread
+            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        }
+    }
+
+    private fun handleIncomingFileIntent(incoming: Intent?) {
+        if (incoming == null) return
+        val uri: Uri? = when (incoming.action) {
+            Intent.ACTION_VIEW -> incoming.data
+            Intent.ACTION_SEND -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    incoming.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    incoming.getParcelableExtra(Intent.EXTRA_STREAM)
+                }
+            }
+            else -> null
+        }
+        if (uri == null) return
+        // Consume intent action so configuration changes or relaunches don't re-import the same file.
+        incoming.action = Intent.ACTION_MAIN
+        incoming.data = null
+
+        thread(name = "GrimliteImportIntent") {
+            val copiedPath = try {
+                copyPickedDocument(uri).absolutePath
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to copy opened/shared file from $uri: $e")
+                null
+            }
+            if (copiedPath != null) {
+                nativeOnSharedFile(copiedPath)
+            }
+        }
+    }
+
+    /**
      * Opens an HTTP(S) URL in the system browser / download handler (`OutputCommand::OpenUrl`).
      */
     fun openUrl(url: String) {
@@ -678,7 +744,7 @@ class MainActivity : GameActivity() {
     }
 
     /**
-     * Copies text to the Android clipboard (`OutputCommand::CopyText`).
+     * Copies text to the Android clipboard (`OutputCommand::CopyText` / Flash `System.setClipboard`).
      */
     fun copyText(text: String) {
         runOnUiThread {
@@ -688,6 +754,21 @@ class MainActivity : GameActivity() {
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to copy text to clipboard: $e")
             }
+        }
+    }
+
+    /**
+     * Reads plain text from the Android clipboard for Flash / egui paste integration.
+     */
+    fun readClipboardText(): String {
+        return try {
+            val cm = getSystemService(ClipboardManager::class.java) ?: return ""
+            val clip = cm.primaryClip ?: return ""
+            if (clip.itemCount <= 0) return ""
+            clip.getItemAt(0)?.coerceToText(this)?.toString() ?: ""
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to read text from clipboard: $e")
+            ""
         }
     }
 
@@ -795,13 +876,16 @@ class MainActivity : GameActivity() {
         external fun nativeTrimMemory(level: Int)
 
         @JvmStatic
-        external fun nativeOnGameFieldEdited(text: String, start: Int, end: Int)
+        external fun nativeOnGameFieldEdited(sessionId: Int, text: String, start: Int, end: Int)
 
         @JvmStatic
-        external fun nativeOnGameFieldEnter()
+        external fun nativeOnGameFieldEnter(sessionId: Int)
 
         @JvmStatic
-        external fun nativeOnGameFieldClosed()
+        external fun nativeOnGameFieldClosed(sessionId: Int)
+
+        @JvmStatic
+        external fun nativeOnSharedFile(path: String)
 
         @JvmStatic
         external fun nativeSetSafeLeftInset(leftPx: Int)

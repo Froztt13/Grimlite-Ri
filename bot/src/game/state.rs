@@ -3,10 +3,28 @@
 
 use crate::capture::{Interceptor, MessageInfo};
 use crate::log::LogBuffer;
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
 use serde::Deserialize;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
+
+const MAX_PENDING_ALERTS: usize = 32;
+
+/// Categorized notable in-game event surfaced for platform notifications (e.g. Android alerts).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BotAlertKind {
+    Whisper,
+    ItemDropped,
+    WhitelistDrop,
+    StaffDetected,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BotAlert {
+    pub kind: BotAlertKind,
+    pub title: String,
+    pub body: String,
+}
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -105,9 +123,21 @@ pub struct GameState {
     pub enemy_auras: RwLock<HashMap<(i32, String), std::time::Instant>>,
     pub afk: std::sync::atomic::AtomicBool,
     logged_in: std::sync::atomic::AtomicBool,
+    alerts: Mutex<VecDeque<BotAlert>>,
 }
 
 impl GameState {
+    pub fn push_alert(&self, alert: BotAlert) {
+        let mut q = self.alerts.lock();
+        if q.len() >= MAX_PENDING_ALERTS {
+            q.pop_front();
+        }
+        q.push_back(alert);
+    }
+
+    pub fn drain_alerts(&self) -> Vec<BotAlert> {
+        self.alerts.lock().drain(..).collect()
+    }
     pub fn is_afk(&self) -> bool {
         self.afk.load(std::sync::atomic::Ordering::Acquire)
     }
@@ -951,6 +981,15 @@ impl StatePacketInterceptor {
                             .unwrap_or("")
                             .to_string();
                         if id > 0 && !name.is_empty() {
+                            self.state.push_alert(BotAlert {
+                                kind: BotAlertKind::ItemDropped,
+                                title: name.clone(),
+                                body: if qty > 1 {
+                                    format!("{name} x{qty}")
+                                } else {
+                                    name.clone()
+                                },
+                            });
                             drops.insert(
                                 id,
                                 DropItem {
@@ -1193,12 +1232,22 @@ impl StatePacketInterceptor {
                     return;
                 };
                 let my_user = self.state.player.read().username.clone();
+                let incoming = !my_user.trim().is_empty()
+                    && target.eq_ignore_ascii_case(&my_user)
+                    && !sender.eq_ignore_ascii_case(&my_user);
                 let prefix = if target.eq_ignore_ascii_case(&my_user) {
                     format!("From {sender}")
                 } else {
                     format!("To {target}")
                 };
                 self.logs.push_chat(format!("{prefix}: {message}"));
+                if incoming {
+                    self.state.push_alert(BotAlert {
+                        kind: BotAlertKind::Whisper,
+                        title: format!("Whisper from {sender}"),
+                        body: message.to_string(),
+                    });
+                }
             }
             "message" => {
                 if let Some(message) = fields.next() {

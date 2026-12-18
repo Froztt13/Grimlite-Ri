@@ -1,5 +1,6 @@
 package com.grimlite.ri
 
+import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Rect
@@ -37,14 +38,15 @@ internal class NativeTextFieldBar(
     private val target: FieldTarget,
 ) {
     interface FieldTarget {
-        fun edited(text: String, start: Int, end: Int)
-        fun enter()
-        fun closed()
+        fun edited(sessionId: Int, text: String, start: Int, end: Int)
+        fun enter(sessionId: Int)
+        fun closed(sessionId: Int)
     }
 
     private var bar: LinearLayout? = null
     private var edit: Field? = null
     private var count: TextView? = null
+    private var activeSessionId: Int = 0
     private var max: Int = 0
     private var fromOwner: Boolean = false
     private var keyboardUp: Boolean = false
@@ -52,8 +54,17 @@ internal class NativeTextFieldBar(
     val shown: Boolean
         get() = bar != null
 
-    fun show(text: String, start: Int, end: Int, password: Boolean, maxChars: Int, hint: String) {
+    fun show(
+        sessionId: Int,
+        text: String,
+        start: Int,
+        end: Int,
+        password: Boolean,
+        maxChars: Int,
+        hint: String,
+    ) {
         hide(false)
+        activeSessionId = sessionId
         keyboardUp = false
         max = maxChars
 
@@ -96,17 +107,31 @@ internal class NativeTextFieldBar(
                 editorAction == EditorInfo.IME_ACTION_SEND ||
                     editorAction == EditorInfo.IME_ACTION_DONE
             if (send || enter) {
-                target.enter()
+                target.enter(activeSessionId)
                 true
             } else {
                 false
             }
         }
 
+        val pasteButton = TextView(activity).apply {
+            this.text = "Paste"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(TEXT)
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            background = GradientDrawable().apply {
+                setColor(CHIP_BG)
+                cornerRadius = dp(6).toFloat()
+            }
+            setOnClickListener {
+                pasteFromClipboard()
+            }
+        }
+
         val countView = TextView(activity).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             setTextColor(MUTED)
-            setPadding(dp(12), 0, 0, 0)
+            setPadding(dp(10), 0, 0, 0)
             visibility = if (maxChars > 0) View.VISIBLE else View.GONE
         }
 
@@ -117,6 +142,15 @@ internal class NativeTextFieldBar(
             setBackgroundColor(CARD)
             setPadding(dp(16), dp(4), dp(16), dp(4))
             addView(field, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(
+                pasteButton,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply {
+                    marginStart = dp(8)
+                },
+            )
             addView(
                 countView,
                 LinearLayout.LayoutParams(
@@ -174,7 +208,8 @@ internal class NativeTextFieldBar(
         }
     }
 
-    fun update(text: String, start: Int, end: Int) {
+    fun update(sessionId: Int, text: String, start: Int, end: Int) {
+        if (sessionId != activeSessionId) return
         val field = edit ?: return
         if (field.text.toString() == text &&
             field.selectionStart == start &&
@@ -185,8 +220,10 @@ internal class NativeTextFieldBar(
         set(text, start, end)
     }
 
-    fun hide(close: Boolean = false) {
+    fun hide(close: Boolean = false, sessionId: Int? = null) {
+        if (sessionId != null && sessionId != activeSessionId) return
         val container = bar ?: return
+        val closedSession = activeSessionId
         bar = null
         val field = edit
         edit = null
@@ -197,11 +234,26 @@ internal class NativeTextFieldBar(
         (container.parent as? ViewGroup)?.removeView(container)
         activity.focusSurface()
         if (close) {
-            target.closed()
+            target.closed(closedSession)
         }
     }
 
     fun close() = hide(true)
+
+    private fun pasteFromClipboard() {
+        val field = edit ?: return
+        val cm = activity.getSystemService(ClipboardManager::class.java) ?: return
+        val clip = cm.primaryClip ?: return
+        if (clip.itemCount <= 0) return
+        val clipText = clip.getItemAt(0)?.coerceToText(activity)?.toString() ?: return
+        if (clipText.isEmpty()) return
+        val editable = field.text ?: return
+        val selStart = field.selectionStart.coerceIn(0, editable.length)
+        val selEnd = field.selectionEnd.coerceIn(0, editable.length)
+        val lo = minOf(selStart, selEnd)
+        val hi = maxOf(selStart, selEnd)
+        editable.replace(lo, hi, clipText)
+    }
 
     fun touchedOutside(x: Float, y: Float): Boolean {
         val container = bar ?: return false
@@ -243,7 +295,7 @@ internal class NativeTextFieldBar(
     private fun edited() {
         val field = edit ?: return
         if (fromOwner) return
-        target.edited(field.text.toString(), field.selectionStart, field.selectionEnd)
+        target.edited(activeSessionId, field.text.toString(), field.selectionStart, field.selectionEnd)
     }
 
     private fun keyboardMoved(height: Int) {
@@ -279,6 +331,7 @@ internal class NativeTextFieldBar(
 
     companion object {
         private val CARD = Color.rgb(24, 27, 37)
+        private val CHIP_BG = Color.rgb(42, 47, 64)
         private val TEXT = Color.rgb(232, 234, 242)
         private val MUTED = Color.rgb(140, 146, 166)
         private val DANGER = Color.rgb(0xEF, 0x44, 0x44)

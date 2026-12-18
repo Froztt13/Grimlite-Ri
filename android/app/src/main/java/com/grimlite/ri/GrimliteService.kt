@@ -14,6 +14,7 @@ import android.os.IBinder
 import android.os.PowerManager
 import android.util.Log
 import androidx.core.content.ContextCompat
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Foreground keep-alive service + local ongoing notification + partial WakeLock while any
@@ -218,7 +219,12 @@ class GrimliteService : Service() {
     companion object {
         private const val TAG = "GrimliteRi"
         private const val CHANNEL_ID = "grimlite_botting"
+        private const val ALERT_CHANNEL_ID = "grimlite_alerts"
         private const val NOTIFICATION_ID = 7101
+        private const val ALERT_NOTIFICATION_BASE_ID = 7200
+        private const val MAX_ALERT_SLOTS = 16
+
+        private val alertSequence = AtomicInteger(0)
 
         private const val EXTRA_TITLE = "title"
         private const val EXTRA_TEXT = "text"
@@ -236,6 +242,48 @@ class GrimliteService : Service() {
 
         fun refreshNotification() {
             activeInstance?.refreshCurrentNotification()
+        }
+
+        fun postAlert(context: Context, title: String, text: String) {
+            val appCtx = context.applicationContext
+            val nm = appCtx.getSystemService(NotificationManager::class.java) ?: return
+            if (!nm.areNotificationsEnabled()) return
+
+            nm.createNotificationChannel(
+                NotificationChannel(
+                    ALERT_CHANNEL_ID,
+                    "Grimlite Ri Event Alerts",
+                    NotificationManager.IMPORTANCE_HIGH,
+                ).apply {
+                    description =
+                        "Alerts for disconnects, bot stops, whispers, whitelisted drops, and Game Staff detection"
+                    setShowBadge(true)
+                },
+            )
+
+            val openIntent = PendingIntent.getActivity(
+                appCtx,
+                10,
+                Intent(appCtx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+
+            val notification = Notification.Builder(appCtx, ALERT_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setStyle(Notification.BigTextStyle().bigText(text))
+                .setContentIntent(openIntent)
+                .setAutoCancel(true)
+                .build()
+
+            val id = ALERT_NOTIFICATION_BASE_ID +
+                (alertSequence.getAndIncrement() and Int.MAX_VALUE) % MAX_ALERT_SLOTS
+            try {
+                nm.notify(id, notification)
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to post alert notification: $e")
+            }
         }
 
         fun update(

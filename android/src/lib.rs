@@ -15,13 +15,11 @@
 
 #[cfg(target_os = "android")]
 mod runtime {
-    use android_activity::input::{
-        ImeOptions, InputEvent, InputType, KeyAction, KeyMapChar, Keycode, MotionAction,
-        TextInputAction, TextInputState,
-    };
+    use android_activity::input::{InputEvent, KeyAction, KeyMapChar, Keycode, MotionAction};
     use android_activity::{AndroidApp, InputStatus, MainEvent, PollEvent};
     use egui::{Context, Pos2, RawInput, Rect};
     use grimlite_bot::Bot;
+    use grimlite_bot::game::state::BotAlertKind;
     use grimlite_egui::{
         GrimliteUi, MOBILE_RAIL_WIDTH, MobileGraphicsApi, MobilePerfState, MobileRenderPreset,
         TabBarAction, TabDescriptor,
@@ -71,8 +69,25 @@ mod runtime {
     const DOC_PICK_BOTS_FOLDER: i32 = 7;
 
     static GLOBAL_ENGINE_TX: OnceLock<Mutex<Option<mpsc::Sender<EngineMsg>>>> = OnceLock::new();
+    static PENDING_SHARED_FILES: OnceLock<Mutex<Vec<PathBuf>>> = OnceLock::new();
     pub(super) static SAFE_LEFT_PX: AtomicI32 = AtomicI32::new(0);
     pub(super) static REFRESH_MILLIHERTZ: AtomicU32 = AtomicU32::new(60_000);
+
+    pub(super) fn enqueue_shared_file(path: PathBuf) {
+        if !send_global_engine_msg(EngineMsg::SharedFile(path.clone()))
+            && let Ok(mut guard) = PENDING_SHARED_FILES.get_or_init(|| Mutex::new(Vec::new())).lock()
+        {
+            guard.push(path);
+        }
+    }
+
+    fn drain_pending_shared_files() -> Vec<PathBuf> {
+        PENDING_SHARED_FILES
+            .get()
+            .and_then(|slot| slot.lock().ok())
+            .map(|mut guard| std::mem::take(&mut *guard))
+            .unwrap_or_default()
+    }
 
     fn safe_left_dp(ppp: f32) -> f32 {
         (SAFE_LEFT_PX.load(Ordering::Relaxed).max(0) as f32) / ppp.max(1.0)
@@ -406,13 +421,15 @@ mod runtime {
         TrimMemory(i32),
         FreeMemoryNow,
         GameFieldEdited {
+            session_id: i32,
             text: String,
             start: usize,
             end: usize,
         },
-        GameFieldEnter,
-        GameFieldClosed,
+        GameFieldEnter(i32),
+        GameFieldClosed(i32),
         SafeLeftInset(i32),
+        SharedFile(PathBuf),
     }
 
     struct AndroidTab {
@@ -422,6 +439,11 @@ mod runtime {
         segments: Mutex<Vec<wgpu::CommandEncoder>>,
         ui: GrimliteUi,
         bg_accum_ms: f64,
+        was_logged_in: bool,
+        was_bot_running: bool,
+        last_username: String,
+        last_bot_name: String,
+        suppress_next_bot_stop_alert: bool,
     }
 
     struct LocalExecutor {
@@ -472,29 +494,15 @@ mod runtime {
         path
     }
 
-    fn show_ime(app: &AndroidApp, reset_state_flag: &AtomicBool) {
-        reset_state_flag.store(true, Ordering::Release);
-        app.set_ime_editor_info(
-            InputType::TYPE_NULL,
-            TextInputAction::None,
-            ImeOptions::IMG_FLAG_NO_EXTRACT_UI | ImeOptions::IME_FLAG_NO_FULLSCREEN,
-        );
-        app.set_text_input_state(TextInputState::default());
-        app.show_soft_input(false);
-    }
-
-    fn hide_ime(app: &AndroidApp, reset_state_flag: &AtomicBool) {
-        reset_state_flag.store(true, Ordering::Release);
-        app.hide_soft_input(false);
-    }
-
     struct AndroidUiBackend {
+        app: AndroidApp,
         inner: NullUiBackend,
     }
 
     impl AndroidUiBackend {
-        fn new() -> Self {
+        fn new(app: AndroidApp) -> Self {
             Self {
+                app,
                 inner: NullUiBackend::new(),
             }
         }
@@ -511,10 +519,10 @@ mod runtime {
             self.inner.set_mouse_cursor(cursor);
         }
         fn clipboard_content(&mut self) -> String {
-            self.inner.clipboard_content()
+            jni_read_clipboard(&self.app)
         }
         fn set_clipboard_content(&mut self, content: String) {
-            self.inner.set_clipboard_content(content);
+            jni_copy_text(&self.app, &content);
         }
         fn set_fullscreen(&mut self, is_full: bool) -> Result<(), FullscreenError> {
             self.inner.set_fullscreen(is_full)
@@ -620,110 +628,373 @@ mod runtime {
         password: bool,
     }
 
-    /// Synchronizes Ruffle's focused Flash `EditText` with Kotlin's native `NativeTextFieldBar`
-    /// docked directly above the soft keyboard (matching Turu's `game_field.rs`).
+    #[derive(Clone, Debug)]
+    enum ActiveInputTarget {
+        Flash(FocusedGameField),
+        Egui {
+            id: egui::Id,
+            text: String,
+            password: bool,
+            user_edited: bool,
+        },
+    }
+
+    /// Synchronizes both Ruffle's focused Flash `EditText` and focused `egui::TextEdit` widgets
+    /// with Kotlin's native `NativeTextFieldBar` docked directly above the soft keyboard.
     #[derive(Default)]
     struct GameField {
-        shown: Option<FocusedGameField>,
+        next_session_id: i32,
+        session_id: i32,
+        shown: Option<ActiveInputTarget>,
     }
 
     impl GameField {
-        fn sync(&mut self, app: &AndroidApp, player: &mut Player, aside: bool) {
-            let focused = if aside {
-                None
-            } else {
-                inspect_focused_flash_field(player)
-            };
+        fn alloc_session(&mut self) -> i32 {
+            self.next_session_id = self.next_session_id.wrapping_add(1).max(1);
+            self.session_id = self.next_session_id;
+            self.session_id
+        }
+
+        fn is_egui_active(&self) -> bool {
+            matches!(self.shown, Some(ActiveInputTarget::Egui { .. }))
+        }
+
+        fn sync_flash(&mut self, app: &AndroidApp, player: &mut Player, aside: bool) {
+            if aside {
+                if matches!(self.shown, Some(ActiveInputTarget::Flash(_))) {
+                    self.hide(app);
+                }
+                return;
+            }
+            let focused = inspect_focused_flash_field(player);
             match (&self.shown, focused) {
                 (None, Some(focused)) => {
-                    jni_show_game_field(app, &focused);
-                    self.shown = Some(focused);
+                    let sid = self.alloc_session();
+                    jni_show_game_field(
+                        app,
+                        sid,
+                        &focused.contents,
+                        focused.password,
+                        MAX_GAME_FIELD_CHARS as i32,
+                        "Type in the game",
+                    );
+                    self.shown = Some(ActiveInputTarget::Flash(focused));
                 }
-                (Some(shown), Some(focused)) if shown.password != focused.password => {
+                (Some(ActiveInputTarget::Flash(shown)), Some(focused))
+                    if shown.password != focused.password =>
+                {
                     // Switched directly between plain text (e.g. username) and password field.
-                    jni_show_game_field(app, &focused);
-                    self.shown = Some(focused);
+                    let sid = self.alloc_session();
+                    jni_show_game_field(
+                        app,
+                        sid,
+                        &focused.contents,
+                        focused.password,
+                        MAX_GAME_FIELD_CHARS as i32,
+                        "Type in the game",
+                    );
+                    self.shown = Some(ActiveInputTarget::Flash(focused));
                 }
-                (Some(shown), Some(focused)) if shown.contents != focused.contents => {
-                    jni_update_game_field(app, &focused.contents);
-                    self.shown = Some(focused);
+                (Some(ActiveInputTarget::Flash(shown)), Some(focused))
+                    if shown.contents != focused.contents =>
+                {
+                    jni_update_game_field(app, self.session_id, &focused.contents);
+                    self.shown = Some(ActiveInputTarget::Flash(focused));
                 }
-                (Some(_), None) => {
-                    jni_hide_game_field(app);
-                    self.shown = None;
+                (Some(ActiveInputTarget::Flash(_)), None) => {
+                    self.hide(app);
                 }
                 _ => {}
             }
         }
 
+        fn sync_egui(
+            &mut self,
+            app: &AndroidApp,
+            egui_ctx: &Context,
+            platform_output: &egui::PlatformOutput,
+        ) {
+            let Some(ime) = platform_output.ime.as_ref() else {
+                if matches!(self.shown, Some(ActiveInputTarget::Egui { .. })) {
+                    self.hide(app);
+                }
+                return;
+            };
+            let Some(focused_id) = egui_ctx.memory(|m| m.focused()) else {
+                if matches!(self.shown, Some(ActiveInputTarget::Egui { .. })) {
+                    self.hide(app);
+                }
+                return;
+            };
+            let password = matches!(ime.purpose, egui::IMEPurpose::Password);
+
+            if let Some(ActiveInputTarget::Egui {
+                id,
+                password: prev_pw,
+                ..
+            }) = &self.shown
+                && *id == focused_id
+                && *prev_pw == password
+            {
+                return;
+            }
+
+            let mut initial_text = String::new();
+            let mut hint = String::new();
+            for ev in &platform_output.events {
+                let info = match ev {
+                    egui::output::OutputEvent::Clicked(i)
+                    | egui::output::OutputEvent::DoubleClicked(i)
+                    | egui::output::OutputEvent::TripleClicked(i)
+                    | egui::output::OutputEvent::FocusGained(i)
+                    | egui::output::OutputEvent::ValueChanged(i)
+                    | egui::output::OutputEvent::TextSelectionChanged(i) => i,
+                };
+                if info.typ == egui::WidgetType::TextEdit {
+                    if let Some(val) = info.current_text_value.as_ref() {
+                        initial_text = val.clone();
+                    }
+                    if let Some(lbl) = info.label.as_ref()
+                        && !lbl.trim().is_empty()
+                    {
+                        hint = lbl.clone();
+                    }
+                }
+            }
+
+            // Password widget_info values are masked with bullets; start empty so tapping without
+            // editing preserves the existing password while typing replaces it cleanly.
+            let bar_text = if password { String::new() } else { initial_text };
+            let utf16_len = bar_text.encode_utf16().count();
+            let contents = GameFieldContents {
+                text: bar_text.clone(),
+                start: utf16_len,
+                end: utf16_len,
+            };
+            let resolved_hint = if hint.is_empty() {
+                if password {
+                    "Enter password"
+                } else {
+                    "Type text"
+                }
+            } else {
+                hint.as_str()
+            };
+            let sid = self.alloc_session();
+            jni_show_game_field(app, sid, &contents, password, 0, resolved_hint);
+            self.shown = Some(ActiveInputTarget::Egui {
+                id: focused_id,
+                text: bar_text,
+                password,
+                user_edited: false,
+            });
+        }
+
         fn hide(&mut self, app: &AndroidApp) {
             if self.shown.take().is_some() {
-                jni_hide_game_field(app);
+                jni_hide_game_field(app, self.session_id);
             }
         }
 
-        fn edited(&mut self, player: &mut Player, text: String, start: usize, end: usize) {
-            player.mutate_with_update_context(|context| {
-                let Some(field) = context.focus_tracker.get_as_edit_text() else {
-                    return;
-                };
-                if !field.is_editable() {
-                    return;
-                }
-                let old: Vec<u16> = field.text().iter().collect();
-                let new: Vec<u16> = text.encode_utf16().collect();
-                if old != new {
-                    let prefix = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
-                    let most = old.len().min(new.len()) - prefix;
-                    let suffix = old
-                        .iter()
-                        .rev()
-                        .zip(new.iter().rev())
-                        .take(most)
-                        .take_while(|(a, b)| a == b)
-                        .count();
-                    field.set_selection(Some(TextSelection::for_range(prefix, old.len() - suffix)));
-                    let typed = String::from_utf16_lossy(&new[prefix..new.len() - suffix]);
-                    if typed.is_empty() {
-                        field.text_control_input(TextControlCode::Backspace, context);
-                    } else {
-                        field.text_input(typed, context);
+        #[allow(clippy::too_many_arguments)]
+        fn edited(
+            &mut self,
+            session_id: i32,
+            text: String,
+            start: usize,
+            end: usize,
+            active_tab: Option<&AndroidTab>,
+            pending_egui_events: &mut Vec<egui::Event>,
+            needs_game_render: &mut bool,
+            ui_dirty: &mut bool,
+        ) {
+            if session_id != self.session_id {
+                return;
+            }
+            match self.shown.as_mut() {
+                Some(ActiveInputTarget::Flash(focused)) => {
+                    if let Some(tab) = active_tab
+                        && let Some(mut p) = TabPlayerGuard::try_lock(&tab.player, &tab.segments)
+                    {
+                        p.mutate_with_update_context(|context| {
+                            let Some(field) = context.focus_tracker.get_as_edit_text() else {
+                                return;
+                            };
+                            if !field.is_editable() {
+                                return;
+                            }
+                            let old: Vec<u16> = field.text().iter().collect();
+                            let new: Vec<u16> = text.encode_utf16().collect();
+                            if old != new {
+                                let prefix =
+                                    old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+                                let most = old.len().min(new.len()) - prefix;
+                                let suffix = old
+                                    .iter()
+                                    .rev()
+                                    .zip(new.iter().rev())
+                                    .take(most)
+                                    .take_while(|(a, b)| a == b)
+                                    .count();
+                                field.set_selection(Some(TextSelection::for_range(
+                                    prefix,
+                                    old.len() - suffix,
+                                )));
+                                let typed =
+                                    String::from_utf16_lossy(&new[prefix..new.len() - suffix]);
+                                if typed.is_empty() {
+                                    field.text_control_input(TextControlCode::Backspace, context);
+                                } else {
+                                    field.text_input(typed, context);
+                                }
+                            }
+                            field.set_selection(Some(TextSelection::for_range(start, end)));
+                        });
+                        focused.contents = GameFieldContents { text, start, end };
+                        *needs_game_render = true;
                     }
                 }
-                field.set_selection(Some(TextSelection::for_range(start, end)));
-            });
-            let password = self.shown.as_ref().is_some_and(|s| s.password);
-            self.shown = Some(FocusedGameField {
-                contents: GameFieldContents { text, start, end },
-                password,
-            });
+                Some(ActiveInputTarget::Egui {
+                    text: prev_text,
+                    password,
+                    user_edited,
+                    ..
+                }) => {
+                    if text == *prev_text && (*user_edited || !*password || text.is_empty()) {
+                        return;
+                    }
+                    *prev_text = text.clone();
+                    *user_edited = true;
+                    pending_egui_events.push(egui::Event::Key {
+                        key: egui::Key::A,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::COMMAND,
+                    });
+                    if text.is_empty() {
+                        pending_egui_events.push(egui::Event::Key {
+                            key: egui::Key::Backspace,
+                            physical_key: None,
+                            pressed: true,
+                            repeat: false,
+                            modifiers: egui::Modifiers::NONE,
+                        });
+                    } else {
+                        pending_egui_events.push(egui::Event::Paste(text));
+                    }
+                    *ui_dirty = true;
+                }
+                None => {}
+            }
         }
 
-        fn closed(&mut self, player: &mut Player) {
-            self.shown = None;
-            player.mutate_with_update_context(|context| {
-                let tracker = context.focus_tracker;
-                tracker.set(None, context);
-            });
+        #[allow(clippy::too_many_arguments)]
+        fn enter(
+            &mut self,
+            app: &AndroidApp,
+            session_id: i32,
+            active_tab: Option<&AndroidTab>,
+            egui_ctx: &Context,
+            pending_egui_events: &mut Vec<egui::Event>,
+            needs_game_render: &mut bool,
+            ui_dirty: &mut bool,
+        ) {
+            if session_id != self.session_id {
+                return;
+            }
+            match &self.shown {
+                Some(ActiveInputTarget::Flash(_)) => {
+                    if let Some(tab) = active_tab
+                        && let Some(mut p) = TabPlayerGuard::try_lock(&tab.player, &tab.segments)
+                    {
+                        send_flash_enter(&mut p);
+                        *needs_game_render = true;
+                    }
+                }
+                Some(ActiveInputTarget::Egui { id, .. }) => {
+                    let target_id = *id;
+                    pending_egui_events.push(egui::Event::Key {
+                        key: egui::Key::Enter,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    });
+                    self.hide(app);
+                    egui_ctx.memory_mut(|mem| {
+                        if mem.focused() == Some(target_id) {
+                            mem.surrender_focus(target_id);
+                        }
+                    });
+                    *ui_dirty = true;
+                }
+                None => {}
+            }
+        }
+
+        fn closed(
+            &mut self,
+            session_id: i32,
+            active_tab: Option<&AndroidTab>,
+            egui_ctx: &Context,
+            needs_game_render: &mut bool,
+            ui_dirty: &mut bool,
+        ) {
+            if session_id != self.session_id {
+                return;
+            }
+            match self.shown.take() {
+                Some(ActiveInputTarget::Flash(_)) => {
+                    if let Some(tab) = active_tab
+                        && let Some(mut p) = TabPlayerGuard::try_lock(&tab.player, &tab.segments)
+                    {
+                        p.mutate_with_update_context(|context| {
+                            let tracker = context.focus_tracker;
+                            tracker.set(None, context);
+                        });
+                        *needs_game_render = true;
+                    }
+                }
+                Some(ActiveInputTarget::Egui { id, .. }) => {
+                    egui_ctx.memory_mut(|mem| {
+                        if mem.focused() == Some(id) {
+                            mem.surrender_focus(id);
+                        }
+                    });
+                    *ui_dirty = true;
+                }
+                None => {}
+            }
         }
     }
 
-    fn jni_show_game_field(app: &AndroidApp, focused: &FocusedGameField) {
+    fn jni_show_game_field(
+        app: &AndroidApp,
+        session_id: i32,
+        contents: &GameFieldContents,
+        password: bool,
+        max_chars: i32,
+        hint: &str,
+    ) {
         let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
         let activity_raw = app.activity_as_ptr() as jni::sys::jobject;
         let res = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
             let activity = unsafe { env.as_cast_raw::<jni::objects::JObject>(&activity_raw) }?;
-            let jtext = jni::objects::JString::from_str(env, &focused.contents.text)?;
+            let jtext = jni::objects::JString::from_str(env, &contents.text)?;
+            let jhint = jni::objects::JString::from_str(env, hint)?;
             env.call_method(
                 &*activity,
                 jni::jni_str!("showGameField"),
-                jni::jni_sig!("(Ljava/lang/String;IIZI)V"),
+                jni::jni_sig!("(ILjava/lang/String;IIZILjava/lang/String;)V"),
                 &[
+                    jni::objects::JValue::Int(session_id),
                     jni::objects::JValue::Object(&jtext),
-                    jni::objects::JValue::Int(focused.contents.start as i32),
-                    jni::objects::JValue::Int(focused.contents.end as i32),
-                    jni::objects::JValue::Bool(focused.password),
-                    jni::objects::JValue::Int(MAX_GAME_FIELD_CHARS as i32),
+                    jni::objects::JValue::Int(contents.start as i32),
+                    jni::objects::JValue::Int(contents.end as i32),
+                    jni::objects::JValue::Bool(password),
+                    jni::objects::JValue::Int(max_chars),
+                    jni::objects::JValue::Object(&jhint),
                 ],
             )?;
             Ok(())
@@ -733,7 +1004,7 @@ mod runtime {
         }
     }
 
-    fn jni_update_game_field(app: &AndroidApp, contents: &GameFieldContents) {
+    fn jni_update_game_field(app: &AndroidApp, session_id: i32, contents: &GameFieldContents) {
         let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
         let activity_raw = app.activity_as_ptr() as jni::sys::jobject;
         let res = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
@@ -742,8 +1013,9 @@ mod runtime {
             env.call_method(
                 &*activity,
                 jni::jni_str!("updateGameField"),
-                jni::jni_sig!("(Ljava/lang/String;II)V"),
+                jni::jni_sig!("(ILjava/lang/String;II)V"),
                 &[
+                    jni::objects::JValue::Int(session_id),
                     jni::objects::JValue::Object(&jtext),
                     jni::objects::JValue::Int(contents.start as i32),
                     jni::objects::JValue::Int(contents.end as i32),
@@ -756,7 +1028,7 @@ mod runtime {
         }
     }
 
-    fn jni_hide_game_field(app: &AndroidApp) {
+    fn jni_hide_game_field(app: &AndroidApp, session_id: i32) {
         let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
         let activity_raw = app.activity_as_ptr() as jni::sys::jobject;
         let res = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
@@ -764,8 +1036,8 @@ mod runtime {
             env.call_method(
                 &*activity,
                 jni::jni_str!("hideGameField"),
-                jni::jni_sig!("()V"),
-                &[],
+                jni::jni_sig!("(I)V"),
+                &[jni::objects::JValue::Int(session_id)],
             )?;
             Ok(())
         });
@@ -853,6 +1125,7 @@ mod runtime {
         R: ruffle_render::backend::RenderBackend + 'static,
         N: ruffle_core::backend::navigator::NavigatorBackend + 'static,
     >(
+        app: &AndroidApp,
         renderer: R,
         navigator: N,
         shared_objects_dir: PathBuf,
@@ -862,7 +1135,7 @@ mod runtime {
             .with_renderer(renderer)
             .with_navigator(navigator)
             .with_storage(Box::new(DiskStorageBackend::new(shared_objects_dir)))
-            .with_ui(AndroidUiBackend::new())
+            .with_ui(AndroidUiBackend::new(app.clone()))
             .with_external_interface(Box::new(GrimliteExternalInterface::new(bot.clone())))
             .with_letterbox(ruffle_core::config::Letterbox::On)
             .with_quality(StageQuality::High)
@@ -922,13 +1195,14 @@ mod runtime {
         let shared_objects_dir = data_dir.join("SharedObjects").join(format!("tab_{tab_id}"));
         let player = if ruffle_render_wgpu::render_thread::enabled() {
             build_tab_player(
+                app,
                 ruffle_render_wgpu::render_thread::ThreadedBackend::new(renderer),
                 navigator,
                 shared_objects_dir,
                 &bot,
             )
         } else {
-            build_tab_player(renderer, navigator, shared_objects_dir, &bot)
+            build_tab_player(app, renderer, navigator, shared_objects_dir, &bot)
         };
 
         let flash_tx = engine_tx;
@@ -962,6 +1236,11 @@ mod runtime {
             segments,
             ui,
             bg_accum_ms: 0.0,
+            was_logged_in: false,
+            was_bot_running: false,
+            last_username: String::new(),
+            last_bot_name: String::new(),
+            suppress_next_bot_stop_alert: false,
         }
     }
 
@@ -1214,6 +1493,160 @@ mod runtime {
 
     fn jni_install_apk(app: &AndroidApp, apk_path: &str) {
         jni_call_string_method(app, jni::jni_str!("installApk"), "installApk", apk_path);
+    }
+
+    fn jni_read_clipboard(app: &AndroidApp) -> String {
+        let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
+        let activity_raw = app.activity_as_ptr() as jni::sys::jobject;
+        let res = vm.attach_current_thread(|env| -> jni::errors::Result<String> {
+            let activity = unsafe { env.as_cast_raw::<jni::objects::JObject>(&activity_raw) }?;
+            let val = env.call_method(
+                &*activity,
+                jni::jni_str!("readClipboardText"),
+                jni::jni_sig!("()Ljava/lang/String;"),
+                &[],
+            )?;
+            let obj = val.l()?;
+            if obj.is_null() {
+                return Ok(String::new());
+            }
+            let jstr = unsafe { jni::objects::JString::from_raw(env, obj.into_raw()) };
+            jstr.try_to_string(env)
+        });
+        match res {
+            Ok(s) => s,
+            Err(e) => {
+                log::warn!("JNI readClipboardText call failed: {e}");
+                String::new()
+            }
+        }
+    }
+
+    fn jni_haptic_tap(app: &AndroidApp) {
+        let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
+        let activity_raw = app.activity_as_ptr() as jni::sys::jobject;
+        let res = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
+            let activity = unsafe { env.as_cast_raw::<jni::objects::JObject>(&activity_raw) }?;
+            env.call_method(
+                &*activity,
+                jni::jni_str!("performHapticTap"),
+                jni::jni_sig!("()V"),
+                &[],
+            )?;
+            Ok(())
+        });
+        if let Err(e) = res {
+            log::warn!("JNI performHapticTap call failed: {e}");
+        }
+    }
+
+    fn jni_post_alert(app: &AndroidApp, title: &str, text: &str) {
+        let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
+        let activity_raw = app.activity_as_ptr() as jni::sys::jobject;
+        let res = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
+            let activity = unsafe { env.as_cast_raw::<jni::objects::JObject>(&activity_raw) }?;
+            let jtitle = jni::objects::JString::from_str(env, title)?;
+            let jtext = jni::objects::JString::from_str(env, text)?;
+            env.call_method(
+                &*activity,
+                jni::jni_str!("postAlertNotification"),
+                jni::jni_sig!("(Ljava/lang/String;Ljava/lang/String;)V"),
+                &[
+                    jni::objects::JValue::Object(&jtitle),
+                    jni::objects::JValue::Object(&jtext),
+                ],
+            )?;
+            Ok(())
+        });
+        if let Err(e) = res {
+            log::warn!("JNI postAlertNotification call failed: {e}");
+        }
+    }
+
+    fn poll_and_dispatch_alerts(
+        app: &AndroidApp,
+        tabs: &mut [AndroidTab],
+        paused: bool,
+        mobile_perf: &MobilePerfState,
+    ) {
+        let qol = mobile_perf.qol_settings();
+        for tab in tabs.iter_mut() {
+            let (logged_in, username) = tab
+                .bot
+                .read_player(|snap| (snap.logged_in, snap.username.clone()));
+            let bot_running = tab.bot.runner.is_running();
+
+            if logged_in && !username.trim().is_empty() {
+                tab.last_username = username;
+            }
+            if bot_running {
+                let loaded = tab.bot.runner.loaded_name();
+                if !loaded.trim().is_empty() {
+                    tab.last_bot_name = loaded;
+                }
+            }
+
+            let who = if !tab.last_username.trim().is_empty() {
+                tab.last_username.clone()
+            } else {
+                format!("Account #{}", tab.id)
+            };
+
+            for alert in tab.bot.drain_alerts() {
+                match alert.kind {
+                    BotAlertKind::StaffDetected if qol.alert_staff_detected => {
+                        jni_post_alert(app, &alert.title, &alert.body);
+                    }
+                    BotAlertKind::Whisper if paused && qol.alert_whisper => {
+                        jni_post_alert(app, &alert.title, &alert.body);
+                    }
+                    BotAlertKind::WhitelistDrop if paused && qol.alert_whitelist_drop => {
+                        jni_post_alert(app, &format!("Drop · {who}"), &alert.body);
+                    }
+                    _ => {}
+                }
+            }
+
+            if tab.was_logged_in && !logged_in && paused && qol.alert_disconnect {
+                jni_post_alert(
+                    app,
+                    "Disconnected",
+                    &format!("{who} disconnected from the game server."),
+                );
+            }
+
+            if tab.was_bot_running && !bot_running {
+                if tab.suppress_next_bot_stop_alert {
+                    tab.suppress_next_bot_stop_alert = false;
+                } else if paused && qol.alert_bot_stopped {
+                    let bot_label = if tab.last_bot_name.trim().is_empty() {
+                        "Bot"
+                    } else {
+                        tab.last_bot_name.as_str()
+                    };
+                    jni_post_alert(app, "Bot Stopped", &format!("{who} · {bot_label} stopped."));
+                }
+            }
+
+            tab.was_logged_in = logged_in;
+            tab.was_bot_running = bot_running;
+        }
+    }
+
+    fn import_shared_file_into_active_tab(
+        tabs: &mut [AndroidTab],
+        active_idx: usize,
+        path: &Path,
+        ui_dirty: &mut bool,
+    ) {
+        if let Some(tab) = tabs.get_mut(active_idx) {
+            tab.ui.apply_imported_file(path);
+            *ui_dirty = true;
+        }
+        let _ = std::fs::remove_file(path);
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::remove_dir(parent);
+        }
     }
 
     fn summarize_service_status(tabs: &[AndroidTab]) -> ServiceNotificationState {
@@ -1789,14 +2222,24 @@ mod runtime {
             .get_mut(*active_idx)
             .map(|tab| tab.ui.take_pending_key_actions())
             .unwrap_or_default();
-        if !pending_key_actions.is_empty()
-            && let Some(tab) = tabs.get(*active_idx)
-            && let Some(mut p) = TabPlayerGuard::try_lock(&tab.player, &tab.segments)
-        {
-            for action in pending_key_actions {
-                grimlite_frontend::ruffle_host::dispatch_virtual_key(&mut p, action);
+        if !pending_key_actions.is_empty() {
+            if pending_key_actions.iter().any(|a| {
+                matches!(
+                    a.phase,
+                    grimlite_bot::keys::KeyPressPhase::Down
+                        | grimlite_bot::keys::KeyPressPhase::Tap
+                )
+            }) {
+                jni_haptic_tap(app);
             }
-            *needs_game_render = true;
+            if let Some(tab) = tabs.get(*active_idx)
+                && let Some(mut p) = TabPlayerGuard::try_lock(&tab.player, &tab.segments)
+            {
+                for action in pending_key_actions {
+                    grimlite_frontend::ruffle_host::dispatch_virtual_key(&mut p, action);
+                }
+                *needs_game_render = true;
+            }
         }
 
         *ui_due = full_output
@@ -1804,16 +2247,8 @@ mod runtime {
             .get(&egui::ViewportId::ROOT)
             .and_then(|vp| Instant::now().checked_add(vp.repaint_delay));
 
-        let wants_egui_ime = full_output.platform_output.ime.is_some();
-        if wants_egui_ime != *egui_ime_active {
-            *egui_ime_active = wants_egui_ime;
-            if wants_egui_ime {
-                game_field.hide(app);
-                show_ime(app, ime_reset_flag);
-            } else {
-                hide_ime(app, ime_reset_flag);
-            }
-        }
+        game_field.sync_egui(app, egui_ctx, &full_output.platform_output);
+        *egui_ime_active = game_field.is_egui_active();
 
         let max_render_h = mobile_perf.render_preset().max_render_height();
         if *rail_collapsed != prev_collapsed {
@@ -1956,10 +2391,8 @@ mod runtime {
                 }
             });
             game_field.hide(app);
-            if *egui_ime_active {
-                *egui_ime_active = false;
-                hide_ime(app, ime_reset_flag);
-            }
+            *egui_ime_active = false;
+            ime_reset_flag.store(true, Ordering::Release);
             if let Some(active_tab) = tabs.get_mut(*active_idx) {
                 resize_tab_viewport(
                     active_tab,
@@ -2301,6 +2734,14 @@ mod runtime {
                                 *next_tab_id += 1;
                                 tabs.push(tab);
                                 *active_idx = 0;
+                                for shared_path in drain_pending_shared_files() {
+                                    import_shared_file_into_active_tab(
+                                        tabs,
+                                        *active_idx,
+                                        &shared_path,
+                                        ui_dirty,
+                                    );
+                                }
                             }
                             *descriptors = Some(desc);
                             *blit = Some(gpu_blit);
@@ -2511,28 +2952,52 @@ mod runtime {
                         *needs_game_render = true;
                     }
                 }
-                EngineMsg::GameFieldEdited { text, start, end } => {
-                    if let Some(tab) = tabs.get(*active_idx)
-                        && let Some(mut p) = TabPlayerGuard::try_lock(&tab.player, &tab.segments)
-                    {
-                        game_field.edited(&mut p, text, start, end);
-                        *needs_game_render = true;
-                    }
+                EngineMsg::GameFieldEdited {
+                    session_id,
+                    text,
+                    start,
+                    end,
+                } => {
+                    game_field.edited(
+                        session_id,
+                        text,
+                        start,
+                        end,
+                        tabs.get(*active_idx),
+                        pending_egui_events,
+                        needs_game_render,
+                        ui_dirty,
+                    );
                 }
-                EngineMsg::GameFieldEnter => {
-                    if let Some(tab) = tabs.get(*active_idx)
-                        && let Some(mut p) = TabPlayerGuard::try_lock(&tab.player, &tab.segments)
-                    {
-                        send_flash_enter(&mut p);
-                        *needs_game_render = true;
-                    }
+                EngineMsg::GameFieldEnter(session_id) => {
+                    game_field.enter(
+                        app,
+                        session_id,
+                        tabs.get(*active_idx),
+                        egui_ctx,
+                        pending_egui_events,
+                        needs_game_render,
+                        ui_dirty,
+                    );
                 }
-                EngineMsg::GameFieldClosed => {
-                    if let Some(tab) = tabs.get(*active_idx)
-                        && let Some(mut p) = TabPlayerGuard::try_lock(&tab.player, &tab.segments)
-                    {
-                        game_field.closed(&mut p);
-                        *needs_game_render = true;
+                EngineMsg::GameFieldClosed(session_id) => {
+                    game_field.closed(
+                        session_id,
+                        tabs.get(*active_idx),
+                        egui_ctx,
+                        needs_game_render,
+                        ui_dirty,
+                    );
+                }
+                EngineMsg::SharedFile(path) => {
+                    if tabs.is_empty() {
+                        if let Ok(mut guard) =
+                            PENDING_SHARED_FILES.get_or_init(|| Mutex::new(Vec::new())).lock()
+                        {
+                            guard.push(path);
+                        }
+                    } else {
+                        import_shared_file_into_active_tab(tabs, *active_idx, &path, ui_dirty);
                     }
                 }
                 EngineMsg::SafeLeftInset(left_px) => {
@@ -2624,7 +3089,8 @@ mod runtime {
                     }
                 }
                 EngineMsg::StopAllBots => {
-                    for tab in tabs.iter() {
+                    for tab in tabs.iter_mut() {
+                        tab.suppress_next_bot_stop_alert = true;
                         tab.bot.stop_bot();
                         tab.bot.auto_attack.stop(tab.bot.clone());
                         tab.bot.maid.stop(&tab.bot);
@@ -2783,6 +3249,7 @@ mod runtime {
             if now.duration_since(last_notif_check) >= Duration::from_secs(1) {
                 last_notif_check = now;
                 sync_service_notification(&app, &tabs, &mut last_notif_state);
+                poll_and_dispatch_alerts(&app, &mut tabs, paused, &mobile_perf);
             }
 
             if paused {
@@ -2845,7 +3312,7 @@ mod runtime {
                                     pacing.record_frame(tick_took.as_secs_f64() * 1000.0);
                                 }
                                 tick_ran_frames = ran_frames;
-                                game_field.sync(&app, &mut p, egui_ime_active);
+                                game_field.sync_flash(&app, &mut p, egui_ime_active);
 
                                 // Anchor `next_tick` to `now` (START of tick), NOT post-render time,
                                 // so draw handoff latency never drifts subsequent frame cadence.
@@ -3576,6 +4043,7 @@ pub extern "C" fn Java_com_grimlite_ri_MainActivity_nativeTrimMemory(
 pub extern "C" fn Java_com_grimlite_ri_MainActivity_nativeOnGameFieldEdited<'local>(
     mut unowned_env: jni::EnvUnowned<'local>,
     _class: jni::objects::JClass<'local>,
+    session_id: jni::sys::jint,
     text: jni::objects::JString<'local>,
     start: jni::sys::jint,
     end: jni::sys::jint,
@@ -3589,6 +4057,7 @@ pub extern "C" fn Java_com_grimlite_ri_MainActivity_nativeOnGameFieldEdited<'loc
         })
         .resolve::<jni::errors::LogErrorAndDefault>();
     runtime::send_global_engine_msg(runtime::EngineMsg::GameFieldEdited {
+        session_id,
         text: resolved,
         start: start.max(0) as usize,
         end: end.max(0) as usize,
@@ -3600,8 +4069,9 @@ pub extern "C" fn Java_com_grimlite_ri_MainActivity_nativeOnGameFieldEdited<'loc
 pub extern "C" fn Java_com_grimlite_ri_MainActivity_nativeOnGameFieldEnter(
     _env: jni::EnvUnowned<'_>,
     _class: jni::objects::JClass<'_>,
+    session_id: jni::sys::jint,
 ) {
-    runtime::send_global_engine_msg(runtime::EngineMsg::GameFieldEnter);
+    runtime::send_global_engine_msg(runtime::EngineMsg::GameFieldEnter(session_id));
 }
 
 #[cfg(target_os = "android")]
@@ -3609,8 +4079,29 @@ pub extern "C" fn Java_com_grimlite_ri_MainActivity_nativeOnGameFieldEnter(
 pub extern "C" fn Java_com_grimlite_ri_MainActivity_nativeOnGameFieldClosed(
     _env: jni::EnvUnowned<'_>,
     _class: jni::objects::JClass<'_>,
+    session_id: jni::sys::jint,
 ) {
-    runtime::send_global_engine_msg(runtime::EngineMsg::GameFieldClosed);
+    runtime::send_global_engine_msg(runtime::EngineMsg::GameFieldClosed(session_id));
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_com_grimlite_ri_MainActivity_nativeOnSharedFile<'local>(
+    mut unowned_env: jni::EnvUnowned<'local>,
+    _class: jni::objects::JClass<'local>,
+    path: jni::objects::JString<'local>,
+) {
+    let resolved = unowned_env
+        .with_env(|env| -> jni::errors::Result<Option<String>> {
+            if path.is_null() {
+                return Ok(None);
+            }
+            Ok(Some(path.try_to_string(env)?))
+        })
+        .resolve::<jni::errors::LogErrorAndDefault>();
+    if let Some(p) = resolved.filter(|s| !s.is_empty()) {
+        runtime::enqueue_shared_file(std::path::PathBuf::from(p));
+    }
 }
 
 #[cfg(target_os = "android")]

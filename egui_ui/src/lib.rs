@@ -103,8 +103,71 @@ impl MobileRenderPreset {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MobileQolSettings {
+    pub alert_disconnect: bool,
+    pub alert_bot_stopped: bool,
+    pub alert_whisper: bool,
+    pub alert_whitelist_drop: bool,
+    pub alert_staff_detected: bool,
+}
+
+impl Default for MobileQolSettings {
+    fn default() -> Self {
+        Self {
+            alert_disconnect: true,
+            alert_bot_stopped: true,
+            alert_whisper: true,
+            alert_whitelist_drop: false,
+            alert_staff_detected: true,
+        }
+    }
+}
+
+impl MobileQolSettings {
+    fn from_json_str(raw: &str) -> Self {
+        let mut s = Self::default();
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(raw) else {
+            return s;
+        };
+        if let Some(v) = val.get("alert_disconnect").and_then(serde_json::Value::as_bool) {
+            s.alert_disconnect = v;
+        }
+        if let Some(v) = val.get("alert_bot_stopped").and_then(serde_json::Value::as_bool) {
+            s.alert_bot_stopped = v;
+        }
+        if let Some(v) = val.get("alert_whisper").and_then(serde_json::Value::as_bool) {
+            s.alert_whisper = v;
+        }
+        if let Some(v) = val
+            .get("alert_whitelist_drop")
+            .and_then(serde_json::Value::as_bool)
+        {
+            s.alert_whitelist_drop = v;
+        }
+        if let Some(v) = val
+            .get("alert_staff_detected")
+            .and_then(serde_json::Value::as_bool)
+        {
+            s.alert_staff_detected = v;
+        }
+        s
+    }
+
+    fn to_json_pretty(&self) -> String {
+        serde_json::to_string_pretty(&serde_json::json!({
+            "alert_disconnect": self.alert_disconnect,
+            "alert_bot_stopped": self.alert_bot_stopped,
+            "alert_whisper": self.alert_whisper,
+            "alert_whitelist_drop": self.alert_whitelist_drop,
+            "alert_staff_detected": self.alert_staff_detected,
+        }))
+        .unwrap_or_default()
+    }
+}
+
 /// Shared bridge between the Android runtime and `egui_ui` for live performance settings,
-/// presented FPS overlay, and on-demand memory trimming.
+/// presented FPS overlay, mobile QoL/alert toggles, and on-demand memory trimming.
 pub struct MobilePerfState {
     data_dir: std::path::PathBuf,
     active_backend: std::sync::Mutex<String>,
@@ -115,6 +178,7 @@ pub struct MobilePerfState {
     rendered_fps_x10: std::sync::atomic::AtomicU32,
     on_free_memory: Box<dyn Fn() + Send + Sync>,
     free_status: std::sync::Mutex<String>,
+    qol: std::sync::Mutex<MobileQolSettings>,
 }
 
 impl MobilePerfState {
@@ -132,6 +196,9 @@ impl MobilePerfState {
             .map(|s| !matches!(s.trim().to_ascii_lowercase().as_str(), "off" | "0" | "false"))
             .unwrap_or(true);
         let show_fps = data_dir.join("show_fps.txt").exists();
+        let qol = std::fs::read_to_string(data_dir.join("mobile_qol.json"))
+            .map(|s| MobileQolSettings::from_json_str(&s))
+            .unwrap_or_default();
         Arc::new(Self {
             data_dir,
             active_backend: std::sync::Mutex::new(String::new()),
@@ -142,7 +209,28 @@ impl MobilePerfState {
             rendered_fps_x10: std::sync::atomic::AtomicU32::new(0),
             on_free_memory,
             free_status: std::sync::Mutex::new(String::new()),
+            qol: std::sync::Mutex::new(qol),
         })
+    }
+
+    pub fn qol_settings(&self) -> MobileQolSettings {
+        self.qol
+            .lock()
+            .map(|g| *g)
+            .unwrap_or_default()
+    }
+
+    pub fn update_qol_settings(&self, f: impl FnOnce(&mut MobileQolSettings)) {
+        let snapshot = if let Ok(mut guard) = self.qol.lock() {
+            f(&mut guard);
+            *guard
+        } else {
+            return;
+        };
+        let json = snapshot.to_json_pretty();
+        if !json.is_empty() {
+            let _ = std::fs::write(self.data_dir.join("mobile_qol.json"), json);
+        }
     }
 
     pub fn graphics_api(&self) -> MobileGraphicsApi {
@@ -948,6 +1036,57 @@ impl GrimliteUi {
     /// Installs and loads an asynchronously picked `.lua` plugin (used by Android SAF picker).
     pub fn apply_picked_plugin(&mut self, path: &std::path::Path) {
         self.tools.plugins.install_plugin_from_path(path);
+    }
+
+    /// Auto-detects and imports a file opened/shared into Grimlite Ri (`.gbot`, Maid `.json`,
+    /// Bot `.json`, or `.lua` plugin) and opens the matching tool window.
+    pub fn apply_imported_file(&mut self, path: &std::path::Path) {
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .unwrap_or_default();
+
+        if ext == "lua" {
+            self.apply_picked_plugin(path);
+            self.tools.plugins.open = true;
+            return;
+        }
+
+        if ext == "gbot" {
+            self.bot_manager.load_gbot_from_path(path);
+            self.show_bot_manager = true;
+            return;
+        }
+
+        let is_maid_json = std::fs::read_to_string(path)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+            .and_then(|val| val.as_object().cloned())
+            .is_some_and(|obj| {
+                const MAID_KEYS: [&str; 8] = [
+                    "SkillList",
+                    "SafeSkillList",
+                    "LockedZoneHandlerMaps",
+                    "UltraBossExtra",
+                    "WhitelistMapMaps",
+                    "BuffStopAttackList",
+                    "AttackPriorityMonster",
+                    "StopFailedGoto",
+                ];
+                const BOT_KEYS: [&str; 4] = ["Commands", "$type", "Quests", "Drops"];
+                let maid_hit = MAID_KEYS.iter().any(|k| obj.contains_key(*k));
+                let bot_hit = BOT_KEYS.iter().any(|k| obj.contains_key(*k));
+                maid_hit && !bot_hit
+            });
+
+        if is_maid_json {
+            self.tools.maid.load_json_from_path(path);
+            self.tools.maid.open = true;
+        } else {
+            self.bot_manager.load_gbot_from_path(path);
+            self.show_bot_manager = true;
+        }
     }
 
     /// Mirrors and selects an asynchronously picked bots folder (used by Android SAF tree picker).

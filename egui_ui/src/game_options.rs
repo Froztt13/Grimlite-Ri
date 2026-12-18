@@ -131,6 +131,39 @@ impl GameOptionsWindow {
                                 )
                                 .changed();
                             });
+
+                            ui.add_space(4.0);
+                            ui.separator();
+                            ui.add_space(2.0);
+
+                            let cell = self.bot.player_snapshot().cell;
+                            let display_cell = if cell.is_empty() {
+                                "Not in map".to_string()
+                            } else {
+                                format!("Current cell: {cell}")
+                            };
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(display_cell)
+                                        .small()
+                                        .color(theme::Palette::TEXT_MUTED),
+                                );
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if theme::primary_button(
+                                            ui,
+                                            "Set Spawn Point",
+                                            [116.0, 22.0],
+                                        )
+                                        .on_hover_text("Sets the respawn point to the current cell")
+                                        .clicked()
+                                        {
+                                            self.bot.spawn_flash_action("setSpawnPoint", vec![]);
+                                        }
+                                    },
+                                );
+                            });
                         });
 
                         ui.add_space(5.0);
@@ -336,6 +369,46 @@ impl GameOptionsWindow {
                                     );
                                 }
                             });
+
+                            ui.add_space(5.0);
+
+                            theme::card(ui, "Background Event Alerts", |ui| {
+                                let mut qol = perf.qol_settings();
+                                let mut changed = false;
+                                changed |= theme::checkbox(
+                                    ui,
+                                    &mut qol.alert_disconnect,
+                                    "Disconnect / Kicked",
+                                )
+                                .changed();
+                                changed |= theme::checkbox(
+                                    ui,
+                                    &mut qol.alert_bot_stopped,
+                                    "Bot Stopped / Finished",
+                                )
+                                .changed();
+                                changed |= theme::checkbox(
+                                    ui,
+                                    &mut qol.alert_whisper,
+                                    "Incoming Whispers",
+                                )
+                                .changed();
+                                changed |= theme::checkbox(
+                                    ui,
+                                    &mut qol.alert_whitelist_drop,
+                                    "Whitelisted Drops",
+                                )
+                                .changed();
+                                if changed {
+                                    perf.update_qol_settings(|s| {
+                                        s.alert_disconnect = qol.alert_disconnect;
+                                        s.alert_bot_stopped = qol.alert_bot_stopped;
+                                        s.alert_whisper = qol.alert_whisper;
+                                        s.alert_whitelist_drop = qol.alert_whitelist_drop;
+                                        s.alert_staff_detected = true;
+                                    });
+                                }
+                            });
                         }
 
                         ui.add_space(5.0);
@@ -392,39 +465,6 @@ impl GameOptionsWindow {
                                                         .push_debug(format!("[LagKiller] {e}"));
                                                 }
                                             }
-                                        }
-                                    },
-                                );
-                            });
-                        });
-
-                        ui.add_space(5.0);
-
-                        theme::card(ui, "Spawn Point", |ui| {
-                            let cell = self.bot.player_snapshot().cell;
-                            let display_cell = if cell.is_empty() {
-                                "Not in map".to_string()
-                            } else {
-                                format!("Current cell: {cell}")
-                            };
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(display_cell)
-                                        .small()
-                                        .color(theme::Palette::TEXT_MUTED),
-                                );
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        if theme::primary_button(
-                                            ui,
-                                            "Set Spawn Point",
-                                            [116.0, 22.0],
-                                        )
-                                        .on_hover_text("Sets the respawn point to the current cell")
-                                        .clicked()
-                                        {
-                                            self.bot.spawn_flash_action("setSpawnPoint", vec![]);
                                         }
                                     },
                                 );
