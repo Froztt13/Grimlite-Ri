@@ -14,6 +14,8 @@
 //!   eviction so mobile GPUs never thrash system swap RAM.
 
 #[cfg(target_os = "android")]
+mod adpf;
+#[cfg(target_os = "android")]
 mod audio;
 
 #[cfg(target_os = "android")]
@@ -25,7 +27,7 @@ mod runtime {
     use grimlite_bot::game::state::BotAlertKind;
     use grimlite_egui::{
         GrimliteUi, MOBILE_RAIL_WIDTH, MobileGraphicsApi, MobilePerfState, MobileRenderPreset,
-        TabBarAction, TabDescriptor,
+        MobileVectorQuality, TabBarAction, TabDescriptor,
     };
     use grimlite_frontend::capture::CaptureNavigator;
     use grimlite_frontend::external::GrimliteExternalInterface;
@@ -106,18 +108,27 @@ mod runtime {
         false
     }
 
-    /// Performance switches enabled before any worker threads start.
-    const DEFAULT_ON_SWITCHES: [&str; 9] = [
+    /// Backend-agnostic performance switches enabled before any worker threads start.
+    ///
+    /// Note: `RUFFLE_RENDER_THREAD`, `RUFFLE_SHAPE_UPLOADS`, and `RUFFLE_GL_WARM_UP` are configured
+    /// AFTER GPU initialization in `configure_backend_switches()` so OpenGL ES stays strictly
+    /// single-threaded (zero EGL context thrashing) while Vulkan uses threaded command recording.
+    const DEFAULT_ON_SWITCHES: [&str; 7] = [
         "RUFFLE_LEAN_SCRIPTS",
         "RUFFLE_LEAN_FRAMES",
         "RUFFLE_LEAN_RENDER",
         "RUFFLE_PAGE_BLENDS",
-        "RUFFLE_SHAPE_UPLOADS",
         "RUFFLE_PICK_BOUNDS",
         "RUFFLE_SHARP_SNAPSHOTS",
         "RUFFLE_EARLY_SCRIPTS",
-        "RUFFLE_RENDER_THREAD",
     ];
+
+    /// Mobile-friendly `vello_cpu` strip cache cap (24 MB vs desktop's 64 MB).
+    const ANDROID_STRIP_CACHE_BYTES: usize = 24 * 1024 * 1024;
+    /// Healthy rendered frames required before clearing the Vulkan boot-trial sentinel.
+    const VK_TRIAL_HEALTHY_FRAMES: u64 = 30;
+    /// Rendered frames before performing the first disk flush of compiled Vulkan pipelines.
+    const PIPELINE_CACHE_SAVE_AFTER_FRAMES: u64 = 120;
 
     /// Longest gap between drawn pictures when skipping behind frames.
     const MAX_DRAW_GAP: Duration = Duration::from_millis(250);
@@ -1061,6 +1072,145 @@ mod runtime {
         Some((field("MemAvailable")?, field("MemTotal")?))
     }
 
+    fn stage_quality_for_mobile(q: MobileVectorQuality) -> StageQuality {
+        match q {
+            MobileVectorQuality::High => StageQuality::High,
+            MobileVectorQuality::Medium => StageQuality::Medium,
+            MobileVectorQuality::Low => StageQuality::Low,
+        }
+    }
+
+    fn mobile_software_threads() -> u16 {
+        let cpus = std::thread::available_parallelism()
+            .map(std::num::NonZero::get)
+            .unwrap_or(4);
+        // Stay on big/mid cores to maximize throughput without thermal throttling on mobile SoCs.
+        (cpus / 2).clamp(2, 4) as u16
+    }
+
+    /// Presents `ruffle_render_software` dirty row bands into a `wgpu` texture for `GpuBlit`.
+    struct AndroidSoftwareTarget {
+        descriptors: Arc<Descriptors>,
+        blit: Arc<GpuBlit>,
+        texture: wgpu::Texture,
+        bind_group: wgpu::BindGroup,
+        width: u32,
+        height: u32,
+    }
+
+    impl AndroidSoftwareTarget {
+        fn new(
+            descriptors: Arc<Descriptors>,
+            blit: Arc<GpuBlit>,
+            width: u32,
+            height: u32,
+        ) -> Self {
+            let (texture, bind_group) =
+                Self::create_backing(&descriptors.device, &blit, width.max(1), height.max(1));
+            Self {
+                descriptors,
+                blit,
+                texture,
+                bind_group,
+                width: width.max(1),
+                height: height.max(1),
+            }
+        }
+
+        fn create_backing(
+            device: &wgpu::Device,
+            blit: &GpuBlit,
+            width: u32,
+            height: u32,
+        ) -> (wgpu::Texture, wgpu::BindGroup) {
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("grimlite_android_software_fb"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            let bind_group = blit.bind_group(device, &view);
+            (texture, bind_group)
+        }
+    }
+
+    impl ruffle_render_software::SoftwareTarget for AndroidSoftwareTarget {
+        fn resize(&mut self, width: u32, height: u32) {
+            let w = width.max(1);
+            let h = height.max(1);
+            if (w, h) != (self.width, self.height) {
+                let (texture, bind_group) =
+                    Self::create_backing(&self.descriptors.device, &self.blit, w, h);
+                self.texture = texture;
+                self.bind_group = bind_group;
+                self.width = w;
+                self.height = h;
+            }
+        }
+
+        fn present_rgba(
+            &mut self,
+            width: u32,
+            height: u32,
+            y_offset: u32,
+            rows_height: u32,
+            rgba_rows: &[u8],
+        ) {
+            if width != self.width || height != self.height {
+                self.resize(width, height);
+            }
+            if rows_height == 0 || rgba_rows.is_empty() {
+                return;
+            }
+            self.descriptors.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d {
+                        x: 0,
+                        y: y_offset,
+                        z: 0,
+                    },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                rgba_rows,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(width * 4),
+                    rows_per_image: Some(rows_height),
+                },
+                wgpu::Extent3d {
+                    width,
+                    height: rows_height,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+    }
+
+    /// Single Source of Truth for trimming either GPU or CPU renderer caches on a tab.
+    fn trim_tab_renderer(player: &mut Player) {
+        if ruffle_render_wgpu::render_thread::with_wgpu_backend::<GpuTextureTarget, _>(
+            player.renderer_mut(),
+            |r| r.aqw_trim_memory(),
+        )
+        .is_none()
+            && let Some(soft) = (player.renderer_mut() as &mut dyn std::any::Any)
+                .downcast_mut::<ruffle_render_software::SoftwareRenderBackend<AndroidSoftwareTarget>>()
+        {
+            soft.trim_memory();
+        }
+    }
+
     /// Frees unused shapes (>2 min), idle pooled GPU textures, and optionally unused SWF
     /// libraries across all tabs. Sweeping unused libraries during low-memory / background trims
     /// helps prevent Android LMK kills during long room-hopping farming sessions.
@@ -1073,14 +1223,11 @@ mod runtime {
                     let (libs, _) = p.free_unused_libraries_now();
                     freed_libs += libs;
                 }
-                ruffle_render_wgpu::render_thread::with_wgpu_backend::<GpuTextureTarget, _>(
-                    p.renderer_mut(),
-                    |r| r.aqw_trim_memory(),
-                );
+                trim_tab_renderer(&mut p);
             }
         }
         log::info!(
-            "memory trim ({why}): freed {shapes} unused shapes, {freed_libs} unused SWFs, and spare GPU textures"
+            "memory trim ({why}): freed {shapes} unused shapes, {freed_libs} unused SWFs, and spare renderer caches"
         );
     }
 
@@ -1095,14 +1242,11 @@ mod runtime {
                 let (libs, took_ms) = p.free_unused_libraries_now();
                 total_libs += libs;
                 total_ms += took_ms;
-                ruffle_render_wgpu::render_thread::with_wgpu_backend::<GpuTextureTarget, _>(
-                    p.renderer_mut(),
-                    |r| r.aqw_trim_memory(),
-                );
+                trim_tab_renderer(&mut p);
             }
         }
         let msg = format!(
-            "Freed {total_libs} SWFs ({total_ms:.1}ms), {shapes} shapes & spare GPU textures"
+            "Freed {total_libs} SWFs ({total_ms:.1}ms), {shapes} shapes & spare renderer caches"
         );
         log::info!("memory free now: {msg}");
         if let Some(tab) = tabs.first() {
@@ -1142,6 +1286,7 @@ mod runtime {
         navigator: N,
         shared_objects_dir: PathBuf,
         bot: &Arc<Bot>,
+        quality: StageQuality,
     ) -> Arc<Mutex<Player>> {
         let mut builder = PlayerBuilder::new()
             .with_renderer(renderer)
@@ -1150,7 +1295,7 @@ mod runtime {
             .with_ui(AndroidUiBackend::new(app.clone()))
             .with_external_interface(Box::new(GrimliteExternalInterface::new(bot.clone())))
             .with_letterbox(ruffle_core::config::Letterbox::On)
-            .with_quality(StageQuality::High)
+            .with_quality(quality)
             .with_max_execution_duration(Duration::MAX)
             .with_load_behavior(LoadBehavior::Streaming)
             .with_autoplay(true);
@@ -1175,6 +1320,7 @@ mod runtime {
         tab_id: u64,
         descriptors: Arc<Descriptors>,
         blit: Arc<GpuBlit>,
+        use_software_cpu: bool,
         swf_url: &Url,
         engine_tx: mpsc::Sender<EngineMsg>,
         win_w: u32,
@@ -1186,9 +1332,7 @@ mod runtime {
         let max_h = mobile_perf.render_preset().max_render_height();
         let (_, _, _, drawn_w, drawn_h, render_scale) =
             compute_game_layout(win_w, win_h, ppp, rail_collapsed, max_h);
-        let target = GpuTextureTarget::new(blit, &descriptors.device, drawn_w, drawn_h);
-        let renderer = WgpuRenderBackend::new(descriptors, target)
-            .expect("Android WgpuRenderBackend<GpuTextureTarget>");
+        let quality = stage_quality_for_mobile(mobile_perf.vector_quality());
 
         let content = PlayingContent::DirectFile(ContentDescriptor {
             url: swf_url.clone(),
@@ -1215,16 +1359,36 @@ mod runtime {
         let navigator = CaptureNavigator::new(raw_nav, Some(bot.capture.clone()));
 
         let shared_objects_dir = data_dir.join("SharedObjects").join(format!("tab_{tab_id}"));
-        let player = if ruffle_render_wgpu::render_thread::enabled() {
-            build_tab_player(
-                app,
-                ruffle_render_wgpu::render_thread::ThreadedBackend::new(renderer),
-                navigator,
-                shared_objects_dir,
-                &bot,
-            )
+        let player = if use_software_cpu {
+            let target = AndroidSoftwareTarget::new(descriptors, blit, drawn_w, drawn_h);
+            let dims = ViewportDimensions {
+                width: drawn_w,
+                height: drawn_h,
+                scale_factor: f64::from(ppp) * render_scale,
+            };
+            let renderer = ruffle_render_software::SoftwareRenderBackend::new_with_config(
+                target,
+                dims,
+                mobile_software_threads(),
+                ANDROID_STRIP_CACHE_BYTES,
+            );
+            build_tab_player(app, renderer, navigator, shared_objects_dir, &bot, quality)
         } else {
-            build_tab_player(app, renderer, navigator, shared_objects_dir, &bot)
+            let target = GpuTextureTarget::new(blit, &descriptors.device, drawn_w, drawn_h);
+            let renderer = WgpuRenderBackend::new(descriptors, target)
+                .expect("Android WgpuRenderBackend<GpuTextureTarget>");
+            if ruffle_render_wgpu::render_thread::enabled() {
+                build_tab_player(
+                    app,
+                    ruffle_render_wgpu::render_thread::ThreadedBackend::new(renderer),
+                    navigator,
+                    shared_objects_dir,
+                    &bot,
+                    quality,
+                )
+            } else {
+                build_tab_player(app, renderer, navigator, shared_objects_dir, &bot, quality)
+            }
         };
 
         let flash_tx = engine_tx;
@@ -1805,10 +1969,7 @@ mod runtime {
             p.set_mouse_in_stage(false);
             p.handle_event(PlayerEvent::MouseLeave);
             p.handle_event(PlayerEvent::FocusLost);
-            ruffle_render_wgpu::render_thread::with_wgpu_backend::<GpuTextureTarget, _>(
-                p.renderer_mut(),
-                |r| r.aqw_trim_memory(),
-            );
+            trim_tab_renderer(&mut p);
             p.set_viewport_dimensions(ViewportDimensions {
                 width: 16,
                 height: 9,
@@ -1865,25 +2026,101 @@ mod runtime {
         unsafe { instance.create_surface_unsafe(target) }
     }
 
+    struct MobileGpuInit {
+        descriptors: Arc<Descriptors>,
+        blit: Arc<GpuBlit>,
+        blit_pipeline: wgpu::RenderPipeline,
+        surface: wgpu::Surface<'static>,
+        surface_config: wgpu::SurfaceConfiguration,
+        backend_name: &'static str,
+        use_software_cpu: bool,
+        vk_trial_active: bool,
+    }
+
+    fn is_modern_vulkan_gpu(info: &wgpu::AdapterInfo) -> bool {
+        if info.device_type == wgpu::DeviceType::Cpu {
+            return false;
+        }
+        let lower = info.name.to_ascii_lowercase();
+        let legacy_or_buggy = lower.contains("powervr")
+            || lower.contains("rogue")
+            || lower.contains("adreno (tm) 5")
+            || lower.contains("adreno 5")
+            || lower.contains("mali-t")
+            || lower.contains("swiftshader")
+            || lower.contains("llvmpipe");
+        !legacy_or_buggy
+    }
+
+    /// Configures Ruffle's backend-specific threading switches right after GPU selection and
+    /// before any `WgpuRenderBackend` / `ThreadedBackend` is instantiated.
+    fn configure_backend_switches(backend: wgpu::Backend, use_software_cpu: bool) {
+        let single_thread_gl = backend == wgpu::Backend::Gl || use_software_cpu;
+        if single_thread_gl {
+            for (var, val) in [
+                ("RUFFLE_RENDER_THREAD", "0"),
+                ("RUFFLE_SHAPE_UPLOADS", "0"),
+                ("RUFFLE_GL_WARM_UP", "0"),
+            ] {
+                if std::env::var_os(var).is_none() {
+                    unsafe { std::env::set_var(var, val) };
+                }
+            }
+            log::info!(
+                "Backend {:?} (cpu_2d={use_software_cpu}): keeping Ruffle draw/uploads single-threaded (zero EGL context thrashing)",
+                backend
+            );
+        } else {
+            for (var, val) in [("RUFFLE_RENDER_THREAD", "1"), ("RUFFLE_SHAPE_UPLOADS", "1")] {
+                if std::env::var_os(var).is_none() {
+                    unsafe { std::env::set_var(var, val) };
+                }
+            }
+            log::info!(
+                "Backend {:?}: enabling threaded Ruffle command recording & background shape uploads",
+                backend
+            );
+        }
+    }
+
     fn create_mobile_gpu(
         native_win: &ndk::native_window::NativeWindow,
         preferred: MobileGraphicsApi,
-    ) -> Option<(
-        Arc<Descriptors>,
-        Arc<GpuBlit>,
-        wgpu::RenderPipeline,
-        wgpu::Surface<'static>,
-        wgpu::SurfaceConfiguration,
-        &'static str,
-    )> {
+        data_dir: &Path,
+    ) -> Option<MobileGpuInit> {
         let w = native_win.width().max(1) as u32;
         let h = native_win.height().max(1) as u32;
+        let version = env!("CARGO_PKG_VERSION");
+        let trial_path = data_dir.join("vk_trial.flag");
+        let fallback_path = data_dir.join("vk_fallback_gl.flag");
+
+        let mut vk_blocked_by_crash = false;
+        if preferred == MobileGraphicsApi::Auto {
+            if trial_path.exists() {
+                log::warn!(
+                    "Previous Vulkan boot trial did not complete cleanly; falling back to OpenGL ES for v{version}"
+                );
+                let _ = std::fs::remove_file(&trial_path);
+                let _ = std::fs::write(&fallback_path, format!("{version}\n"));
+                vk_blocked_by_crash = true;
+            } else if std::fs::read_to_string(&fallback_path)
+                .is_ok_and(|s| s.trim() == version)
+            {
+                vk_blocked_by_crash = true;
+            }
+        }
+
+        let want_software_cpu = preferred == MobileGraphicsApi::SoftwareCpu;
         let backends = match preferred {
             MobileGraphicsApi::Vulkan => [wgpu::Backends::VULKAN, wgpu::Backends::GL],
-            MobileGraphicsApi::Auto | MobileGraphicsApi::Gl => {
+            MobileGraphicsApi::Auto if !vk_blocked_by_crash => {
+                [wgpu::Backends::VULKAN, wgpu::Backends::GL]
+            }
+            MobileGraphicsApi::Auto | MobileGraphicsApi::Gl | MobileGraphicsApi::SoftwareCpu => {
                 [wgpu::Backends::GL, wgpu::Backends::VULKAN]
             }
         };
+
         for backend in backends {
             let instance = create_wgpu_instance(backend, wgpu::BackendOptions::default(), None);
             let Ok(surf) = make_raw_surface(&instance, native_win) else {
@@ -1900,10 +2137,41 @@ mod runtime {
                 continue;
             };
             let info = adapter.get_info();
-            let backend_name = info.backend.to_str();
+            // In Auto mode, skip Vulkan on legacy/PowerVR/CPU adapters so we fall through to GLES
+            // (or auto-enable vello_cpu on SwiftShader/CPU adapters).
+            if preferred == MobileGraphicsApi::Auto
+                && backend == wgpu::Backends::VULKAN
+                && !is_modern_vulkan_gpu(&info)
+            {
+                log::info!(
+                    "Auto mode skipping Vulkan on '{}' ({:?}); falling back to OpenGL ES",
+                    info.name,
+                    info.device_type
+                );
+                continue;
+            }
+
+            let use_software_cpu = want_software_cpu
+                || (preferred == MobileGraphicsApi::Auto
+                    && info.device_type == wgpu::DeviceType::Cpu);
+            let vk_trial_active = preferred == MobileGraphicsApi::Auto
+                && info.backend == wgpu::Backend::Vulkan
+                && !use_software_cpu;
+            if vk_trial_active {
+                let _ = std::fs::write(&trial_path, format!("{version}\n"));
+            }
+
+            configure_backend_switches(info.backend, use_software_cpu);
+
+            let backend_name = if use_software_cpu {
+                "cpu (vello)"
+            } else {
+                info.backend.to_str()
+            };
             log::info!(
-                "Graphics initialized: {} on {} ({:?}) [preference: {:?}]",
+                "Graphics initialized: {} (wgpu={}) on {} ({:?}) [preference: {:?}]",
                 backend_name,
+                info.backend.to_str(),
                 info.name,
                 info.device_type,
                 preferred
@@ -1935,10 +2203,26 @@ mod runtime {
             surf.configure(&device, &cfg);
             let blit = Arc::new(GpuBlit::new(&device));
             let blit_pipeline = blit.create_pipeline(&device, format);
-            let desc = Arc::new(Descriptors::new(instance, adapter, device, queue));
-            return Some((desc, blit, blit_pipeline, surf, cfg, backend_name));
+            let cache_dir = data_dir.join("cache");
+            let desc = Arc::new(Descriptors::new_with_pipeline_cache(
+                instance,
+                adapter,
+                device,
+                queue,
+                Some(&cache_dir),
+            ));
+            return Some(MobileGpuInit {
+                descriptors: desc,
+                blit,
+                blit_pipeline,
+                surface: surf,
+                surface_config: cfg,
+                backend_name,
+                use_software_cpu,
+                vk_trial_active,
+            });
         }
-        log::error!("Failed to initialize both OpenGL ES and Vulkan backends on Android");
+        log::error!("Failed to initialize both Vulkan and OpenGL ES backends on Android");
         None
     }
 
@@ -2055,6 +2339,68 @@ mod runtime {
         }
     }
 
+    struct CachedEguiFrame {
+        primitives: Arc<Vec<egui::ClippedPrimitive>>,
+        size_in_pixels: [u32; 2],
+        pixels_per_point: f32,
+        generation: u64,
+        last_built: Instant,
+        last_state_hash: u64,
+    }
+
+    struct EguiCacheState {
+        cached: Option<CachedEguiFrame>,
+        next_gen: u64,
+        uploaded_gen: Arc<AtomicU64>,
+    }
+
+    impl EguiCacheState {
+        fn new() -> Self {
+            Self {
+                cached: None,
+                next_gen: 1,
+                uploaded_gen: Arc::new(AtomicU64::new(0)),
+            }
+        }
+
+        fn reset_for_new_renderer(&mut self) {
+            self.cached = None;
+            self.uploaded_gen.store(0, Ordering::Release);
+        }
+    }
+
+    fn compute_ui_state_hash(
+        cfg: &wgpu::SurfaceConfiguration,
+        scale_factor: f32,
+        active_idx: usize,
+        rail_collapsed: bool,
+        mobile_perf: &MobilePerfState,
+        tab_descriptors: &[TabDescriptor],
+        has_staff_alert: bool,
+    ) -> u64 {
+        use std::hash::{Hash as _, Hasher as _};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        cfg.width.hash(&mut h);
+        cfg.height.hash(&mut h);
+        scale_factor.to_bits().hash(&mut h);
+        active_idx.hash(&mut h);
+        rail_collapsed.hash(&mut h);
+        mobile_perf.show_fps().hash(&mut h);
+        (mobile_perf.render_preset() as u8).hash(&mut h);
+        (mobile_perf.vector_quality() as u8).hash(&mut h);
+        mobile_perf.frame_interpolation().hash(&mut h);
+        has_staff_alert.hash(&mut h);
+        tab_descriptors.len().hash(&mut h);
+        for d in tab_descriptors {
+            d.id.hash(&mut h);
+            d.label.hash(&mut h);
+            d.logged_in.hash(&mut h);
+            d.bot_running.hash(&mut h);
+            d.low_resource.hash(&mut h);
+        }
+        h.finish()
+    }
+
     struct Paint {
         descriptors: Arc<Descriptors>,
         surface: Arc<wgpu::Surface<'static>>,
@@ -2063,9 +2409,11 @@ mod runtime {
         blit_pipeline: Arc<wgpu::RenderPipeline>,
         movie: Option<(wgpu::BindGroup, [f32; 4])>,
         size: (u32, u32),
-        primitives: Vec<egui::ClippedPrimitive>,
+        primitives: Arc<Vec<egui::ClippedPrimitive>>,
         screen: egui_wgpu::ScreenDescriptor,
         textures: egui::TexturesDelta,
+        ui_gen: u64,
+        uploaded_ui_gen: Arc<AtomicU64>,
         surface_lost: Arc<AtomicBool>,
         pending: PendingPaint,
         stats: Arc<AsyncPaintStats>,
@@ -2112,13 +2460,19 @@ mod runtime {
             let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("grimlite_android_present"),
             });
-            let mut cmds = renderer.update_buffers(
-                device,
-                queue,
-                &mut encoder,
-                &self.primitives,
-                &self.screen,
-            );
+            let mut cmds = if self.uploaded_ui_gen.load(Ordering::Acquire) != self.ui_gen {
+                let c = renderer.update_buffers(
+                    device,
+                    queue,
+                    &mut encoder,
+                    &self.primitives,
+                    &self.screen,
+                );
+                self.uploaded_ui_gen.store(self.ui_gen, Ordering::Release);
+                c
+            } else {
+                Vec::new()
+            };
             {
                 let mut pass = encoder
                     .begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -2175,14 +2529,21 @@ mod runtime {
         {
             return Some(bg.clone());
         }
-        let bg = ruffle_render_wgpu::render_thread::with_wgpu_backend::<GpuTextureTarget, _>(
+        if let Some(bg) = ruffle_render_wgpu::render_thread::with_wgpu_backend::<GpuTextureTarget, _>(
             p.renderer_mut(),
             |r| r.target().bind_group.clone(),
-        )?;
-        let new_state =
-            ruffle_render_wgpu::render_thread::target_state::<GpuTextureTarget>(p.renderer());
-        *cached_movie = Some((tab.id, new_state, bg.clone()));
-        Some(bg)
+        ) {
+            let new_state =
+                ruffle_render_wgpu::render_thread::target_state::<GpuTextureTarget>(p.renderer());
+            *cached_movie = Some((tab.id, new_state, bg.clone()));
+            return Some(bg);
+        }
+        if let Some(soft) = (p.renderer() as &dyn std::any::Any)
+            .downcast_ref::<ruffle_render_software::SoftwareRenderBackend<AndroidSoftwareTarget>>()
+        {
+            return Some(soft.target().bind_group.clone());
+        }
+        None
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2198,6 +2559,7 @@ mod runtime {
         desc: &Arc<Descriptors>,
         blit: &Arc<GpuBlit>,
         blit_pipeline: &Arc<wgpu::RenderPipeline>,
+        use_software_cpu: bool,
         surf: &Arc<wgpu::Surface<'static>>,
         cfg: &wgpu::SurfaceConfiguration,
         renderer: &Arc<Mutex<egui_wgpu::Renderer>>,
@@ -2206,6 +2568,8 @@ mod runtime {
         surface_configured: &mut bool,
         retry_configure: &mut Instant,
         cached_movie: &mut Option<(u64, Option<u64>, wgpu::BindGroup)>,
+        egui_cache: &mut EguiCacheState,
+        force_ui_rebuild: bool,
         tabs: &mut Vec<AndroidTab>,
         tab_descriptors: &mut Vec<TabDescriptor>,
         active_idx: &mut usize,
@@ -2241,226 +2605,43 @@ mod runtime {
             }
         }
         let draw_started = Instant::now();
-        let ui_started = draw_started;
-        let prev_collapsed = *rail_collapsed;
-        let mut raw_input = RawInput {
-            screen_rect: Some(Rect::from_min_size(
-                Pos2::ZERO,
-                egui::vec2(
-                    cfg.width as f32 / scale_factor,
-                    cfg.height as f32 / scale_factor,
-                ),
-            )),
-            time: Some(started.elapsed().as_secs_f64()),
-            events: std::mem::take(pending_egui_events),
-            max_texture_side: Some(desc.limits.max_texture_dimension_2d as usize),
-            ..Default::default()
-        };
-        if let Some(vp) = raw_input.viewports.get_mut(&egui::ViewportId::ROOT) {
-            vp.native_pixels_per_point = Some(scale_factor);
-        }
-
-        let mut tab_action = TabBarAction::None;
-        let active_id = tabs.get(*active_idx).map(|t| t.id).unwrap_or(0);
         sync_tab_descriptors(tabs, tab_descriptors);
 
-        // Note: NO `CentralPanel` `ui.image` here — the game texture is blitted directly onto the
-        // surface via `GpuBlit` (`BlendState::REPLACE`) underneath egui's chrome & windows!
-        // Flash text input uses Kotlin's native `NativeTextFieldBar` docked directly above the
-        // soft keyboard (`GameField::sync`), never taking space at the top of the Flash viewport.
-        let mut full_output = egui_ctx.run_ui(raw_input, |ui| {
-            if let Some(tab) = tabs.get_mut(*active_idx) {
-                tab_action = tab.ui.show_mobile(
-                    egui_ctx,
-                    ui,
-                    tab_descriptors,
-                    active_id,
-                    rail_collapsed,
-                );
-            }
+        let (has_open_ui, has_staff_alert) = tabs.get(*active_idx).map_or((false, false), |t| {
+            (
+                t.ui.has_open_window() || t.bot.options.is_low_resource_mode(),
+                t.bot.anti_mod.active_alert().is_some(),
+            )
         });
+        let state_hash = compute_ui_state_hash(
+            cfg,
+            scale_factor,
+            *active_idx,
+            *rail_collapsed,
+            mobile_perf,
+            tab_descriptors,
+            has_staff_alert,
+        );
 
-        let pending_key_actions = tabs
-            .get_mut(*active_idx)
-            .map(|tab| tab.ui.take_pending_key_actions())
-            .unwrap_or_default();
-        if !pending_key_actions.is_empty() {
-            if pending_key_actions.iter().any(|a| {
-                matches!(
-                    a.phase,
-                    grimlite_bot::keys::KeyPressPhase::Down
-                        | grimlite_bot::keys::KeyPressPhase::Tap
-                )
-            }) {
-                jni_haptic_tap(app);
+        let need_egui_rebuild = match &egui_cache.cached {
+            None => true,
+            Some(cached) => {
+                force_ui_rebuild
+                    || !pending_egui_events.is_empty()
+                    || ui_due.is_some_and(|d| draw_started >= d)
+                    || cached.last_state_hash != state_hash
+                    || (has_open_ui && cached.last_built.elapsed() >= Duration::from_millis(250))
+                    || (!has_open_ui
+                        && mobile_perf.show_fps()
+                        && cached.last_built.elapsed() >= Duration::from_millis(500))
+                    || cached.last_built.elapsed() >= Duration::from_secs(1)
             }
-            if let Some(tab) = tabs.get(*active_idx)
-                && let Some(mut p) = TabPlayerGuard::try_lock(&tab.player, &tab.segments)
-            {
-                for action in pending_key_actions {
-                    grimlite_frontend::ruffle_host::dispatch_virtual_key(&mut p, action);
-                }
-                *needs_game_render = true;
-            }
-        }
+        };
 
-        *ui_due = full_output
-            .viewport_output
-            .get(&egui::ViewportId::ROOT)
-            .and_then(|vp| Instant::now().checked_add(vp.repaint_delay));
-
-        game_field.sync_egui(app, egui_ctx, &full_output.platform_output);
-        *egui_ime_active = game_field.is_egui_active();
-
-        let max_render_h = mobile_perf.render_preset().max_render_height();
-        if *rail_collapsed != prev_collapsed {
-            *cached_movie = None;
-            if let Some(active_tab) = tabs.get(*active_idx) {
-                resize_tab_viewport(
-                    active_tab,
-                    cfg.width,
-                    cfg.height,
-                    scale_factor,
-                    *rail_collapsed,
-                    max_render_h,
-                );
-            }
-            *needs_game_render = true;
-        }
-
-        let prev_active_idx = *active_idx;
-        let mut tab_switched = false;
-        match tab_action {
-            TabBarAction::NewTab => {
-                if let Some(old_tab) = tabs.get(prev_active_idx) {
-                    suspend_inactive_tab(old_tab);
-                }
-                let tab = spawn_tab(
-                    app,
-                    data_dir,
-                    mobile_perf.clone(),
-                    *next_tab_id,
-                    desc.clone(),
-                    blit.clone(),
-                    swf_url,
-                    engine_tx.clone(),
-                    cfg.width,
-                    cfg.height,
-                    scale_factor,
-                    *rail_collapsed,
-                );
-                *next_tab_id += 1;
-                tabs.push(tab);
-                *active_idx = tabs.len() - 1;
-                *needs_game_render = true;
-                tab_switched = true;
-            }
-            TabBarAction::Switch(id) => {
-                if let Some(idx) = tabs.iter().position(|t| t.id == id)
-                    && idx != prev_active_idx
-                {
-                    if let Some(old_tab) = tabs.get(prev_active_idx) {
-                        suspend_inactive_tab(old_tab);
-                    }
-                    *active_idx = idx;
-                    *needs_game_render = true;
-                    tab_switched = true;
-                }
-            }
-            TabBarAction::Close(id) if tabs.len() > 1 => {
-                if let Some(idx) = tabs.iter().position(|t| t.id == id) {
-                    let removed = tabs.remove(idx);
-                    removed.bot.stop_bot();
-                    removed.bot.auto_attack.stop(removed.bot.clone());
-                    removed.bot.maid.stop(&removed.bot);
-                    if idx < *active_idx {
-                        *active_idx -= 1;
-                    } else if idx == *active_idx {
-                        if *active_idx >= tabs.len() {
-                            *active_idx = tabs.len() - 1;
-                        }
-                        *needs_game_render = true;
-                        tab_switched = true;
-                    }
-                }
-            }
-            TabBarAction::ToggleLowResource(id) => {
-                if let Some(tab) = tabs.iter().find(|t| t.id == id) {
-                    let cur = tab.bot.options.is_low_resource_mode();
-                    tab.bot.set_low_resource_mode(!cur);
-                    if cur {
-                        *needs_game_render = true;
-                    }
-                }
-            }
-            TabBarAction::LaunchAccounts(specs) => {
-                let mut reused_active = false;
-                for spec in specs {
-                    if !reused_active
-                        && let Some(cur_tab) = tabs.get(*active_idx)
-                        && !cur_tab.bot.is_logged_in()
-                    {
-                        reused_active = true;
-                        cur_tab
-                            .bot
-                            .spawn_auto_login(spec.username, spec.password, spec.server);
-                    } else {
-                        if let Some(old_tab) = tabs.get(*active_idx) {
-                            suspend_inactive_tab(old_tab);
-                        }
-                        let tab = spawn_tab(
-                            app,
-                            data_dir,
-                            mobile_perf.clone(),
-                            *next_tab_id,
-                            desc.clone(),
-                            blit.clone(),
-                            swf_url,
-                            engine_tx.clone(),
-                            cfg.width,
-                            cfg.height,
-                            scale_factor,
-                            *rail_collapsed,
-                        );
-                        *next_tab_id += 1;
-                        tab.bot
-                            .spawn_auto_login(spec.username, spec.password, spec.server);
-                        tabs.push(tab);
-                        *active_idx = tabs.len() - 1;
-                        *needs_game_render = true;
-                        tab_switched = true;
-                    }
-                }
-            }
-            _ => {}
-        }
-
-        if tab_switched {
-            *cached_movie = None;
-            egui_ctx.memory_mut(|mem| {
-                if let Some(focused) = mem.focused() {
-                    mem.surrender_focus(focused);
-                }
-            });
-            game_field.hide(app);
-            *egui_ime_active = false;
-            ime_reset_flag.store(true, Ordering::Release);
-            if let Some(active_tab) = tabs.get(*active_idx) {
-                activate_tab(
-                    active_tab,
-                    cfg.width,
-                    cfg.height,
-                    scale_factor,
-                    *rail_collapsed,
-                    max_render_h,
-                );
-            }
-
-            // Re-run egui immediately for the newly active tab so `egui_ctx.layer_id_at(...)`
-            // drops the previous tab's flyout/window rectangles before the next touch arrives.
-            let new_active_id = tabs.get(*active_idx).map(|t| t.id).unwrap_or(0);
-            sync_tab_descriptors(tabs, tab_descriptors);
-            let mut switched_input = RawInput {
+        let (primitives, screen, textures, ui_gen) = if need_egui_rebuild {
+            let ui_started = draw_started;
+            let prev_collapsed = *rail_collapsed;
+            let mut raw_input = RawInput {
                 screen_rect: Some(Rect::from_min_size(
                     Pos2::ZERO,
                     egui::vec2(
@@ -2469,51 +2650,306 @@ mod runtime {
                     ),
                 )),
                 time: Some(started.elapsed().as_secs_f64()),
+                events: std::mem::take(pending_egui_events),
                 max_texture_side: Some(desc.limits.max_texture_dimension_2d as usize),
                 ..Default::default()
             };
-            if let Some(vp) = switched_input.viewports.get_mut(&egui::ViewportId::ROOT) {
+            if let Some(vp) = raw_input.viewports.get_mut(&egui::ViewportId::ROOT) {
                 vp.native_pixels_per_point = Some(scale_factor);
             }
-            let switched_output = egui_ctx.run_ui(switched_input, |ui| {
+
+            let mut tab_action = TabBarAction::None;
+            let active_id = tabs.get(*active_idx).map(|t| t.id).unwrap_or(0);
+
+            // Note: NO `CentralPanel` `ui.image` here — the game texture is blitted directly onto the
+            // surface via `GpuBlit` (`BlendState::REPLACE`) underneath egui's chrome & windows!
+            // Flash text input uses Kotlin's native `NativeTextFieldBar` docked directly above the
+            // soft keyboard (`GameField::sync`), never taking space at the top of the Flash viewport.
+            let mut full_output = egui_ctx.run_ui(raw_input, |ui| {
                 if let Some(tab) = tabs.get_mut(*active_idx) {
-                    let _ = tab.ui.show_mobile(
+                    tab_action = tab.ui.show_mobile(
                         egui_ctx,
                         ui,
                         tab_descriptors,
-                        new_active_id,
+                        active_id,
                         rail_collapsed,
                     );
                 }
             });
-            full_output.textures_delta.append(switched_output.textures_delta);
-            full_output.shapes = switched_output.shapes;
-            full_output.pixels_per_point = switched_output.pixels_per_point;
-            let mut prev_commands = std::mem::take(&mut full_output.platform_output.commands);
-            full_output.platform_output = switched_output.platform_output;
-            prev_commands.append(&mut full_output.platform_output.commands);
-            full_output.platform_output.commands = prev_commands;
-            full_output.viewport_output = switched_output.viewport_output;
+
+            let pending_key_actions = tabs
+                .get_mut(*active_idx)
+                .map(|tab| tab.ui.take_pending_key_actions())
+                .unwrap_or_default();
+            if !pending_key_actions.is_empty() {
+                if pending_key_actions.iter().any(|a| {
+                    matches!(
+                        a.phase,
+                        grimlite_bot::keys::KeyPressPhase::Down
+                            | grimlite_bot::keys::KeyPressPhase::Tap
+                    )
+                }) {
+                    jni_haptic_tap(app);
+                }
+                if let Some(tab) = tabs.get(*active_idx)
+                    && let Some(mut p) = TabPlayerGuard::try_lock(&tab.player, &tab.segments)
+                {
+                    for action in pending_key_actions {
+                        grimlite_frontend::ruffle_host::dispatch_virtual_key(&mut p, action);
+                    }
+                    *needs_game_render = true;
+                }
+            }
+
             *ui_due = full_output
                 .viewport_output
                 .get(&egui::ViewportId::ROOT)
                 .and_then(|vp| Instant::now().checked_add(vp.repaint_delay));
-        }
 
-        for cmd in &full_output.platform_output.commands {
-            match cmd {
-                egui::OutputCommand::OpenUrl(open_url) => jni_open_url(app, &open_url.url),
-                egui::OutputCommand::CopyText(text) => jni_copy_text(app, text),
-                egui::OutputCommand::CopyImage(_) => {}
+            game_field.sync_egui(app, egui_ctx, &full_output.platform_output);
+            *egui_ime_active = game_field.is_egui_active();
+
+            let max_render_h = mobile_perf.render_preset().max_render_height();
+            if *rail_collapsed != prev_collapsed {
+                *cached_movie = None;
+                if let Some(active_tab) = tabs.get(*active_idx) {
+                    resize_tab_viewport(
+                        active_tab,
+                        cfg.width,
+                        cfg.height,
+                        scale_factor,
+                        *rail_collapsed,
+                        max_render_h,
+                    );
+                }
+                *needs_game_render = true;
             }
-        }
 
-        let clipped = egui_ctx.tessellate(full_output.shapes, full_output.pixels_per_point);
-        let ui_dur = ui_started.elapsed();
-        perf.record_ui(ui_dur);
-        let screen = egui_wgpu::ScreenDescriptor {
-            size_in_pixels: [cfg.width, cfg.height],
-            pixels_per_point: scale_factor,
+            let prev_active_idx = *active_idx;
+            let mut tab_switched = false;
+            match tab_action {
+                TabBarAction::NewTab => {
+                    if let Some(old_tab) = tabs.get(prev_active_idx) {
+                        suspend_inactive_tab(old_tab);
+                    }
+                    let tab = spawn_tab(
+                        app,
+                        data_dir,
+                        mobile_perf.clone(),
+                        *next_tab_id,
+                        desc.clone(),
+                        blit.clone(),
+                        use_software_cpu,
+                        swf_url,
+                        engine_tx.clone(),
+                        cfg.width,
+                        cfg.height,
+                        scale_factor,
+                        *rail_collapsed,
+                    );
+                    *next_tab_id += 1;
+                    tabs.push(tab);
+                    *active_idx = tabs.len() - 1;
+                    *needs_game_render = true;
+                    tab_switched = true;
+                }
+                TabBarAction::Switch(id) => {
+                    if let Some(idx) = tabs.iter().position(|t| t.id == id)
+                        && idx != prev_active_idx
+                    {
+                        if let Some(old_tab) = tabs.get(prev_active_idx) {
+                            suspend_inactive_tab(old_tab);
+                        }
+                        *active_idx = idx;
+                        *needs_game_render = true;
+                        tab_switched = true;
+                    }
+                }
+                TabBarAction::Close(id) if tabs.len() > 1 => {
+                    if let Some(idx) = tabs.iter().position(|t| t.id == id) {
+                        let removed = tabs.remove(idx);
+                        removed.bot.stop_bot();
+                        removed.bot.auto_attack.stop(removed.bot.clone());
+                        removed.bot.maid.stop(&removed.bot);
+                        if idx < *active_idx {
+                            *active_idx -= 1;
+                        } else if idx == *active_idx {
+                            if *active_idx >= tabs.len() {
+                                *active_idx = tabs.len() - 1;
+                            }
+                            *needs_game_render = true;
+                            tab_switched = true;
+                        }
+                    }
+                }
+                TabBarAction::ToggleLowResource(id) => {
+                    if let Some(tab) = tabs.iter().find(|t| t.id == id) {
+                        let cur = tab.bot.options.is_low_resource_mode();
+                        tab.bot.set_low_resource_mode(!cur);
+                        if cur {
+                            *needs_game_render = true;
+                        }
+                    }
+                }
+                TabBarAction::LaunchAccounts(specs) => {
+                    let mut reused_active = false;
+                    for spec in specs {
+                        if !reused_active
+                            && let Some(cur_tab) = tabs.get(*active_idx)
+                            && !cur_tab.bot.is_logged_in()
+                        {
+                            reused_active = true;
+                            cur_tab
+                                .bot
+                                .spawn_auto_login(spec.username, spec.password, spec.server);
+                        } else {
+                            if let Some(old_tab) = tabs.get(*active_idx) {
+                                suspend_inactive_tab(old_tab);
+                            }
+                            let tab = spawn_tab(
+                                app,
+                                data_dir,
+                                mobile_perf.clone(),
+                                *next_tab_id,
+                                desc.clone(),
+                                blit.clone(),
+                                use_software_cpu,
+                                swf_url,
+                                engine_tx.clone(),
+                                cfg.width,
+                                cfg.height,
+                                scale_factor,
+                                *rail_collapsed,
+                            );
+                            *next_tab_id += 1;
+                            tab.bot
+                                .spawn_auto_login(spec.username, spec.password, spec.server);
+                            tabs.push(tab);
+                            *active_idx = tabs.len() - 1;
+                            *needs_game_render = true;
+                            tab_switched = true;
+                        }
+                    }
+                }
+                _ => {}
+            }
+
+            if tab_switched {
+                *cached_movie = None;
+                egui_ctx.memory_mut(|mem| {
+                    if let Some(focused) = mem.focused() {
+                        mem.surrender_focus(focused);
+                    }
+                });
+                game_field.hide(app);
+                *egui_ime_active = false;
+                ime_reset_flag.store(true, Ordering::Release);
+                if let Some(active_tab) = tabs.get(*active_idx) {
+                    activate_tab(
+                        active_tab,
+                        cfg.width,
+                        cfg.height,
+                        scale_factor,
+                        *rail_collapsed,
+                        max_render_h,
+                    );
+                }
+
+                // Re-run egui immediately for the newly active tab so `egui_ctx.layer_id_at(...)`
+                // drops the previous tab's flyout/window rectangles before the next touch arrives.
+                let new_active_id = tabs.get(*active_idx).map(|t| t.id).unwrap_or(0);
+                sync_tab_descriptors(tabs, tab_descriptors);
+                let mut switched_input = RawInput {
+                    screen_rect: Some(Rect::from_min_size(
+                        Pos2::ZERO,
+                        egui::vec2(
+                            cfg.width as f32 / scale_factor,
+                            cfg.height as f32 / scale_factor,
+                        ),
+                    )),
+                    time: Some(started.elapsed().as_secs_f64()),
+                    max_texture_side: Some(desc.limits.max_texture_dimension_2d as usize),
+                    ..Default::default()
+                };
+                if let Some(vp) = switched_input.viewports.get_mut(&egui::ViewportId::ROOT) {
+                    vp.native_pixels_per_point = Some(scale_factor);
+                }
+                let switched_output = egui_ctx.run_ui(switched_input, |ui| {
+                    if let Some(tab) = tabs.get_mut(*active_idx) {
+                        let _ = tab.ui.show_mobile(
+                            egui_ctx,
+                            ui,
+                            tab_descriptors,
+                            new_active_id,
+                            rail_collapsed,
+                        );
+                    }
+                });
+                full_output
+                    .textures_delta
+                    .append(switched_output.textures_delta);
+                full_output.shapes = switched_output.shapes;
+                full_output.pixels_per_point = switched_output.pixels_per_point;
+                let mut prev_commands = std::mem::take(&mut full_output.platform_output.commands);
+                full_output.platform_output = switched_output.platform_output;
+                prev_commands.append(&mut full_output.platform_output.commands);
+                full_output.platform_output.commands = prev_commands;
+                full_output.viewport_output = switched_output.viewport_output;
+                *ui_due = full_output
+                    .viewport_output
+                    .get(&egui::ViewportId::ROOT)
+                    .and_then(|vp| Instant::now().checked_add(vp.repaint_delay));
+            }
+
+            for cmd in &full_output.platform_output.commands {
+                match cmd {
+                    egui::OutputCommand::OpenUrl(open_url) => jni_open_url(app, &open_url.url),
+                    egui::OutputCommand::CopyText(text) => jni_copy_text(app, text),
+                    egui::OutputCommand::CopyImage(_) => {}
+                }
+            }
+
+            let clipped = Arc::new(
+                egui_ctx.tessellate(full_output.shapes, full_output.pixels_per_point),
+            );
+            let ui_dur = ui_started.elapsed();
+            perf.record_ui(ui_dur);
+            let screen = egui_wgpu::ScreenDescriptor {
+                size_in_pixels: [cfg.width, cfg.height],
+                pixels_per_point: scale_factor,
+            };
+            let ui_gen = egui_cache.next_gen;
+            egui_cache.next_gen = egui_cache.next_gen.wrapping_add(1).max(1);
+            let post_hash = compute_ui_state_hash(
+                cfg,
+                scale_factor,
+                *active_idx,
+                *rail_collapsed,
+                mobile_perf,
+                tab_descriptors,
+                tabs.get(*active_idx)
+                    .is_some_and(|t| t.bot.anti_mod.active_alert().is_some()),
+            );
+            egui_cache.cached = Some(CachedEguiFrame {
+                primitives: Arc::clone(&clipped),
+                size_in_pixels: [cfg.width, cfg.height],
+                pixels_per_point: scale_factor,
+                generation: ui_gen,
+                last_built: Instant::now(),
+                last_state_hash: post_hash,
+            });
+            (clipped, screen, full_output.textures_delta, ui_gen)
+        } else {
+            let cached = egui_cache.cached.as_ref().expect("cached egui frame");
+            (
+                Arc::clone(&cached.primitives),
+                egui_wgpu::ScreenDescriptor {
+                    size_in_pixels: cached.size_in_pixels,
+                    pixels_per_point: cached.pixels_per_point,
+                },
+                egui::TexturesDelta::default(),
+                cached.generation,
+            )
         };
 
         let movie = if let Some(tab) = tabs.get_mut(*active_idx)
@@ -2541,15 +2977,19 @@ mod runtime {
             blit_pipeline: blit_pipeline.clone(),
             movie,
             size: (cfg.width, cfg.height),
-            primitives: clipped,
+            primitives,
             screen,
-            textures: full_output.textures_delta,
+            textures,
+            ui_gen,
+            uploaded_ui_gen: Arc::clone(&egui_cache.uploaded_gen),
             surface_lost: surface_lost.clone(),
             pending: PendingPaint::new(pending_paints),
             stats: async_stats.clone(),
             started: draw_started,
         };
-        if let Some(tab) = tabs.get_mut(*active_idx)
+        if !use_software_cpu
+            && ruffle_render_wgpu::render_thread::enabled()
+            && let Some(tab) = tabs.get_mut(*active_idx)
             && let Some(mut p) = TabPlayerGuard::try_lock(&tab.player, &tab.segments)
         {
             ruffle_render_wgpu::render_thread::run_after_picture::<GpuTextureTarget>(
@@ -2603,6 +3043,11 @@ mod runtime {
         let mut surface_configured = false;
         let mut retry_configure = Instant::now();
         let mut cached_movie: Option<(u64, Option<u64>, wgpu::BindGroup)> = None;
+        let mut egui_cache = EguiCacheState::new();
+        let mut use_software_cpu = false;
+        let mut vk_trial_active = false;
+        let mut pipeline_cache_dirty = false;
+        let mut presented_frames: u64 = 0;
 
         let mut tabs: Vec<AndroidTab> = Vec::new();
         let mut tab_descriptors: Vec<TabDescriptor> = Vec::new();
@@ -2628,10 +3073,13 @@ mod runtime {
             }),
         );
         let mut last_render_preset: MobileRenderPreset = mobile_perf.render_preset();
+        let mut last_vector_quality: MobileVectorQuality = mobile_perf.vector_quality();
         let mut last_interpolation = mobile_perf.frame_interpolation();
         ruffle_core::frame_interpolation::set_enabled(last_interpolation);
+        let mut adpf_session = crate::adpf::AdpfSession::for_current_thread(33_333_333);
 
         let mut last_tick = Instant::now();
+        let mut last_tick_took = Duration::ZERO;
         let mut next_tick = last_tick;
         let mut next_interp_draw: Option<Instant> = None;
         let mut last_draw = Instant::now() - Duration::from_secs(1);
@@ -2673,6 +3121,10 @@ mod runtime {
             surface_configured: &mut bool,
             retry_configure: &mut Instant,
             cached_movie: &mut Option<(u64, Option<u64>, wgpu::BindGroup)>,
+            egui_cache: &mut EguiCacheState,
+            use_software_cpu: &mut bool,
+            vk_trial_active: &mut bool,
+            pipeline_cache_dirty: &mut bool,
             tabs: &mut Vec<AndroidTab>,
             active_idx: &mut usize,
             next_tab_id: &mut u64,
@@ -2689,6 +3141,12 @@ mod runtime {
             match msg {
                 EngineMsg::Destroy => {
                     wait_for_paints(pending_paints);
+                    if *pipeline_cache_dirty
+                        && let Some(desc) = descriptors.as_ref()
+                    {
+                        desc.save_pipeline_cache();
+                        *pipeline_cache_dirty = false;
+                    }
                     return true;
                 }
                 EngineMsg::Paused(p) => {
@@ -2700,6 +3158,12 @@ mod runtime {
                             {
                                 pl.audio_mut().pause();
                             }
+                        }
+                        if *pipeline_cache_dirty
+                            && let Some(desc) = descriptors.as_ref()
+                        {
+                            desc.save_pipeline_cache();
+                            *pipeline_cache_dirty = false;
                         }
                         *pending_game_move = None;
                         game_field.hide(app);
@@ -2761,10 +3225,18 @@ mod runtime {
                                 *needs_game_render = true;
                                 *ui_dirty = true;
                             }
-                        } else if let Some((desc, gpu_blit, pipe, surf, cfg, backend_name)) =
-                            create_mobile_gpu(&native_win, mobile_perf.graphics_api())
+                        } else if let Some(gpu_init) =
+                            create_mobile_gpu(&native_win, mobile_perf.graphics_api(), data_dir)
                         {
-                            mobile_perf.set_active_backend(backend_name);
+                            let desc = gpu_init.descriptors;
+                            let gpu_blit = gpu_init.blit;
+                            let pipe = gpu_init.blit_pipeline;
+                            let surf = gpu_init.surface;
+                            let cfg = gpu_init.surface_config;
+                            *use_software_cpu = gpu_init.use_software_cpu;
+                            *vk_trial_active = gpu_init.vk_trial_active;
+                            *pipeline_cache_dirty = desc.pipeline_cache.is_some();
+                            mobile_perf.set_active_backend(gpu_init.backend_name);
                             let renderer = egui_wgpu::Renderer::new(
                                 &desc.device,
                                 cfg.format,
@@ -2775,6 +3247,7 @@ mod runtime {
                                     predictable_texture_filtering: false,
                                 },
                             );
+                            egui_cache.reset_for_new_renderer();
                             if tabs.is_empty() {
                                 let tab = spawn_tab(
                                     app,
@@ -2783,6 +3256,7 @@ mod runtime {
                                     *next_tab_id,
                                     desc.clone(),
                                     gpu_blit.clone(),
+                                    *use_software_cpu,
                                     swf_url,
                                     engine_tx.clone(),
                                     w,
@@ -3195,6 +3669,10 @@ mod runtime {
                     &mut surface_configured,
                     &mut retry_configure,
                     &mut cached_movie,
+                    &mut egui_cache,
+                    &mut use_software_cpu,
+                    &mut vk_trial_active,
+                    &mut pipeline_cache_dirty,
                     &mut tabs,
                     &mut active_idx,
                     &mut next_tab_id,
@@ -3263,6 +3741,21 @@ mod runtime {
                         max_h
                     );
                 }
+            }
+
+            // Apply live Vector Quality changes immediately across all tabs.
+            let current_quality = mobile_perf.vector_quality();
+            if current_quality != last_vector_quality {
+                last_vector_quality = current_quality;
+                let stage_q = stage_quality_for_mobile(current_quality);
+                for tab in tabs.iter() {
+                    if let Some(mut p) = TabPlayerGuard::try_lock(&tab.player, &tab.segments) {
+                        p.set_quality(stage_q);
+                    }
+                }
+                needs_game_render = true;
+                ui_dirty = true;
+                log::info!("Vector quality switched to {:?}", current_quality);
             }
 
             // Periodic 10s GPU poll (releases finished command buffers even when idle/background)
@@ -3368,6 +3861,7 @@ mod runtime {
                                     Duration::from_secs_f64(1.0 / p.frame_rate().max(1.0));
                                 if ran_frames > 0 {
                                     let tick_took = tick_started.elapsed();
+                                    last_tick_took = tick_took;
                                     perf.record_frames(ran_frames, tick_took, frame_dur);
                                     pacing.record_frame(tick_took.as_secs_f64() * 1000.0);
                                 }
@@ -3543,6 +4037,7 @@ mod runtime {
                     )
                 {
                     let active_before = active_idx;
+                    let force_ui_rebuild = ui_dirty;
                     ui_dirty = false;
                     last_draw = Instant::now();
                     let handoff_started = last_draw;
@@ -3558,6 +4053,7 @@ mod runtime {
                         desc,
                         gpu_blit,
                         pipe,
+                        use_software_cpu,
                         surf,
                         cfg,
                         renderer,
@@ -3566,6 +4062,8 @@ mod runtime {
                         &mut surface_configured,
                         &mut retry_configure,
                         &mut cached_movie,
+                        &mut egui_cache,
+                        force_ui_rebuild,
                         &mut tabs,
                         &mut tab_descriptors,
                         &mut active_idx,
@@ -3580,9 +4078,34 @@ mod runtime {
                         &mut perf,
                         &async_stats,
                     );
+                    presented_frames = presented_frames.saturating_add(1);
+                    if vk_trial_active && presented_frames >= VK_TRIAL_HEALTHY_FRAMES {
+                        vk_trial_active = false;
+                        let _ = std::fs::remove_file(data_dir.join("vk_trial.flag"));
+                        log::info!(
+                            "Vulkan boot trial succeeded ({VK_TRIAL_HEALTHY_FRAMES} healthy frames)"
+                        );
+                    }
+                    if pipeline_cache_dirty && presented_frames == PIPELINE_CACHE_SAVE_AFTER_FRAMES
+                    {
+                        desc.save_pipeline_cache();
+                    }
                     if let Some(pic_dur) = rendered_picture_dur {
                         let cost = pic_dur + handoff_started.elapsed();
                         smooth_draw_cost = (smooth_draw_cost * 3 + cost) / 4;
+                        if let Some(ref mut adpf) = adpf_session {
+                            let target_ns = if can_interpolate {
+                                16_666_666
+                            } else {
+                                active_info.map_or(33_333_333, |(_, _, fps, _, _, _)| {
+                                    (1_000_000_000.0 / fps.clamp(20.0, 60.0)) as i64
+                                })
+                            };
+                            adpf.update_target_ns(target_ns);
+                            adpf.report_actual_work_ns(
+                                (last_tick_took + cost).as_nanos().min(i64::MAX as u128) as i64,
+                            );
+                        }
                     }
                     if active_idx != active_before {
                         pending_game_move = None;
@@ -3689,6 +4212,10 @@ mod runtime {
                             &mut surface_configured,
                             &mut retry_configure,
                             &mut cached_movie,
+                            &mut egui_cache,
+                            &mut use_software_cpu,
+                            &mut vk_trial_active,
+                            &mut pipeline_cache_dirty,
                             &mut tabs,
                             &mut active_idx,
                             &mut next_tab_id,
@@ -3728,6 +4255,10 @@ mod runtime {
                                 &mut surface_configured,
                                 &mut retry_configure,
                                 &mut cached_movie,
+                                &mut egui_cache,
+                                &mut use_software_cpu,
+                                &mut vk_trial_active,
+                                &mut pipeline_cache_dirty,
                                 &mut tabs,
                                 &mut active_idx,
                                 &mut next_tab_id,
@@ -3789,6 +4320,7 @@ mod runtime {
                     )
                 {
                     let active_before = active_idx;
+                    let force_ui_rebuild = ui_dirty;
                     ui_dirty = false;
                     last_draw = now;
                     draw_screen(
@@ -3803,6 +4335,7 @@ mod runtime {
                         desc,
                         gpu_blit,
                         pipe,
+                        use_software_cpu,
                         surf,
                         cfg,
                         renderer,
@@ -3811,6 +4344,8 @@ mod runtime {
                         &mut surface_configured,
                         &mut retry_configure,
                         &mut cached_movie,
+                        &mut egui_cache,
+                        force_ui_rebuild,
                         &mut tabs,
                         &mut tab_descriptors,
                         &mut active_idx,

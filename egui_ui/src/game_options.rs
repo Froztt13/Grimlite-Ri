@@ -1,7 +1,10 @@
 //! Standalone Game Options window.
 
 use crate::bot_managers::FileDialogFn;
-use crate::{MobileGraphicsApi, MobilePerfState, MobileRenderPreset, show_detached_window_sized, theme};
+use crate::{
+    MobileGraphicsApi, MobilePerfState, MobileRenderPreset, MobileVectorQuality,
+    show_detached_window_sized, theme,
+};
 use egui::{Context, RichText, ScrollArea, Slider};
 use grimlite_bot::Bot;
 use grimlite_bot::host::FlashArg;
@@ -239,8 +242,19 @@ impl GameOptionsWindow {
                                         |ui| {
                                             if ui
                                                 .selectable_label(
+                                                    saved_api == MobileGraphicsApi::SoftwareCpu,
+                                                    "CPU 2D",
+                                                )
+                                                .clicked()
+                                            {
+                                                perf.set_graphics_api(
+                                                    MobileGraphicsApi::SoftwareCpu,
+                                                );
+                                            }
+                                            if ui
+                                                .selectable_label(
                                                     saved_api == MobileGraphicsApi::Gl,
-                                                    "OpenGL ES",
+                                                    "GLES",
                                                 )
                                                 .clicked()
                                             {
@@ -270,6 +284,9 @@ impl GameOptionsWindow {
                                 let needs_restart = match saved_api {
                                     MobileGraphicsApi::Vulkan => active_backend != "vulkan",
                                     MobileGraphicsApi::Gl => active_backend != "gl",
+                                    MobileGraphicsApi::SoftwareCpu => {
+                                        !active_backend.starts_with("cpu")
+                                    }
                                     MobileGraphicsApi::Auto => false,
                                 };
                                 let backend_note = if active_backend.is_empty() {
@@ -326,6 +343,46 @@ impl GameOptionsWindow {
                                                 .clicked()
                                             {
                                                 perf.set_render_preset(MobileRenderPreset::Native);
+                                            }
+                                        },
+                                    );
+                                });
+
+                                ui.add_space(3.0);
+                                let vq = perf.vector_quality();
+                                ui.horizontal(|ui| {
+                                    ui.label("Vector Quality");
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if ui
+                                                .selectable_label(
+                                                    vq == MobileVectorQuality::Low,
+                                                    "Low",
+                                                )
+                                                .clicked()
+                                            {
+                                                perf.set_vector_quality(MobileVectorQuality::Low);
+                                            }
+                                            if ui
+                                                .selectable_label(
+                                                    vq == MobileVectorQuality::Medium,
+                                                    "Medium",
+                                                )
+                                                .clicked()
+                                            {
+                                                perf.set_vector_quality(
+                                                    MobileVectorQuality::Medium,
+                                                );
+                                            }
+                                            if ui
+                                                .selectable_label(
+                                                    vq == MobileVectorQuality::High,
+                                                    "High",
+                                                )
+                                                .clicked()
+                                            {
+                                                perf.set_vector_quality(MobileVectorQuality::High);
                                             }
                                         },
                                     );

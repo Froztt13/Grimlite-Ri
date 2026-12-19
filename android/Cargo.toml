@@ -19,6 +19,7 @@ rayon = { workspace = true }
 serde_json = { workspace = true }
 ruffle_core = { path = "../ruffle/core", features = ["audio", "mp3", "aac", "nellymoser", "lzma", "jpegxr", "default_compatibility_rules", "default_font"] }
 ruffle_render = { path = "../ruffle/render" }
+ruffle_render_software = { path = "../ruffle/render/software" }
 ruffle_render_wgpu = { path = "../ruffle/render/wgpu" }
 ruffle_frontend_utils = { path = "../ruffle/frontend-utils", default-features = false, features = ["navigator", "fs"] }
 reqwest = { workspace = true, features = ["rustls-no-provider"] }
@@ -31,6 +32,7 @@ egui-wgpu = { workspace = true }
 futures = { workspace = true }
 android-activity = { version = "0.6.1", features = ["game-activity"] }
 ndk = { version = "0.9", features = ["audio", "api-level-26"] }
+libc = "0.2"
 android_logger = "0.15.1"
 async-task = "4.7.1"
 log = "0.4"

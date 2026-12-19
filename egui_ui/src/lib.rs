@@ -32,6 +32,7 @@ pub enum MobileGraphicsApi {
     Auto = 0,
     Vulkan = 1,
     Gl = 2,
+    SoftwareCpu = 3,
 }
 
 impl MobileGraphicsApi {
@@ -39,6 +40,7 @@ impl MobileGraphicsApi {
         match v {
             1 => Self::Vulkan,
             2 => Self::Gl,
+            3 => Self::SoftwareCpu,
             _ => Self::Auto,
         }
     }
@@ -47,6 +49,7 @@ impl MobileGraphicsApi {
         match s.trim().to_ascii_lowercase().as_str() {
             "vulkan" | "vk" => Self::Vulkan,
             "gl" | "gles" | "opengl" => Self::Gl,
+            "cpu" | "software" | "vello" => Self::SoftwareCpu,
             _ => Self::Auto,
         }
     }
@@ -56,6 +59,42 @@ impl MobileGraphicsApi {
             Self::Auto => "auto",
             Self::Vulkan => "vulkan",
             Self::Gl => "gl",
+            Self::SoftwareCpu => "cpu",
+        }
+    }
+}
+
+/// Flash vector edge-smoothing / tessellation quality preset on Android (`vector_quality.txt`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum MobileVectorQuality {
+    High = 0,
+    Medium = 1,
+    Low = 2,
+}
+
+impl MobileVectorQuality {
+    pub fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Self::Medium,
+            2 => Self::Low,
+            _ => Self::High,
+        }
+    }
+
+    pub fn from_str_tag(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "medium" | "med" => Self::Medium,
+            "low" => Self::Low,
+            _ => Self::High,
+        }
+    }
+
+    pub fn as_str_tag(self) -> &'static str {
+        match self {
+            Self::High => "high",
+            Self::Medium => "medium",
+            Self::Low => "low",
         }
     }
 }
@@ -173,6 +212,7 @@ pub struct MobilePerfState {
     active_backend: std::sync::Mutex<String>,
     graphics_api: std::sync::atomic::AtomicU8,
     render_preset: std::sync::atomic::AtomicU8,
+    vector_quality: std::sync::atomic::AtomicU8,
     frame_interpolation: std::sync::atomic::AtomicBool,
     show_fps: std::sync::atomic::AtomicBool,
     rendered_fps_x10: std::sync::atomic::AtomicU32,
@@ -191,7 +231,10 @@ impl MobilePerfState {
             .unwrap_or(MobileGraphicsApi::Auto);
         let render_preset = std::fs::read_to_string(data_dir.join("render_preset.txt"))
             .map(|s| MobileRenderPreset::from_str_tag(&s))
-            .unwrap_or(MobileRenderPreset::Native);
+            .unwrap_or(MobileRenderPreset::Balanced660p);
+        let vector_quality = std::fs::read_to_string(data_dir.join("vector_quality.txt"))
+            .map(|s| MobileVectorQuality::from_str_tag(&s))
+            .unwrap_or(MobileVectorQuality::High);
         let frame_interpolation = std::fs::read_to_string(data_dir.join("interpolation.txt"))
             .map(|s| !matches!(s.trim().to_ascii_lowercase().as_str(), "off" | "0" | "false"))
             .unwrap_or(true);
@@ -204,6 +247,7 @@ impl MobilePerfState {
             active_backend: std::sync::Mutex::new(String::new()),
             graphics_api: std::sync::atomic::AtomicU8::new(graphics_api as u8),
             render_preset: std::sync::atomic::AtomicU8::new(render_preset as u8),
+            vector_quality: std::sync::atomic::AtomicU8::new(vector_quality as u8),
             frame_interpolation: std::sync::atomic::AtomicBool::new(frame_interpolation),
             show_fps: std::sync::atomic::AtomicBool::new(show_fps),
             rendered_fps_x10: std::sync::atomic::AtomicU32::new(0),
@@ -261,6 +305,22 @@ impl MobilePerfState {
         let _ = std::fs::write(
             self.data_dir.join("render_preset.txt"),
             format!("{}\n", preset.as_str_tag()),
+        );
+    }
+
+    pub fn vector_quality(&self) -> MobileVectorQuality {
+        MobileVectorQuality::from_u8(
+            self.vector_quality
+                .load(std::sync::atomic::Ordering::Relaxed),
+        )
+    }
+
+    pub fn set_vector_quality(&self, quality: MobileVectorQuality) {
+        self.vector_quality
+            .store(quality as u8, std::sync::atomic::Ordering::Relaxed);
+        let _ = std::fs::write(
+            self.data_dir.join("vector_quality.txt"),
+            format!("{}\n", quality.as_str_tag()),
         );
     }
 
