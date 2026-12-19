@@ -81,8 +81,11 @@ jobs:
           if [ -z "$VERSION" ]; then
             VERSION="v$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)"
           fi
-          mkdir -p dist/macos_stage dist/macos_headless_stage
+          mkdir -p dist/macos_stage/licenses dist/macos_headless_stage/licenses
           cp -R "target/release/bundle/Grimlite Ri.app" "dist/macos_stage/"
+          cp LICENSE THIRD-PARTY-NOTICES.md "dist/macos_stage/"
+          cp ruffle/LICENSE.md "dist/macos_stage/licenses/RUFFLE-LICENSE.md"
+          cp app/assets/OpenH264-license.txt "dist/macos_stage/licenses/OpenH264-license.txt"
           if [ -d "bots" ]; then
             cp -R "bots" "dist/macos_stage/bots"
             find "dist/macos_stage/bots" -name '.DS_Store' -delete
@@ -91,6 +94,8 @@ jobs:
             "dist/macos_stage" \
             "dist/grimlite-ri-${VERSION}-macos-arm64.zip"
           cp -R "target/release/bundle/Grimlite Ri Headless.app" "dist/macos_headless_stage/"
+          cp LICENSE THIRD-PARTY-NOTICES.md "dist/macos_headless_stage/"
+          cp ruffle/LICENSE.md "dist/macos_headless_stage/licenses/RUFFLE-LICENSE.md"
           ditto -c -k --sequesterRsrc \
             "dist/macos_headless_stage" \
             "dist/grimlite-headless-${VERSION}-macos-arm64.zip"
@@ -139,14 +144,21 @@ jobs:
             $match = Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
             $version = "v$($match.Matches.Groups[1].Value)"
           }
-          New-Item -ItemType Directory -Force -Path dist/win_stage | Out-Null
+          New-Item -ItemType Directory -Force -Path dist/win_stage/licenses, dist/win_headless_stage/licenses | Out-Null
           Copy-Item "target/release/grimlite-ri.exe" "dist/win_stage/"
+          Copy-Item "LICENSE", "THIRD-PARTY-NOTICES.md" "dist/win_stage/"
+          Copy-Item "ruffle/LICENSE.md" "dist/win_stage/licenses/RUFFLE-LICENSE.md"
+          Copy-Item "app/assets/OpenH264-license.txt" "dist/win_stage/licenses/OpenH264-license.txt"
           if (Test-Path "bots") {
             Copy-Item "bots" "dist/win_stage/bots" -Recurse
             Get-ChildItem "dist/win_stage/bots" -Filter ".DS_Store" -Recurse -Force | Remove-Item -Force -ErrorAction SilentlyContinue
           }
           Compress-Archive -Path "dist/win_stage/*" -DestinationPath "dist/grimlite-ri-$version-windows-x64.zip" -Force
-          Compress-Archive -Path "target/release/grimlite-headless.exe" -DestinationPath "dist/grimlite-headless-$version-windows-x64.zip" -Force
+
+          Copy-Item "target/release/grimlite-headless.exe" "dist/win_headless_stage/"
+          Copy-Item "LICENSE", "THIRD-PARTY-NOTICES.md" "dist/win_headless_stage/"
+          Copy-Item "ruffle/LICENSE.md" "dist/win_headless_stage/licenses/RUFFLE-LICENSE.md"
+          Compress-Archive -Path "dist/win_headless_stage/*" -DestinationPath "dist/grimlite-headless-$version-windows-x64.zip" -Force
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4

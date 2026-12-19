@@ -60,6 +60,14 @@ if [[ -f "$ICNS_SRC" ]]; then
     cp "$ICNS_SRC" "$RESOURCES_DIR/GrimliteRi.icns"
 fi
 
+# Bundle license & third-party notices inside Contents/Resources/licenses
+mkdir -p "$RESOURCES_DIR/licenses"
+cp "$ROOT_DIR/LICENSE" "$RESOURCES_DIR/licenses/LICENSE"
+cp "$ROOT_DIR/THIRD-PARTY-NOTICES.md" "$RESOURCES_DIR/licenses/THIRD-PARTY-NOTICES.md"
+if [[ -f "$ROOT_DIR/ruffle/LICENSE.md" ]]; then
+    cp "$ROOT_DIR/ruffle/LICENSE.md" "$RESOURCES_DIR/licenses/RUFFLE-LICENSE.md"
+fi
+
 # Ad-hoc sign so macOS / Apple Silicon launches cleanly
 ENTITLEMENTS="$ROOT_DIR/app/assets/macOSEntitlements.plist"
 if command -v codesign >/dev/null 2>&1; then

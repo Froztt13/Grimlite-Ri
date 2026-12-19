@@ -88,6 +88,26 @@ android {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
     }
+
+    sourceSets {
+        getByName("main") {
+            assets.srcDir(layout.buildDirectory.dir("generated/licenseAssets"))
+        }
+    }
+}
+
+val syncLicenseAssets by tasks.registering(Copy::class) {
+    val repoRoot = rootProject.projectDir.parentFile
+    into(layout.buildDirectory.dir("generated/licenseAssets/licenses"))
+    from(repoRoot.resolve("LICENSE"))
+    from(repoRoot.resolve("THIRD-PARTY-NOTICES.md"))
+    from(repoRoot.resolve("ruffle/LICENSE.md")) {
+        rename { "RUFFLE-LICENSE.md" }
+    }
+}
+
+tasks.named("preBuild") {
+    dependsOn(syncLicenseAssets)
 }
 
 kotlin {
