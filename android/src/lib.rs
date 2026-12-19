@@ -14,8 +14,6 @@
 //!   eviction so mobile GPUs never thrash system swap RAM.
 
 #[cfg(target_os = "android")]
-mod adpf;
-#[cfg(target_os = "android")]
 mod audio;
 
 #[cfg(target_os = "android")]
@@ -48,7 +46,6 @@ mod runtime {
     use ruffle_frontend_utils::backends::navigator::{
         ExternalNavigatorBackend, FutureSpawner, NavigatorInterface,
     };
-    use ruffle_render_wgpu::target::RenderTarget as _;
     use ruffle_frontend_utils::backends::storage::DiskStorageBackend;
     use ruffle_frontend_utils::content::{ContentDescriptor, PlayingContent};
     use ruffle_render::backend::ViewportDimensions;
@@ -152,6 +149,7 @@ mod runtime {
         draw_max_us: AtomicU64,
         acquire_us: AtomicU64,
         present_us: AtomicU64,
+        last_total_us: AtomicU64,
     }
 
     impl AsyncPaintStats {
@@ -162,6 +160,7 @@ mod runtime {
                 draw_max_us: AtomicU64::new(0),
                 acquire_us: AtomicU64::new(0),
                 present_us: AtomicU64::new(0),
+                last_total_us: AtomicU64::new(0),
             }
         }
 
@@ -174,6 +173,12 @@ mod runtime {
                 .fetch_add(acquire.as_micros() as u64, Ordering::Relaxed);
             self.present_us
                 .fetch_add(present.as_micros() as u64, Ordering::Relaxed);
+            self.last_total_us.store(us, Ordering::Relaxed);
+        }
+
+        fn take_last_ms(&self) -> Option<f64> {
+            let us = self.last_total_us.swap(0, Ordering::Relaxed);
+            (us > 0).then(|| us as f64 / 1000.0)
         }
 
         fn take(&self) -> (u64, u64, u64, u64, u64) {
@@ -2082,11 +2087,9 @@ mod runtime {
     /// Configures Ruffle's backend-specific threading switches right after GPU selection and
     /// before any `WgpuRenderBackend` / `ThreadedBackend` is instantiated.
     fn configure_backend_switches(backend: wgpu::Backend, use_software_cpu: bool) {
-        let single_thread_gl = backend == wgpu::Backend::Gl || use_software_cpu;
-        if single_thread_gl {
+        if use_software_cpu {
             for (var, val) in [
                 ("RUFFLE_RENDER_THREAD", "0"),
-                ("RUFFLE_SHAPE_UPLOADS", "0"),
                 ("RUFFLE_GL_WARM_UP", "0"),
             ] {
                 if std::env::var_os(var).is_none() {
@@ -2094,7 +2097,7 @@ mod runtime {
                 }
             }
             log::info!(
-                "Backend {:?} (cpu_2d={use_software_cpu}): keeping Ruffle draw/uploads single-threaded (zero EGL context thrashing)",
+                "Backend {:?} (cpu_2d=true): disabling wgpu render thread (vello_cpu uses its own raster pool)",
                 backend
             );
         } else {
@@ -2429,13 +2432,6 @@ mod runtime {
     }
 
     /// Swapchain texture acquired ahead of `p.render()` for zero-blit direct-to-swapchain drawing.
-    struct DirectSwapchainFrame {
-        texture: wgpu::SurfaceTexture,
-        view: wgpu::TextureView,
-        consumed: Arc<AtomicBool>,
-        acquire_dur: Duration,
-    }
-
     struct Paint {
         descriptors: Arc<Descriptors>,
         surface: Arc<wgpu::Surface<'static>>,
@@ -2443,7 +2439,6 @@ mod runtime {
         blit: Arc<GpuBlit>,
         blit_pipeline: Arc<wgpu::RenderPipeline>,
         movie: Option<(wgpu::BindGroup, [f32; 4])>,
-        direct_frame: Option<DirectSwapchainFrame>,
         size: (u32, u32),
         primitives: Arc<Vec<egui::ClippedPrimitive>>,
         screen: egui_wgpu::ScreenDescriptor,
@@ -2470,41 +2465,28 @@ mod runtime {
                 }
             }
 
-            let (frame, view, direct_rendered, acquire_dur) =
-                if let Some(direct) = self.direct_frame.take() {
-                    let direct_rendered = direct.consumed.load(Ordering::Acquire);
-                    (
-                        direct.texture,
-                        direct.view,
-                        direct_rendered,
-                        direct.acquire_dur,
-                    )
-                } else {
-                    let acquire_started = Instant::now();
-                    let acquired = self.surface.get_current_texture();
-                    let acquire_dur = acquire_started.elapsed();
-                    let frame = match acquired {
-                        wgpu::CurrentSurfaceTexture::Success(frame)
-                        | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => Some(frame),
-                        wgpu::CurrentSurfaceTexture::Lost
-                        | wgpu::CurrentSurfaceTexture::Outdated => {
-                            self.surface_lost.store(true, Ordering::Release);
-                            None
-                        }
-                        _ => None,
-                    };
-                    let Some(frame) = frame else {
-                        for id in &self.textures.free {
-                            renderer.free_texture(id);
-                        }
-                        self.textures.clear();
-                        return;
-                    };
-                    let view = frame
-                        .texture
-                        .create_view(&wgpu::TextureViewDescriptor::default());
-                    (frame, view, false, acquire_dur)
-                };
+            let acquire_started = Instant::now();
+            let acquired = self.surface.get_current_texture();
+            let acquire_dur = acquire_started.elapsed();
+            let frame = match acquired {
+                wgpu::CurrentSurfaceTexture::Success(frame)
+                | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => Some(frame),
+                wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Outdated => {
+                    self.surface_lost.store(true, Ordering::Release);
+                    None
+                }
+                _ => None,
+            };
+            let Some(frame) = frame else {
+                for id in &self.textures.free {
+                    renderer.free_texture(id);
+                }
+                self.textures.clear();
+                return;
+            };
+            let view = frame
+                .texture
+                .create_view(&wgpu::TextureViewDescriptor::default());
 
             let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("grimlite_android_present"),
@@ -2530,13 +2512,7 @@ mod runtime {
                             view: &view,
                             resolve_target: None,
                             ops: wgpu::Operations {
-                                // Direct-to-swapchain already rendered Flash straight into `view`;
-                                // preserve it on-chip with `LoadOp::Load` and skip the blit pass.
-                                load: if direct_rendered {
-                                    wgpu::LoadOp::Load
-                                } else {
-                                    wgpu::LoadOp::Clear(wgpu::Color::BLACK)
-                                },
+                                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
                                 store: wgpu::StoreOp::Store,
                             },
                             depth_slice: None,
@@ -2548,9 +2524,7 @@ mod runtime {
                     })
                     .forget_lifetime();
 
-                if !direct_rendered
-                    && let Some((bind_group, [x, y, width, height])) = &self.movie
-                {
+                if let Some((bind_group, [x, y, width, height])) = &self.movie {
                     pass.set_viewport(*x, *y, *width, *height, 0.0, 1.0);
                     self.blit.draw(&self.blit_pipeline, bind_group, &mut pass);
                     pass.set_viewport(0.0, 0.0, self.size.0 as f32, self.size.1 as f32, 0.0, 1.0);
@@ -2627,7 +2601,6 @@ mod runtime {
         cached_movie: &mut Option<(u64, Option<u64>, wgpu::BindGroup)>,
         egui_cache: &mut EguiCacheState,
         force_ui_rebuild: bool,
-        direct_frame: Option<DirectSwapchainFrame>,
         tabs: &mut Vec<AndroidTab>,
         tab_descriptors: &mut Vec<TabDescriptor>,
         active_idx: &mut usize,
@@ -3036,7 +3009,6 @@ mod runtime {
             blit: blit.clone(),
             blit_pipeline: blit_pipeline.clone(),
             movie,
-            direct_frame,
             size: (cfg.width, cfg.height),
             primitives,
             screen,
@@ -3109,7 +3081,6 @@ mod runtime {
         let mut vk_trial_active = false;
         let mut pipeline_cache_dirty = false;
         let mut presented_frames: u64 = 0;
-        let mut offscreen_stale = false;
 
         let mut tabs: Vec<AndroidTab> = Vec::new();
         let mut tab_descriptors: Vec<TabDescriptor> = Vec::new();
@@ -3142,10 +3113,8 @@ mod runtime {
         let mut last_vector_quality: MobileVectorQuality = mobile_perf.vector_quality();
         let mut last_interpolation = mobile_perf.frame_interpolation();
         ruffle_core::frame_interpolation::set_enabled(last_interpolation);
-        let mut adpf_session = crate::adpf::AdpfSession::for_current_thread(33_333_333);
 
         let mut last_tick = Instant::now();
-        let mut last_tick_took = Duration::ZERO;
         let mut next_tick = last_tick;
         let mut next_interp_draw: Option<Instant> = None;
         let mut last_draw = Instant::now() - Duration::from_secs(1);
@@ -3251,14 +3220,6 @@ mod runtime {
                     *surface_configured = false;
                     game_field.hide(app);
                     wait_for_paints(pending_paints);
-                    for tab in tabs.iter() {
-                        if let Some(mut p) = TabPlayerGuard::try_lock(&tab.player, &tab.segments) {
-                            ruffle_render_wgpu::render_thread::with_wgpu_backend::<
-                                GpuTextureTarget,
-                                _,
-                            >(p.renderer_mut(), |r| r.target().clear_direct_view());
-                        }
-                    }
                     *surface = None;
                     *held_window = None;
                     let _ = done.send(());
@@ -3794,12 +3755,17 @@ mod runtime {
             let mhz = REFRESH_MILLIHERTZ.load(Ordering::Relaxed);
             if mhz != last_refresh_mhz {
                 last_refresh_mhz = mhz;
-                if pacing.set_refresh_rate(mhz) {
+                let target_mhz = Pacing::target_mobile_millihertz(mhz);
+                if pacing.set_refresh_rate(target_mhz) {
                     log::info!(
-                        "Display refresh rate updated to {:.1} Hz",
-                        f64::from(mhz) / 1000.0
+                        "Display refresh {:.1} Hz -> steady mobile target {:.1} Hz",
+                        f64::from(mhz) / 1000.0,
+                        f64::from(target_mhz) / 1000.0,
                     );
                 }
+            }
+            if let Some(paint_ms) = async_stats.take_last_ms() {
+                pacing.record_pipeline(paint_ms);
             }
 
             // Apply live Render Scale preset changes immediately without requiring a restart.
@@ -3947,7 +3913,6 @@ mod runtime {
                                     Duration::from_secs_f64(1.0 / p.frame_rate().max(1.0));
                                 if ran_frames > 0 {
                                     let tick_took = tick_started.elapsed();
-                                    last_tick_took = tick_took;
                                     perf.record_frames(ran_frames, tick_took, frame_dur);
                                     pacing.record_frame(tick_took.as_secs_f64() * 1000.0);
                                 }
@@ -4013,15 +3978,14 @@ mod runtime {
                 let mut should_present = false;
                 let mut skipped_this_tick = false;
                 let mut rendered_picture_dur: Option<Duration> = None;
-                let mut direct_frame: Option<DirectSwapchainFrame> = None;
 
                 if can_interpolate {
                     let interp_due = needs_game_render
                         || ui_dirty
                         || next_interp_draw.is_none_or(|due| now >= due);
-                    if interp_due {
-                        let new_picture_due =
-                            needs_game_render || offscreen_stale || pacing.new_picture_due(now);
+                    let paint_busy = pending_paints.load(Ordering::Acquire) > 0;
+                    if interp_due && (!paint_busy || needs_game_render || ui_dirty) {
+                        let new_picture_due = needs_game_render || pacing.new_picture_due(now);
                         if new_picture_due
                             && let Some(tab) = tabs.get(active_idx)
                             && let Some(mut p) =
@@ -4041,11 +4005,10 @@ mod runtime {
                             }
                             last_picture = Instant::now();
                             needs_game_render = false;
-                            offscreen_stale = false;
                             rendered_picture_dur = Some(took);
                         }
-                        should_present = true;
-                        next_interp_draw = Some(now + pacing.refresh_interval() / 2);
+                        should_present = new_picture_due || ui_dirty;
+                        next_interp_draw = Some(now + pacing.picture_interval());
                     }
                 } else {
                     next_interp_draw = None;
@@ -4079,68 +4042,10 @@ mod runtime {
                             if behind {
                                 perf.skipped_behind += 1;
                                 skipped_this_tick = true;
-                            } else if let (Some(surf), Some(cfg)) =
-                                (surface.as_ref(), surface_config.as_ref())
-                                && let Some(tab) = tabs.get(active_idx)
+                            } else if let Some(tab) = tabs.get(active_idx)
                                 && let Some(mut p) =
                                     TabPlayerGuard::try_lock(&tab.player, &tab.segments)
                             {
-                                // Phase 4.1: zero-blit direct-to-swapchain fast path when the
-                                // rail is collapsed, Native preset is active, no egui overlays are
-                                // open, and the surface format is non-sRGB.
-                                let direct_eligible = !use_software_cpu
-                                    && surface_configured
-                                    && !surface_lost.load(Ordering::Acquire)
-                                    && rail_collapsed
-                                    && mobile_perf.render_preset() == MobileRenderPreset::Native
-                                    && !tab.ui.has_open_window()
-                                    && !cfg.format.is_srgb();
-                                if direct_eligible {
-                                    let acquire_started = Instant::now();
-                                    match surf.get_current_texture() {
-                                        wgpu::CurrentSurfaceTexture::Success(frame)
-                                        | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
-                                            let acquire_dur = acquire_started.elapsed();
-                                            let view = frame
-                                                .texture
-                                                .create_view(&wgpu::TextureViewDescriptor::default());
-                                            let consumed = Arc::new(AtomicBool::new(false));
-                                            let armed = ruffle_render_wgpu::render_thread::with_wgpu_backend::<GpuTextureTarget, _>(
-                                                p.renderer_mut(),
-                                                |r| {
-                                                    let t = r.target();
-                                                    if t.width() == cfg.width
-                                                        && t.height() == cfg.height
-                                                        && t.format() == cfg.format
-                                                    {
-                                                        t.set_direct_view(
-                                                            view.clone(),
-                                                            Arc::clone(&consumed),
-                                                        );
-                                                        true
-                                                    } else {
-                                                        false
-                                                    }
-                                                },
-                                            )
-                                            .unwrap_or(false);
-                                            if armed {
-                                                direct_frame = Some(DirectSwapchainFrame {
-                                                    texture: frame,
-                                                    view,
-                                                    consumed,
-                                                    acquire_dur,
-                                                });
-                                            }
-                                        }
-                                        wgpu::CurrentSurfaceTexture::Lost
-                                        | wgpu::CurrentSurfaceTexture::Outdated => {
-                                            surface_lost.store(true, Ordering::Release);
-                                        }
-                                        _ => {}
-                                    }
-                                }
-
                                 let render_started = Instant::now();
                                 p.render();
                                 let took = render_started.elapsed();
@@ -4155,21 +4060,11 @@ mod runtime {
                                 }
                                 last_picture = Instant::now();
                                 needs_game_render = false;
-                                offscreen_stale = direct_frame.is_some();
                                 should_present = true;
                                 rendered_picture_dur = Some(took);
                             }
                         }
                     } else if (needs_game_render || ui_dirty) && surface.is_some() {
-                        if offscreen_stale
-                            && let Some(tab) = tabs.get(active_idx)
-                            && !tab.bot.options.is_low_resource_mode()
-                            && let Some(mut p) =
-                                TabPlayerGuard::try_lock(&tab.player, &tab.segments)
-                        {
-                            p.render();
-                            offscreen_stale = false;
-                        }
                         should_present = true;
                         needs_game_render = false;
                     }
@@ -4220,7 +4115,6 @@ mod runtime {
                         &mut cached_movie,
                         &mut egui_cache,
                         force_ui_rebuild,
-                        direct_frame,
                         &mut tabs,
                         &mut tab_descriptors,
                         &mut active_idx,
@@ -4250,19 +4144,6 @@ mod runtime {
                     if let Some(pic_dur) = rendered_picture_dur {
                         let cost = pic_dur + handoff_started.elapsed();
                         smooth_draw_cost = (smooth_draw_cost * 3 + cost) / 4;
-                        if let Some(ref mut adpf) = adpf_session {
-                            let target_ns = if can_interpolate {
-                                16_666_666
-                            } else {
-                                active_info.map_or(33_333_333, |(_, _, fps, _, _, _)| {
-                                    (1_000_000_000.0 / fps.clamp(20.0, 60.0)) as i64
-                                })
-                            };
-                            adpf.update_target_ns(target_ns);
-                            adpf.report_actual_work_ns(
-                                (last_tick_took + cost).as_nanos().min(i64::MAX as u128) as i64,
-                            );
-                        }
                     }
                     if active_idx != active_before {
                         pending_game_move = None;
@@ -4480,14 +4361,6 @@ mod runtime {
                     let force_ui_rebuild = ui_dirty;
                     ui_dirty = false;
                     last_draw = now;
-                    if offscreen_stale
-                        && let Some(tab) = tabs.get(active_idx)
-                        && !tab.bot.options.is_low_resource_mode()
-                        && let Some(mut p) = TabPlayerGuard::try_lock(&tab.player, &tab.segments)
-                    {
-                        p.render();
-                        offscreen_stale = false;
-                    }
                     draw_screen(
                         &app,
                         &data_dir,
@@ -4511,7 +4384,6 @@ mod runtime {
                         &mut cached_movie,
                         &mut egui_cache,
                         force_ui_rebuild,
-                        None,
                         &mut tabs,
                         &mut tab_descriptors,
                         &mut active_idx,

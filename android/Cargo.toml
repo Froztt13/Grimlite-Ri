@@ -32,7 +32,6 @@ egui-wgpu = { workspace = true }
 futures = { workspace = true }
 android-activity = { version = "0.6.1", features = ["game-activity"] }
 ndk = { version = "0.9", features = ["audio", "api-level-26"] }
-libc = "0.2"
 android_logger = "0.15.1"
 async-task = "4.7.1"
 log = "0.4"

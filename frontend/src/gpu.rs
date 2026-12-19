@@ -6,7 +6,6 @@ use ruffle_core::Player;
 use ruffle_render_wgpu::target::{LaterSubmit, RenderTarget, RenderTargetFrame};
 use std::borrow::Cow;
 use std::ops::{Deref, DerefMut};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use wgpu::util::DeviceExt;
 
@@ -268,10 +267,8 @@ impl GpuBlit {
     }
 }
 
-/// Pure-GPU offscreen [`RenderTarget`] with **zero** CPU staging buffer, direct [`GpuBlit`]
-/// bind group (`BlendState::REPLACE`, zero alpha-blending), and an optional one-shot direct
-/// swapchain view override so full-screen mobile gameplay can render straight into the swapchain
-/// without an offscreen DRAM round-trip.
+/// Pure-GPU offscreen [`RenderTarget`] with **zero** CPU staging buffer and direct [`GpuBlit`]
+/// bind group (`BlendState::REPLACE`, zero alpha-blending).
 #[derive(Debug)]
 pub struct GpuTextureTarget {
     blit: Arc<GpuBlit>,
@@ -282,7 +279,6 @@ pub struct GpuTextureTarget {
     format: wgpu::TextureFormat,
     width: u32,
     height: u32,
-    direct_view: Mutex<Option<(wgpu::TextureView, Arc<AtomicBool>)>>,
 }
 
 #[derive(Debug)]
@@ -336,25 +332,7 @@ impl GpuTextureTarget {
             format,
             width,
             height,
-            direct_view: Mutex::new(None),
         }
-    }
-
-    /// Arms a one-shot external target view (e.g., an acquired swapchain texture view) for the
-    /// next `submit_frame`, setting `consumed` to `true` when `get_next_texture()` takes it.
-    pub fn set_direct_view(&self, view: wgpu::TextureView, consumed: Arc<AtomicBool>) {
-        *self
-            .direct_view
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((view, consumed));
-    }
-
-    /// Disarms any unused direct target view (e.g., before surface detach or resize).
-    pub fn clear_direct_view(&self) {
-        *self
-            .direct_view
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
     }
 }
 
@@ -364,7 +342,6 @@ impl RenderTarget for GpuTextureTarget {
     fn resize(&mut self, device: &wgpu::Device, width: u32, height: u32) {
         let width = width.max(1);
         let height = height.max(1);
-        self.clear_direct_view();
         if self.width == width && self.height == height {
             return;
         }
@@ -384,15 +361,6 @@ impl RenderTarget for GpuTextureTarget {
     }
 
     fn get_next_texture(&mut self) -> Option<Self::Frame> {
-        if let Some((view, consumed)) = self
-            .direct_view
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .take()
-        {
-            consumed.store(true, Ordering::Release);
-            return Some(GpuTextureFrame(view));
-        }
         // `TextureView` is a ref-counted handle; cloning avoids creating a new view every frame.
         Some(GpuTextureFrame(self.view.clone()))
     }
