@@ -106,6 +106,15 @@ stage_desktop_assets() {
     chmod +x "$dst/install-desktop.sh"
     cp "$ROOT_DIR/app/assets/grimlite-icon-256.png" "$dst/"
     cp "$ROOT_DIR/app/assets/grimlite-icon-512.png" "$dst/"
+    cp "$ROOT_DIR/LICENSE" "$dst/LICENSE"
+    cp "$ROOT_DIR/THIRD-PARTY-NOTICES.md" "$dst/THIRD-PARTY-NOTICES.md"
+    mkdir -p "$dst/licenses"
+    if [[ -f "$ROOT_DIR/ruffle/LICENSE.md" ]]; then
+        cp "$ROOT_DIR/ruffle/LICENSE.md" "$dst/licenses/RUFFLE-LICENSE.md"
+    fi
+    if [[ "$desktop_file" == "grimlite-ri.desktop" && -f "$ROOT_DIR/app/assets/OpenH264-license.txt" ]]; then
+        cp "$ROOT_DIR/app/assets/OpenH264-license.txt" "$dst/licenses/OpenH264-license.txt"
+    fi
 }
 
 if [[ "$BUILD_APP" -eq 1 ]]; then

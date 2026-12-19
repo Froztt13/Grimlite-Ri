@@ -8,12 +8,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use winit::window::Window;
 
-/// Mugetsu's own version. Keep it equal to `ProductVersion` in desktop/Cargo.toml
-/// ([package.metadata.winresource]) and to the GitHub release tag (`v1.1.1`).
+/// Grimlite Ri desktop version (kept in sync with `Cargo.toml`).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-
-const RELEASES_API: &str = "https://api.github.com/repos/Froztt13/Grimlite-Ri/releases/latest";
-const RELEASES_PAGE: &str = "https://github.com/Froztt13/Grimlite-Ri/releases/latest";
 
 // --- Window title -------------------------------------------------------------------------
 
@@ -304,8 +300,6 @@ pub enum Setting {
     /// for after frame interpolation was turned on: see `render_thread_needs_restart`).
     Restart,
     ShowFps(bool),
-    /// Whether a new version is asked about at start (see `spawn_update_check`).
-    UpdateReminders(bool),
     /// Uncapped frame pacing picked in a menu (see `uncapped`): set as picked. (It was asked
     /// about first; the user: no other game asks, and the menu's hint says what it is for.)
     Uncapped(bool),
@@ -321,10 +315,6 @@ pub enum Setting {
 /// Something Mugetsu tells the player in the game window (see `gui::prompt`). These were
 /// message boxes from background threads, which could open behind the game.
 pub enum Notice {
-    UpdateAvailable {
-        latest: String,
-        current: String,
-    },
     /// Running on `chosen` (built-in graphics) although the PC has `dedicated`.
     BuiltInGraphics {
         chosen: String,
@@ -377,10 +367,10 @@ pub fn started_again() -> bool {
     STARTED_AGAIN.load(Ordering::Relaxed)
 }
 
-/// Names the Mugetsu process this one was started again from (see `start_again_now`).
-const RESTARTED_FROM: &str = "MUGETSU_RESTARTED_FROM";
+/// Environment variable carrying the previous process PID across an automatic restart.
+const RESTARTED_FROM: &str = "GRIMLITE_RESTARTED_FROM";
 
-/// Starts Mugetsu again (after `should_start_again`) as soon as this process has let go of the
+/// Starts Grimlite Ri again (after `should_start_again`) as soon as this process has let go of the
 /// player and the graphics device (the end of `App::exiting`), not at the very end: a switch
 /// from DirectX 12 crashed in D3D12Core.dll in what's left of the shutdown, before the restart.
 /// The new process waits for this one to end before it starts (see `wait_for_restarted_from`).
@@ -399,44 +389,6 @@ pub fn start_again_now() {
     STARTED_AGAIN.store(started.is_ok(), Ordering::Relaxed);
 }
 
-/// Whether this process was started by `start_again_now`.
-static WAS_STARTED_AGAIN: AtomicBool = AtomicBool::new(false);
-
-/// `RUFFLE_TEST_RESTART=1` (testing): closes Mugetsu and starts it again, once, at the first
-/// perf window (5 s after the movie starts), the way picking another graphics API does; the
-/// saved choice stays as it is.
-pub fn test_restart_tick(
-    events: &winit::event_loop::EventLoopProxy<crate::custom_event::RuffleEvent>,
-) {
-    static DONE: AtomicBool = AtomicBool::new(false);
-    if std::env::var_os("RUFFLE_TEST_RESTART").is_none()
-        || WAS_STARTED_AGAIN.load(Ordering::Relaxed)
-        || DONE.swap(true, Ordering::Relaxed)
-    {
-        return;
-    }
-    let _ = events.send_event(crate::custom_event::RuffleEvent::MugetsuSetting(
-        Setting::RestartWithGraphics(saved_graphics()),
-    ));
-}
-
-/// `RUFFLE_TEST_MOUSE=x,y` (testing): puts the mouse at that place of the movie (in the
-/// movie's own pixels) at every perf window, without the real pointer being there, so a test
-/// run has something under the mouse whatever is in front of its window. A real pointer
-/// moving over the window still takes over until the next perf window.
-pub fn test_mouse_tick(player: &mut ruffle_core::Player) {
-    static AT: OnceLock<Option<(f64, f64)>> = OnceLock::new();
-    let at = AT.get_or_init(|| {
-        let value = std::env::var("RUFFLE_TEST_MOUSE").ok()?;
-        let (x, y) = value.split_once(',')?;
-        Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
-    });
-    if let Some((x, y)) = *at {
-        player.set_mouse_in_stage(true);
-        player.handle_event(ruffle_core::PlayerEvent::MouseMove { x, y });
-    }
-}
-
 /// In a process started by `start_again_now`: waits (up to 10 s) for the previous one to end,
 /// so its last log lines are written and its graphics device is gone before this one creates
 /// its own. Called first thing in `main`.
@@ -447,7 +399,6 @@ pub fn wait_for_restarted_from() {
     else {
         return;
     };
-    WAS_STARTED_AGAIN.store(true, Ordering::Relaxed);
     // SAFETY: called at the start of `main`, before any other thread exists. Removed so that a
     // later start from this process doesn't wait for a process id that may have been reused.
     unsafe { std::env::remove_var(RESTARTED_FROM) };
@@ -472,7 +423,6 @@ pub struct MenuSettings {
     /// Whether the graphics choice applies (Windows and Linux, playing AQW).
     pub graphics_choice: bool,
     pub show_fps: bool,
-    pub update_reminders: bool,
     pub uncapped: bool,
     pub fps_limit: FpsLimit,
     pub performance: Performance,
@@ -486,7 +436,6 @@ impl MenuSettings {
             graphics: saved_graphics(),
             graphics_choice: (cfg!(windows) || cfg!(target_os = "linux")) && plays_aqw(),
             show_fps: show_fps(),
-            update_reminders: update_reminders(),
             uncapped: uncapped(),
             fps_limit: fps_limit(),
             performance: performance(),
@@ -508,7 +457,12 @@ impl MenuSettings {
 /// Holds the limit in MB while one is set; no file means none.
 const MEMORY_LIMIT_FILE: &str = "mugetsu-memory-limit.txt";
 
+/// Default memory limit (MB) applied in memory when running on a software graphics adapter
+/// (`wgpu::DeviceType::Cpu`) and the user has not explicitly configured a limit.
+const SOFTWARE_DEFAULT_MEMORY_LIMIT_MB: u32 = 640;
+
 static MEMORY_LIMIT_MB: AtomicU32 = AtomicU32::new(0);
+static MEMORY_LIMIT_USER_SET: AtomicBool = AtomicBool::new(false);
 
 /// Reads the saved limit. (`RUFFLE_TEST_MEMORY_LIMIT_MB=<n>`, testing: instead of it.)
 pub fn load_memory_limit() {
@@ -517,10 +471,12 @@ pub fn load_memory_limit() {
         .or_else(|| {
             config_dir().and_then(|dir| std::fs::read_to_string(dir.join(MEMORY_LIMIT_FILE)).ok())
         });
+    let user_set = saved.is_some();
     let mb = saved
         .and_then(|text| text.trim().parse::<u32>().ok())
         .unwrap_or(0);
     MEMORY_LIMIT_MB.store(mb, Ordering::Relaxed);
+    MEMORY_LIMIT_USER_SET.store(user_set, Ordering::Relaxed);
 }
 
 /// The memory limit in MB; 0 when there is none.
@@ -530,12 +486,20 @@ pub fn memory_limit_mb() -> u32 {
 
 pub fn set_memory_limit_mb(mb: u32) {
     MEMORY_LIMIT_MB.store(mb, Ordering::Relaxed);
+    MEMORY_LIMIT_USER_SET.store(true, Ordering::Relaxed);
     let Some(dir) = config_dir() else {
         return;
     };
     let path = dir.join(MEMORY_LIMIT_FILE);
     if mb == 0 {
-        let _ = std::fs::remove_file(path);
+        if is_software_adapter() {
+            // Persist explicit "Off" choice on software adapters so restart does not
+            // re-apply the automatic software default.
+            let _ = std::fs::create_dir_all(&dir);
+            let _ = std::fs::write(path, "0\n");
+        } else {
+            let _ = std::fs::remove_file(path);
+        }
     } else {
         let _ = std::fs::create_dir_all(&dir);
         let _ = std::fs::write(path, mb.to_string());
@@ -677,20 +641,24 @@ impl Performance {
     }
 }
 
-/// Holds "balanced" or "fast" while Performance mode is on; no file means off.
+/// Holds "balanced" or "fast" while Performance mode is on; no file means off (or "off" when
+/// explicitly disabled on a software graphics adapter).
 const PERFORMANCE_FILE: &str = "mugetsu-performance.txt";
 
 static PERFORMANCE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+static PERFORMANCE_USER_SET: AtomicBool = AtomicBool::new(false);
 
 /// Reads the saved choice. (`RUFFLE_TEST_PERFORMANCE=balanced|fast`, testing: instead of it.)
 pub fn load_performance() {
     let saved = std::env::var("RUFFLE_TEST_PERFORMANCE").ok().or_else(|| {
         config_dir().and_then(|dir| std::fs::read_to_string(dir.join(PERFORMANCE_FILE)).ok())
     });
+    let user_set = saved.is_some();
     let level = saved
         .as_deref()
         .map_or(Performance::Off, Performance::from_saved);
     PERFORMANCE.store(level as u8, Ordering::Relaxed);
+    PERFORMANCE_USER_SET.store(user_set, Ordering::Relaxed);
 }
 
 pub fn performance() -> Performance {
@@ -699,14 +667,21 @@ pub fn performance() -> Performance {
 
 pub fn set_performance(level: Performance) {
     PERFORMANCE.store(level as u8, Ordering::Relaxed);
+    PERFORMANCE_USER_SET.store(true, Ordering::Relaxed);
     let Some(dir) = config_dir() else {
         return;
     };
     let path = dir.join(PERFORMANCE_FILE);
     let text = match level {
         Performance::Off => {
-            let _ = std::fs::remove_file(path);
-            return;
+            if is_software_adapter() {
+                // Persist explicit "Off" choice on software adapters so restart does not
+                // re-apply the automatic software default.
+                "off\n"
+            } else {
+                let _ = std::fs::remove_file(path);
+                return;
+            }
         }
         Performance::Balanced => "balanced\n",
         Performance::Fast => "fast\n",
@@ -747,11 +722,6 @@ pub fn load_show_fps() {
 
 pub fn show_fps() -> bool {
     SHOW_FPS.load(Ordering::Relaxed)
-}
-
-/// The counter is on for this run only: nothing is saved (see `RUFFLE_TEST_SHOW_FPS`).
-pub fn show_fps_for_test() {
-    SHOW_FPS.store(true, Ordering::Relaxed);
 }
 
 pub fn set_show_fps(on: bool) {
@@ -900,6 +870,7 @@ pub fn set_log_folder(path: PathBuf) {
 }
 
 /// Where the log is written, once set.
+#[cfg(windows)]
 pub fn log_folder() -> Option<&'static PathBuf> {
     LOG_FOLDER.get()
 }
@@ -907,6 +878,7 @@ pub fn log_folder() -> Option<&'static PathBuf> {
 /// How far a normal exit has got (see `exit_phase`): the crash record says where a crash
 /// during shutdown happened.
 static EXIT_PHASE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+#[cfg(windows)]
 const EXIT_PHASES: [&str; 7] = [
     "running",
     "closing: dropping the player and renderer",
@@ -923,11 +895,13 @@ pub fn set_exit_phase(phase: u8) {
 
 /// What the program was doing, for the crash record: "running", or the last closing step
 /// reached.
+#[cfg(windows)]
 pub fn exit_phase() -> &'static str {
     EXIT_PHASES[(EXIT_PHASE.load(Ordering::Relaxed) as usize).min(EXIT_PHASES.len() - 1)]
 }
 
 /// Whether a normal exit is under way.
+#[cfg(windows)]
 pub fn exiting() -> bool {
     EXIT_PHASE.load(Ordering::Relaxed) != 0
 }
@@ -1159,11 +1133,187 @@ pub fn apply_drawing_switches() {
 /// own files and settings (frame interpolation may just have been turned on).
 static SET_HERE: OnceLock<Vec<&'static str>> = OnceLock::new();
 
+/// Whether the active graphics adapter is a CPU software rasterizer (e.g. Microsoft Basic
+/// Render Driver / WARP).
+static SOFTWARE_ADAPTER: AtomicBool = AtomicBool::new(false);
+
+/// Default shape-geometry soft thresholds (MB) before unused shapes are evicted earlier.
+const SOFTWARE_SHAPE_STORE_MB: u64 = 64;
+const BUILT_IN_SHAPE_STORE_MB: u64 = 128;
+const DISCRETE_SHAPE_STORE_MB: u64 = 256;
+
+/// Returns whether the active wgpu adapter is a software adapter (`wgpu::DeviceType::Cpu`).
+pub fn is_software_adapter() -> bool {
+    SOFTWARE_ADAPTER.load(Ordering::Relaxed)
+}
+
+/// Resolves whether the dedicated 2D CPU renderer (`ruffle_render_software` / `vello_cpu`)
+/// should be used instead of `WgpuRenderBackend`.
+///
+/// Defaults to `true` on `wgpu::DeviceType::Cpu` (WARP, llvmpipe, SwiftShader) and `false` on
+/// hardware GPUs. `RUFFLE_SOFTWARE_RENDERER=cpu|wgpu` overrides this explicitly.
+fn resolve_software_renderer_choice(
+    is_cpu_adapter: bool,
+    env_override: Option<&str>,
+) -> bool {
+    match env_override.map(str::trim) {
+        Some(v) if v.eq_ignore_ascii_case("cpu") || v == "1" => true,
+        Some(v) if v.eq_ignore_ascii_case("wgpu") || v == "0" => false,
+        _ => is_cpu_adapter,
+    }
+}
+
+/// Whether new players should use the multi-threaded 2D `vello_cpu` software backend.
+pub fn use_software_renderer() -> bool {
+    let env_val = std::env::var("RUFFLE_SOFTWARE_RENDERER").ok();
+    resolve_software_renderer_choice(is_software_adapter(), env_val.as_deref())
+}
+
+/// Resolves the effective `(Performance, memory_limit_mb)` for a software adapter without
+/// overriding explicit user preferences.
+///
+/// When using `vello_cpu` (`use_cpu_renderer == true`), resolution stays crisp (`Off` / 1.0x)
+/// by default; when falling back to WARP wgpu (`use_cpu_renderer == false`), `Fast` (0.7x)
+/// halves pixel fill work.
+fn resolve_software_defaults(
+    aqw: bool,
+    use_cpu_renderer: bool,
+    perf_user_set: bool,
+    current_perf: Performance,
+    mem_user_set: bool,
+    current_mem_mb: u32,
+) -> (Performance, u32) {
+    if !aqw {
+        return (current_perf, current_mem_mb);
+    }
+    let perf = if perf_user_set {
+        current_perf
+    } else if use_cpu_renderer {
+        Performance::Off
+    } else {
+        Performance::Fast
+    };
+    let mem_mb = if mem_user_set {
+        current_mem_mb
+    } else {
+        SOFTWARE_DEFAULT_MEMORY_LIMIT_MB
+    };
+    (perf, mem_mb)
+}
+
+/// Applies low-overhead defaults when running on a software graphics adapter
+/// (`wgpu::DeviceType::Cpu`, such as Microsoft Basic Render Driver / WARP).
+///
+/// All overrides are applied in memory only so saved user configuration is preserved if the
+/// same profile is later used on a system with a hardware GPU.
+pub fn apply_software_adapter_defaults(adapter_name: &str) {
+    SOFTWARE_ADAPTER.store(true, Ordering::Relaxed);
+    // Treat software adapters as shared-RAM low-power graphics so the Quality Low tip and
+    // Performance offer also activate when needed.
+    let _ = BUILT_IN_GRAPHICS.set(adapter_name.to_owned());
+    // Keep memory pressure enabled alongside ruffle_render_wgpu's native DeviceType::Cpu caps
+    // (TexturePool <= 32 MB, LayerCache <= 32 MB, smaller BufferArena chunks, 1x MSAA).
+    ruffle_render_wgpu::set_memory_pressure(true);
+
+    let use_cpu_renderer = use_software_renderer();
+    let (perf, mem_mb) = resolve_software_defaults(
+        plays_aqw(),
+        use_cpu_renderer,
+        PERFORMANCE_USER_SET.load(Ordering::Relaxed),
+        performance(),
+        MEMORY_LIMIT_USER_SET.load(Ordering::Relaxed),
+        memory_limit_mb(),
+    );
+    PERFORMANCE.store(perf as u8, Ordering::Relaxed);
+    MEMORY_LIMIT_MB.store(mem_mb, Ordering::Relaxed);
+
+    add_title_note(if use_cpu_renderer {
+        "CPU renderer"
+    } else {
+        "software graphics"
+    });
+    tracing::info!(
+        "Software graphics adapter detected ({adapter_name}); renderer={}, \
+        shape store <= {} MB, performance {:?}, memory limit {} MB",
+        if use_cpu_renderer {
+            "vello_cpu (2D CPU)"
+        } else {
+            "wgpu (WARP fallback)"
+        },
+        shape_store_mb(),
+        perf,
+        mem_mb,
+    );
+}
+
+/// Resolves the default initial `StageQuality` when none was passed on the command line.
+///
+/// The `vello_cpu` software renderer performs analytic anti-aliasing without MSAA overhead,
+/// so it keeps crisp `High` quality (matching Artix's official client). Only the legacy
+/// WARP `wgpu` fallback drops to `Low` to avoid heavy soft-edge tessellation and MSAA.
+fn resolve_default_stage_quality(
+    is_cpu_adapter: bool,
+    use_cpu_renderer: bool,
+) -> ruffle_render::quality::StageQuality {
+    if is_cpu_adapter && !use_cpu_renderer {
+        ruffle_render::quality::StageQuality::Low
+    } else {
+        ruffle_render::quality::StageQuality::High
+    }
+}
+
+/// Default initial `StageQuality` when none was explicitly passed on the command line.
+pub fn default_stage_quality() -> ruffle_render::quality::StageQuality {
+    resolve_default_stage_quality(is_software_adapter(), use_software_renderer())
+}
+
+fn default_shape_store_mb(software: bool, built_in: bool) -> u64 {
+    if software {
+        SOFTWARE_SHAPE_STORE_MB
+    } else if built_in {
+        BUILT_IN_SHAPE_STORE_MB
+    } else {
+        DISCRETE_SHAPE_STORE_MB
+    }
+}
+
+fn compute_shape_eviction_unused_secs(software: bool, store_mb: u64, soft_mb: u64) -> u32 {
+    if soft_mb == 0 {
+        return 600;
+    }
+    if software {
+        if store_mb <= soft_mb {
+            180
+        } else if store_mb <= soft_mb * 2 {
+            120
+        } else {
+            60
+        }
+    } else if store_mb <= soft_mb {
+        600
+    } else if store_mb <= soft_mb * 2 {
+        180
+    } else {
+        120
+    }
+}
+
+/// How often (`app::memory_watch`) sweeps unused tessellated shapes, in seconds.
+pub fn shape_eviction_interval_secs() -> u64 {
+    if is_software_adapter() { 30 } else { 60 }
+}
+
+/// How long a shape must remain undrawn before eviction, given current `store_mb` and `soft_mb`.
+pub fn shape_eviction_unused_secs(store_mb: u64, soft_mb: u64) -> u32 {
+    compute_shape_eviction_unused_secs(is_software_adapter(), store_mb, soft_mb)
+}
+
 /// Whether shapes not drawn for a while have their GPU geometry freed (see
 /// `app::memory_watch`). A `no-shape-eviction` file next to the exe turns it off.
 /// How much shape geometry (MB) is kept before unused shapes are freed sooner than after
-/// 10 minutes (see `app::memory_watch`): 256 MB, 128 MB on built-in graphics, whose memory
-/// is the system's RAM. `RUFFLE_SHAPE_STORE_MB` sets it (0: always 10 minutes, as it was).
+/// 10 minutes (see `app::memory_watch`): 256 MB, 128 MB on built-in graphics, 64 MB on a
+/// software adapter, whose memory is the system's RAM. `RUFFLE_SHAPE_STORE_MB` sets it
+/// (0: always 10 minutes, as it was).
 pub fn shape_store_mb() -> u64 {
     static OVERRIDE: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
     if let Some(mb) = OVERRIDE.get_or_init(|| {
@@ -1173,13 +1323,8 @@ pub fn shape_store_mb() -> u64 {
     }) {
         return *mb;
     }
-    // (Known once the graphics chip is: this is asked a minute into the session at the
-    // earliest.)
-    if BUILT_IN_GRAPHICS.get().is_some() {
-        128
-    } else {
-        256
-    }
+    // (Known once the graphics chip is: this is asked at least 30-60 s into the session.)
+    default_shape_store_mb(is_software_adapter(), BUILT_IN_GRAPHICS.get().is_some())
 }
 
 pub fn shape_eviction_enabled() -> bool {
@@ -1306,14 +1451,6 @@ pub fn video_memory() -> Option<(u64, u64)> {
         .and_then(ruffle_render_wgpu::backend::adapter_memory)
 }
 
-/// A smaller graphics memory budget to test the memory watch with on a big card: a file
-/// `test-vram-mb.txt` next to the exe with a number of MB.
-pub fn test_video_budget() -> Option<u64> {
-    let exe = std::env::current_exe().ok()?;
-    let text = std::fs::read_to_string(exe.parent()?.join("test-vram-mb.txt")).ok()?;
-    Some(text.trim().parse::<u64>().ok()? << 20)
-}
-
 // --- "Quality Low" tip on built-in graphics -----------------------------------------------
 //
 // Built-in graphics run AQW several times faster on Quality Low (no edge smoothing): an Intel
@@ -1384,7 +1521,7 @@ pub fn low_quality_tick(
         _ => "High",
     };
     tracing::info!("Suggesting Quality Low: {drawn_fps:.1} FPS drawn on {chip} at {quality_name}");
-    let _ = events.send_event(crate::custom_event::RuffleEvent::MugetsuNotice(
+    let _ = events.send_event(crate::custom_event::RuffleEvent::ClientNotice(
         Notice::QualityLow {
             chip,
             quality: quality_name,
@@ -1462,7 +1599,7 @@ pub fn performance_offer_tick(
     tracing::info!(
         "Offering Performance mode ({level:?}): {drawn_fps:.1} FPS drawn on {chip} at Quality Low"
     );
-    let _ = events.send_event(crate::custom_event::RuffleEvent::MugetsuNotice(
+    let _ = events.send_event(crate::custom_event::RuffleEvent::ClientNotice(
         Notice::PerformanceMode { chip, level },
     ));
 }
@@ -1534,7 +1671,7 @@ pub fn check_gpu_choice(
                 let _ = std::fs::create_dir_all(&dir);
                 let _ = std::fs::write(&marker, &dedicated.name);
             }
-            let _ = events.send_event(crate::custom_event::RuffleEvent::MugetsuNotice(
+            let _ = events.send_event(crate::custom_event::RuffleEvent::ClientNotice(
                 Notice::BuiltInGraphics {
                     chosen: chosen_name,
                     dedicated: dedicated.name,
@@ -1543,126 +1680,8 @@ pub fn check_gpu_choice(
         });
 }
 
-// --- New version notice -------------------------------------------------------------------
-
-/// Asks GitHub for the latest release once at startup. If it is newer, the window title says
-/// so and the game window asks whether to open the download page (at each start, until that
-/// version is skipped or reminders are turned off). Nothing is downloaded or installed; a
-/// `no-update-check` file next to Mugetsu.exe turns this off.
-pub fn spawn_update_check(
-    window: Arc<Window>,
-    events: winit::event_loop::EventLoopProxy<crate::custom_event::RuffleEvent>,
-) {
-    if exe_flag("no-update-check") {
-        return;
-    }
-    let _ = std::thread::Builder::new()
-        .name("update check".to_string())
-        .spawn(move || {
-            let latest = match latest_release() {
-                Ok(latest) => latest,
-                Err(error) => {
-                    tracing::info!("Update check failed: {error}");
-                    return;
-                }
-            };
-            let Some(latest_number) = parse_version(&latest) else {
-                return;
-            };
-            // `RUFFLE_TEST_UPDATE_FROM=0.9` pretends to be that version (testing).
-            let current = std::env::var("RUFFLE_TEST_UPDATE_FROM").unwrap_or(VERSION.to_string());
-            if Some(latest_number) <= parse_version(&current) {
-                tracing::info!("Grimlite Ri {current} is up to date (latest release: {latest})");
-                return;
-            }
-            let latest = latest.trim_start_matches('v').to_string();
-            tracing::info!("Grimlite Ri {latest} is available");
-            add_title_note(format!("update {latest} available"));
-            window.set_title(&window_title());
-
-            if !update_reminders() || skipped_update().is_some_and(|skipped| skipped == latest) {
-                return;
-            }
-            // Asked in the game window (see `gui::prompt`): a message box from this thread
-            // could open behind it.
-            let _ = events.send_event(crate::custom_event::RuffleEvent::MugetsuNotice(
-                Notice::UpdateAvailable { latest, current },
-            ));
-        });
-}
-
-/// Opens the latest release's page in the browser (the new-version prompt's "Download").
-pub fn open_releases_page() {
-    let _ = webbrowser::open(RELEASES_PAGE);
-}
-
-/// The version the new-version prompt was answered "Skip this version" for. Versions before
-/// the prompt had that choice were written here when first announced.
-const UPDATE_SKIPPED_FILE: &str = "mugetsu-update-notified";
-
-fn skipped_update() -> Option<String> {
-    let text = std::fs::read_to_string(config_dir()?.join(UPDATE_SKIPPED_FILE)).ok()?;
-    Some(text.trim().to_string())
-}
-
-pub fn skip_update(version: &str) {
-    let Some(dir) = config_dir() else {
-        return;
-    };
-    let _ = std::fs::create_dir_all(&dir);
-    let _ = std::fs::write(dir.join(UPDATE_SKIPPED_FILE), version);
-}
-
-/// New-version reminders (on by default): this file exists while they're off. The title bar
-/// still says when an update is out.
-const NO_UPDATE_REMINDERS_FILE: &str = "mugetsu-no-update-reminders";
-
-pub fn update_reminders() -> bool {
-    !config_dir().is_some_and(|dir| dir.join(NO_UPDATE_REMINDERS_FILE).exists())
-}
-
-pub fn set_update_reminders(on: bool) {
-    let Some(dir) = config_dir() else {
-        return;
-    };
-    let path = dir.join(NO_UPDATE_REMINDERS_FILE);
-    if on {
-        let _ = std::fs::remove_file(path);
-    } else {
-        let _ = std::fs::create_dir_all(&dir);
-        let _ = std::fs::write(path, "off\n");
-    }
-}
-
-fn latest_release() -> Result<String, Box<dyn std::error::Error>> {
-    let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(15))
-        .user_agent(format!("GrimliteRi/{VERSION}"))
-        .build()?;
-    let body = client
-        .get(RELEASES_API)
-        .header("Accept", "application/vnd.github+json")
-        .send()?
-        .error_for_status()?
-        .text()?;
-    let release: serde_json::Value = serde_json::from_str(&body)?;
-    let tag = release["tag_name"]
-        .as_str()
-        .ok_or("no tag_name in the release")?;
-    Ok(tag.to_string())
-}
-
-/// "v1.0.2" / "1.0.2" -> (1, 0, 2); missing parts are 0.
-fn parse_version(text: &str) -> Option<(u32, u32, u32)> {
-    let mut parts = text.trim().trim_start_matches('v').split('.');
-    let mut next = || -> Option<u32> { parts.next().map_or(Some(0), |p| p.parse().ok()) };
-    Some((next()?, next()?, next()?))
-}
-
 #[cfg(test)]
 mod tests {
-    use super::parse_version;
-
     #[test]
     fn performance_mode_is_read_back_as_it_was_saved() {
         use super::Performance;
@@ -1678,15 +1697,6 @@ mod tests {
         assert_eq!(Performance::Off.scale(), 1.0);
         assert!(Performance::Balanced.scale() < 1.0);
         assert!(Performance::Fast.scale() < Performance::Balanced.scale());
-    }
-
-    #[test]
-    fn versions() {
-        assert_eq!(parse_version("v1.0.2"), Some((1, 0, 2)));
-        assert_eq!(parse_version("1.1"), Some((1, 1, 0)));
-        assert_eq!(parse_version("v2"), Some((2, 0, 0)));
-        assert_eq!(parse_version("v1.0-beta"), None);
-        assert!(parse_version("v1.0.10") > parse_version("1.0.9"));
     }
 
     const NEW: [&str; 8] = [
@@ -1792,6 +1802,95 @@ mod tests {
         }
         assert!(!vars.contains(&"RUFFLE_LEAN_POOLS"));
         assert_eq!(vars.len(), NEW.len() + 3);
+    }
+}
+
+#[cfg(test)]
+mod software_adapter_tests {
+    use super::{
+        Performance, SOFTWARE_DEFAULT_MEMORY_LIMIT_MB, compute_shape_eviction_unused_secs,
+        default_shape_store_mb, resolve_default_stage_quality, resolve_software_defaults,
+        resolve_software_renderer_choice,
+    };
+
+    #[test]
+    fn default_stage_quality_stays_high_on_vello_cpu_and_low_on_warp_fallback() {
+        use ruffle_render::quality::StageQuality;
+        assert_eq!(resolve_default_stage_quality(true, true), StageQuality::High);
+        assert_eq!(resolve_default_stage_quality(true, false), StageQuality::Low);
+        assert_eq!(resolve_default_stage_quality(false, false), StageQuality::High);
+        assert_eq!(resolve_default_stage_quality(false, true), StageQuality::High);
+    }
+
+    #[test]
+    fn software_renderer_selection_honors_adapter_and_env_override() {
+        assert!(resolve_software_renderer_choice(true, None));
+        assert!(!resolve_software_renderer_choice(false, None));
+        assert!(resolve_software_renderer_choice(false, Some("cpu")));
+        assert!(resolve_software_renderer_choice(false, Some("1")));
+        assert!(!resolve_software_renderer_choice(true, Some("wgpu")));
+        assert!(!resolve_software_renderer_choice(true, Some("0")));
+    }
+
+    #[test]
+    fn software_defaults_apply_when_unset_for_aqw() {
+        // vello_cpu keeps crisp 1.0x scale; WARP wgpu fallback uses Fast (0.7x).
+        let (perf_cpu, mem_cpu) =
+            resolve_software_defaults(true, true, false, Performance::Off, false, 0);
+        assert_eq!(perf_cpu, Performance::Off);
+        assert_eq!(mem_cpu, SOFTWARE_DEFAULT_MEMORY_LIMIT_MB);
+
+        let (perf_warp, mem_warp) =
+            resolve_software_defaults(true, false, false, Performance::Off, false, 0);
+        assert_eq!(perf_warp, Performance::Fast);
+        assert_eq!(mem_warp, SOFTWARE_DEFAULT_MEMORY_LIMIT_MB);
+    }
+
+    #[test]
+    fn software_defaults_respect_explicit_user_overrides() {
+        assert_eq!(
+            resolve_software_defaults(true, false, true, Performance::Off, true, 0),
+            (Performance::Off, 0)
+        );
+        assert_eq!(
+            resolve_software_defaults(true, false, true, Performance::Balanced, false, 0),
+            (Performance::Balanced, SOFTWARE_DEFAULT_MEMORY_LIMIT_MB)
+        );
+        assert_eq!(
+            resolve_software_defaults(true, false, false, Performance::Off, true, 1024),
+            (Performance::Fast, 1024)
+        );
+        assert_eq!(
+            resolve_software_defaults(false, false, false, Performance::Off, false, 0),
+            (Performance::Off, 0)
+        );
+    }
+
+    #[test]
+    fn shape_store_budget_scales_by_adapter_tier() {
+        assert_eq!(default_shape_store_mb(true, true), 64);
+        assert_eq!(default_shape_store_mb(true, false), 64);
+        assert_eq!(default_shape_store_mb(false, true), 128);
+        assert_eq!(default_shape_store_mb(false, false), 256);
+    }
+
+    #[test]
+    fn shape_eviction_unused_secs_tightens_on_software_adapter() {
+        assert_eq!(compute_shape_eviction_unused_secs(true, 32, 64), 180);
+        assert_eq!(compute_shape_eviction_unused_secs(true, 100, 64), 120);
+        assert_eq!(compute_shape_eviction_unused_secs(true, 150, 64), 60);
+        assert_eq!(compute_shape_eviction_unused_secs(true, 150, 0), 600);
+
+        assert_eq!(compute_shape_eviction_unused_secs(false, 128, 128), 600);
+        assert_eq!(compute_shape_eviction_unused_secs(false, 200, 128), 180);
+        assert_eq!(compute_shape_eviction_unused_secs(false, 300, 128), 120);
+    }
+
+    #[test]
+    fn performance_from_saved_parses_explicit_off() {
+        assert_eq!(Performance::from_saved("off\n"), Performance::Off);
+        assert_eq!(Performance::from_saved("balanced\n"), Performance::Balanced);
+        assert_eq!(Performance::from_saved("fast\n"), Performance::Fast);
     }
 }
 

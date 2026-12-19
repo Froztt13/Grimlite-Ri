@@ -155,6 +155,7 @@ impl MovieViewRenderer {
 pub struct MovieView {
     renderer: Arc<MovieViewRenderer>,
     texture: wgpu::Texture,
+    view: wgpu::TextureView,
     bind_group: wgpu::BindGroup,
     #[cfg(feature = "tracy_images")]
     tracy_frame_captures: crate::tracy::FrameCapturesHolder,
@@ -179,7 +180,9 @@ impl MovieView {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
         let view = texture.create_view(&Default::default());
@@ -202,6 +205,7 @@ impl MovieView {
         Self {
             renderer,
             texture,
+            view,
             bind_group,
             #[cfg(feature = "tracy_images")]
             tracy_frame_captures,
@@ -212,6 +216,82 @@ impl MovieView {
     /// the present thread after this view may have been resized.
     pub fn bind_group(&self) -> wgpu::BindGroup {
         self.bind_group.clone()
+    }
+
+    /// Uploads a contiguous horizontal band of premultiplied RGBA8 pixels into this view's
+    /// texture (used by `ruffle_render_software::SoftwareRenderBackend` on CPU adapters).
+    pub fn upload_rgba_rows(
+        &self,
+        queue: &wgpu::Queue,
+        width: u32,
+        y_offset: u32,
+        rows_height: u32,
+        rgba_rows: &[u8],
+    ) {
+        if width == 0 || rows_height == 0 {
+            return;
+        }
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d {
+                    x: 0,
+                    y: y_offset,
+                    z: 0,
+                },
+                aspect: wgpu::TextureAspect::All,
+            },
+            rgba_rows,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width * 4),
+                rows_per_image: Some(rows_height),
+            },
+            wgpu::Extent3d {
+                width,
+                height: rows_height,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+}
+
+/// Bridges [`MovieView`] to [`ruffle_render_software::SoftwareTarget`] so the 2D CPU renderer
+/// uploads only changed scanline bands into the existing `MovieView` presentation texture.
+#[derive(Debug)]
+pub struct MovieViewSoftwareTarget {
+    view: MovieView,
+    descriptors: Arc<Descriptors>,
+}
+
+impl MovieViewSoftwareTarget {
+    pub fn new(view: MovieView, descriptors: Arc<Descriptors>) -> Self {
+        Self { view, descriptors }
+    }
+
+    pub fn bind_group(&self) -> wgpu::BindGroup {
+        self.view.bind_group()
+    }
+}
+
+impl ruffle_render_software::SoftwareTarget for MovieViewSoftwareTarget {
+    fn resize(&mut self, width: u32, height: u32) {
+        if self.view.width() != width || self.view.height() != height {
+            self.view.resize(&self.descriptors.device, width, height);
+        }
+    }
+
+    fn present_rgba(
+        &mut self,
+        width: u32,
+        _height: u32,
+        y_offset: u32,
+        rows_height: u32,
+        rgba_rows: &[u8],
+    ) {
+        self.view
+            .upload_rgba_rows(&self.descriptors.queue, width, y_offset, rows_height, rgba_rows);
     }
 }
 
@@ -254,9 +334,9 @@ impl RenderTarget for MovieView {
     }
 
     fn get_next_texture(&mut self) -> Option<Self::Frame> {
-        Some(MovieViewFrame(
-            self.texture.create_view(&Default::default()),
-        ))
+        // `TextureView` is a ref-counted handle; cloning avoids allocating a new RTV descriptor
+        // on DX12/Vulkan every frame (recreated automatically when `resize` rebuilds `MovieView`).
+        Some(MovieViewFrame(self.view.clone()))
     }
 
     fn submit<I: IntoIterator<Item = wgpu::CommandBuffer>>(

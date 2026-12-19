@@ -2,7 +2,7 @@ use super::dialogs::export_bundle_dialog::ExportBundleDialogConfiguration;
 use super::{DialogDescriptor, FilePicker};
 use crate::backends::DesktopUiBackend;
 use crate::custom_event::RuffleEvent;
-use crate::gui::movie::{MovieView, MovieViewRenderer};
+use crate::gui::movie::{MovieView, MovieViewRenderer, MovieViewSoftwareTarget};
 use crate::gui::theme::ThemeController;
 use crate::gui::{MENU_HEIGHT, RuffleGui};
 use crate::player::{LaunchOptions, PlayerController};
@@ -22,6 +22,7 @@ use ruffle_render_wgpu::utils::{format_list, get_backend_names};
 use std::any::Any;
 use std::fs::File;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use url::Url;
@@ -47,6 +48,69 @@ struct GuiFrame {
     movie: Option<wgpu::BindGroup>,
 }
 
+/// Coordinates backpressure and frame coalescing when window presentation runs
+/// asynchronously on `PresentThread` (enabled by default on Windows).
+///
+/// Interactive `egui` overlays (`TabBar`, `NavBar`, detached tool windows) can
+/// request repaints faster than DXGI VSync drains the unbounded `PresentThread`
+/// channel, stalling the main thread behind `ensure_presented()` waits.
+#[derive(Default)]
+struct PresentBackpressure {
+    in_flight: AtomicUsize,
+    latest_seq: AtomicU64,
+    deferred_redraw: AtomicBool,
+}
+
+impl PresentBackpressure {
+    /// Marks a new frame as queued on `PresentThread` and returns its sequence number.
+    fn begin_frame(&self) -> u64 {
+        self.deferred_redraw.store(false, Ordering::SeqCst);
+        self.in_flight.fetch_add(1, Ordering::SeqCst);
+        self.latest_seq.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    /// Returns whether at least one `present_frame` job is still queued or running.
+    fn is_busy(&self) -> bool {
+        self.in_flight.load(Ordering::SeqCst) > 0
+    }
+
+    /// Returns whether a newer frame has already been queued after `seq`.
+    fn is_superseded(&self, seq: u64) -> bool {
+        seq != self.latest_seq.load(Ordering::Acquire)
+    }
+
+    /// Requests a follow-up redraw once the in-flight present finishes.
+    /// Returns `true` if `PresentThread` already became idle concurrently and the
+    /// caller should request the redraw immediately (Dekker `SeqCst` handshake).
+    fn defer_redraw(&self) -> bool {
+        self.deferred_redraw.store(true, Ordering::SeqCst);
+        self.in_flight.load(Ordering::SeqCst) == 0
+            && self.deferred_redraw.swap(false, Ordering::SeqCst)
+    }
+
+    /// Marks one queued/running frame complete. Returns `true` if the queue just
+    /// drained to zero and a deferred GUI redraw was pending.
+    fn finish_frame(&self) -> bool {
+        self.in_flight.fetch_sub(1, Ordering::SeqCst) == 1
+            && self.deferred_redraw.swap(false, Ordering::SeqCst)
+    }
+}
+
+/// RAII guard ensuring `PresentBackpressure::finish_frame` always runs even if a
+/// queued job exits early, panics, or is dropped during shutdown.
+struct PresentGuard {
+    state: Arc<PresentBackpressure>,
+    window: Arc<Window>,
+}
+
+impl Drop for PresentGuard {
+    fn drop(&mut self) {
+        if self.state.finish_frame() {
+            self.window.request_redraw();
+        }
+    }
+}
+
 /// Integration layer connecting wgpu+winit to egui.
 pub struct GuiController {
     descriptors: Arc<Descriptors>,
@@ -62,6 +126,9 @@ pub struct GuiController {
     /// AQW build: frames are submitted and shown from here (see
     /// `ruffle_render_wgpu::present`); none when that's off (`PresentThread::enabled`).
     present: Option<Arc<PresentThread>>,
+    /// Tracks queued/in-flight `PresentThread` frames to coalesce stale presents
+    /// and apply backpressure to GUI-only redraws on Windows.
+    present_state: Arc<PresentBackpressure>,
     /// AQW build: with the render thread, what draws the movie's texture, and the state of
     /// the movie's target it was read at (see `render`).
     movie_binds: Option<(u64, wgpu::BindGroup)>,
@@ -132,6 +199,45 @@ impl GuiController {
                 crate::mugetsu::graphics_startup_begin(true, false);
                 open(wgpu::Backends::VULKAN)?
             }
+            Ok((instance, surface, adapter, device, queue))
+                if wanted == wgpu::Backends::DX12
+                    && adapter.get_info().device_type == wgpu::DeviceType::Cpu
+                    && crate::mugetsu::saved_graphics().is_none()
+                    && crate::mugetsu::vulkan_crashed_before().is_none() =>
+            {
+                crate::mugetsu::graphics_startup_begin(true, false);
+                let has_hw_vulkan = {
+                    let probe = wgpu::Instance::new(wgpu::InstanceDescriptor {
+                        backends: wgpu::Backends::VULKAN,
+                        ..wgpu::InstanceDescriptor::new_without_display_handle()
+                    });
+                    futures::executor::block_on(probe.enumerate_adapters(wgpu::Backends::VULKAN))
+                        .into_iter()
+                        .any(|candidate| {
+                            candidate.get_info().device_type != wgpu::DeviceType::Cpu
+                        })
+                };
+                if has_hw_vulkan {
+                    tracing::warn!(
+                        "DirectX 12 selected a software adapter ({}); trying hardware Vulkan instead",
+                        adapter.get_info().name
+                    );
+                    drop((device, queue, adapter, surface, instance));
+                    match open(wgpu::Backends::VULKAN) {
+                        Ok(vulkan_opened) => vulkan_opened,
+                        Err(error) => {
+                            tracing::warn!(
+                                "Vulkan hardware fallback failed ({error}); returning to DirectX 12 software adapter"
+                            );
+                            crate::mugetsu::graphics_startup_begin(false, true);
+                            open(wgpu::Backends::DX12)?
+                        }
+                    }
+                } else {
+                    crate::mugetsu::graphics_startup_begin(false, true);
+                    (instance, surface, adapter, device, queue)
+                }
+            }
             opened => opened?,
         };
         let adapter_info = adapter.get_info();
@@ -152,6 +258,10 @@ impl GuiController {
             adapter_info.name,
             adapter_info.device_type
         );
+        if adapter_info.device_type == wgpu::DeviceType::Cpu {
+            crate::mugetsu::apply_software_adapter_defaults(&adapter_info.name);
+            window.set_title(&crate::window_title());
+        }
         if wanted.contains(wgpu::Backends::VULKAN) && adapter_info.backend != wgpu::Backend::Vulkan
         {
             aqw_warn_vulkan_fallback(&preferences, adapter_info.backend, &window, &event_loop);
@@ -214,7 +324,11 @@ impl GuiController {
             width: size.width,
             height: size.height,
             present_mode: Default::default(),
-            desired_maximum_frame_latency: 2,
+            desired_maximum_frame_latency: if crate::mugetsu::is_software_adapter() {
+                1
+            } else {
+                2
+            },
             alpha_mode: Default::default(),
             view_formats: Default::default(),
         };
@@ -291,6 +405,7 @@ impl GuiController {
             })),
             movie_view_renderer,
             present: PresentThread::enabled().then(|| PresentThread::new("present")),
+            present_state: Arc::new(PresentBackpressure::default()),
             movie_binds: None,
             size,
             no_gui,
@@ -386,6 +501,20 @@ impl GuiController {
         );
     }
 
+    /// Returns whether an asynchronous `PresentThread` job is currently queued or running.
+    /// Always `false` on platforms without `PresentThread` (macOS, Linux).
+    pub fn is_present_busy(&self) -> bool {
+        self.present.is_some() && self.present_state.is_busy()
+    }
+
+    /// Defers a GUI-only redraw until the in-flight `PresentThread` job completes,
+    /// or requests it immediately if `PresentThread` just became idle.
+    pub fn defer_gui_redraw(&self) {
+        if self.present.is_none() || self.present_state.defer_redraw() {
+            self.window.request_redraw();
+        }
+    }
+
     #[must_use]
     pub fn handle_event(&mut self, event: &WindowEvent) -> bool {
         if let WindowEvent::Resized(size) = &event {
@@ -428,9 +557,13 @@ impl GuiController {
         // skipping immediate GUI-only redraws avoids extra v-sync presents that stall typing/frames;
         // the input still reaches egui with the next movie frame.
         if response.repaint && (self.wants_redraws() || top_bar_event || response.consumed) {
-            let is_move = matches!(event, WindowEvent::CursorMoved { .. });
-            if !is_move || self.last_update.elapsed() >= Duration::from_millis(16) {
-                self.window.request_redraw();
+            if self.is_present_busy() {
+                self.defer_gui_redraw();
+            } else {
+                let is_move = matches!(event, WindowEvent::CursorMoved { .. });
+                if !is_move || self.last_update.elapsed() >= Duration::from_millis(16) {
+                    self.window.request_redraw();
+                }
             }
         }
         response.consumed
@@ -706,6 +839,11 @@ impl GuiController {
                     player.renderer_mut(),
                     |renderer: &mut WgpuRenderBackend<MovieView>| renderer.target().bind_group(),
                 )
+                .or_else(|| {
+                    (player.renderer() as &dyn Any)
+                        .downcast_ref::<ruffle_render_software::SoftwareRenderBackend<MovieViewSoftwareTarget>>()
+                        .map(|renderer| renderer.target().bind_group())
+                })
             };
             let Some(state) = render_thread::target_state::<MovieView>(player.renderer()) else {
                 return fresh(player);
@@ -737,7 +875,14 @@ impl GuiController {
             let egui_renderer = self.egui_renderer.clone();
             let movie_view_renderer = self.movie_view_renderer.clone();
             let window = self.window.clone();
+            let seq = self.present_state.begin_frame();
+            let present_state = self.present_state.clone();
+            let guard = PresentGuard {
+                state: present_state.clone(),
+                window: self.window.clone(),
+            };
             let job: ruffle_render_wgpu::present::Job = Box::new(move || {
+                let _guard = guard;
                 present_frame(
                     &descriptors,
                     &surface,
@@ -745,6 +890,7 @@ impl GuiController {
                     &movie_view_renderer,
                     &window,
                     frame,
+                    Some((&present_state, seq)),
                     #[cfg(feature = "tracy_images")]
                     tracy_frame_captures,
                 )
@@ -772,6 +918,7 @@ impl GuiController {
                 &self.movie_view_renderer,
                 &self.window,
                 frame,
+                None,
                 #[cfg(feature = "tracy_images")]
                 tracy_frame_captures,
             );
@@ -948,6 +1095,7 @@ fn present_frame(
     movie_view_renderer: &MovieViewRenderer,
     window: &Window,
     mut frame: GuiFrame,
+    coalesce: Option<(&PresentBackpressure, u64)>,
     #[cfg(feature = "tracy_images")] tracy_frame_captures: crate::tracy::FrameCapturesHolder,
 ) {
     // The UI's texture changes first (a font atlas, say): a frame that can't be drawn must not
@@ -957,6 +1105,14 @@ fn present_frame(
         for image_delta in &image_deltas {
             egui_renderer.update_texture(&descriptors.device, &descriptors.queue, id, image_delta);
         }
+    }
+    // If a newer frame is already queued on `PresentThread`, skip swapchain acquire/present
+    // so superseded frames do not stall behind extra DXGI VSync intervals.
+    if let Some((state, seq)) = coalesce
+        && state.is_superseded(seq)
+    {
+        free_textures(&mut egui_renderer, &mut frame);
+        return;
     }
     let mut slot = lock(surface);
     // Laid out for another size: the window was resized after this frame was queued (the
@@ -1315,7 +1471,7 @@ fn aqw_warn_vulkan_fallback(
     let _ = std::fs::create_dir_all(&preferences.cli.config);
     let _ = std::fs::write(&marker, name);
     // Shown in the game window once it's up (see `gui::prompt`); the game keeps loading.
-    let _ = events.send_event(RuffleEvent::MugetsuNotice(
+    let _ = events.send_event(RuffleEvent::ClientNotice(
         crate::mugetsu::Notice::VulkanUnavailable { name, slower },
     ));
 }
@@ -1327,7 +1483,7 @@ fn fps_counter(ctx: &egui::Context, top: f64) -> usize {
     let fps = f32::from_bits(crate::mugetsu::SHOWN_FPS.load(std::sync::atomic::Ordering::Relaxed));
     let text = format!("{fps:.0} FPS");
     let origin = pos2(8.0, top as f32 / ctx.pixels_per_point() + 8.0);
-    let painter = ctx.layer_painter(LayerId::new(Order::Background, Id::new("mugetsu_fps")));
+    let painter = ctx.layer_painter(LayerId::new(Order::Background, Id::new("grimlite_fps")));
     let galley = painter.layout_no_wrap(
         text,
         FontId::monospace(12.0),
@@ -1353,4 +1509,40 @@ fn fps_counter(ctx: &egui::Context, top: f64) -> usize {
         Color32::from_rgb(232, 234, 242),
     );
     3
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PresentBackpressure;
+
+    #[test]
+    fn backpressure_coalesces_superseded_frames_and_wakes_deferred_redraw() {
+        let state = PresentBackpressure::default();
+        assert!(!state.is_busy());
+
+        let seq1 = state.begin_frame();
+        assert!(state.is_busy());
+        assert!(!state.is_superseded(seq1));
+
+        // Deferring while busy does not trigger an immediate wakeup.
+        assert!(!state.defer_redraw());
+
+        // Queueing a newer frame supersedes seq1 and clears the prior deferred flag.
+        let seq2 = state.begin_frame();
+        assert!(state.is_superseded(seq1));
+        assert!(!state.is_superseded(seq2));
+
+        // Defer again while two frames are in flight.
+        assert!(!state.defer_redraw());
+        // Finishing the superseded frame does not wake yet because seq2 is still in flight.
+        assert!(!state.finish_frame());
+        assert!(state.is_busy());
+
+        // Finishing the last in-flight frame wakes the deferred GUI redraw exactly once.
+        assert!(state.finish_frame());
+        assert!(!state.is_busy());
+
+        // Deferring while idle triggers an immediate redraw wakeup.
+        assert!(state.defer_redraw());
+    }
 }

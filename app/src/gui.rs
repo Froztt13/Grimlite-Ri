@@ -4,7 +4,7 @@ pub mod dialogs;
 mod locale;
 mod menu_bar;
 mod movie;
-mod mugetsu_menu;
+mod client_menu;
 mod picker;
 mod prompt;
 mod theme;
@@ -17,7 +17,7 @@ pub use locale::available_languages;
 pub use locale::optional_text;
 pub use locale::text;
 pub use locale::text_with_args;
-pub use movie::MovieView;
+pub use movie::{MovieView, MovieViewSoftwareTarget};
 pub use picker::FilePicker;
 use ruffle_frontend_utils::content::ContentDescriptor;
 pub use theme::ThemePreference;
@@ -278,21 +278,18 @@ impl RuffleGui {
         {
             match self.prompts.remove(0).into_action(picked) {
                 Some(Action::RestartWithGraphics(choice)) => {
-                    let _ = self.event_loop.send_event(RuffleEvent::MugetsuSetting(
+                    let _ = self.event_loop.send_event(RuffleEvent::ClientSetting(
                         crate::mugetsu::Setting::RestartWithGraphics(choice),
                     ));
                 }
-                Some(Action::OpenReleasesPage) => crate::mugetsu::open_releases_page(),
                 Some(Action::OpenGraphicsSettings) => crate::mugetsu::open_graphics_settings(),
-                Some(Action::SkipVersion(version)) => crate::mugetsu::skip_update(&version),
-                Some(Action::StopUpdateReminders) => crate::mugetsu::set_update_reminders(false),
                 Some(Action::Restart) => {
-                    let _ = self.event_loop.send_event(RuffleEvent::MugetsuSetting(
+                    let _ = self.event_loop.send_event(RuffleEvent::ClientSetting(
                         crate::mugetsu::Setting::Restart,
                     ));
                 }
                 Some(Action::TurnOnPerformance(level)) => {
-                    let _ = self.event_loop.send_event(RuffleEvent::MugetsuSetting(
+                    let _ = self.event_loop.send_event(RuffleEvent::ClientSetting(
                         crate::mugetsu::Setting::Performance(level),
                     ));
                 }

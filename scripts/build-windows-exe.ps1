@@ -64,7 +64,17 @@ $StageDir = Join-Path $RootDir (Join-Path "dist" (Join-Path "windows" $Profile))
 if (Test-Path $StageDir) {
     Remove-Item -Path $StageDir -Recurse -Force
 }
-New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
+New-Item -ItemType Directory -Force -Path (Join-Path $StageDir "licenses") | Out-Null
+Copy-Item -Path (Join-Path $RootDir "LICENSE") -Destination $StageDir -Force
+Copy-Item -Path (Join-Path $RootDir "THIRD-PARTY-NOTICES.md") -Destination $StageDir -Force
+$RuffleLicense = Join-Path $RootDir "ruffle\LICENSE.md"
+if (Test-Path $RuffleLicense) {
+    Copy-Item -Path $RuffleLicense -Destination (Join-Path $StageDir "licenses\RUFFLE-LICENSE.md") -Force
+}
+$OpenH264License = Join-Path $RootDir "app\assets\OpenH264-license.txt"
+if (Test-Path $OpenH264License) {
+    Copy-Item -Path $OpenH264License -Destination (Join-Path $StageDir "licenses\OpenH264-license.txt") -Force
+}
 
 if ($BuildApp) {
     $AppExe = Join-Path $TargetOutDir "grimlite-ri.exe"
@@ -97,7 +107,12 @@ if ($Zip) {
 
     if ($BuildApp) {
         $AppZip = Join-Path $DistDir "grimlite-ri-$Version-windows-x64.zip"
-        $AppItems = @((Join-Path $StageDir "grimlite-ri.exe"))
+        $AppItems = @(
+            (Join-Path $StageDir "grimlite-ri.exe"),
+            (Join-Path $StageDir "LICENSE"),
+            (Join-Path $StageDir "THIRD-PARTY-NOTICES.md"),
+            (Join-Path $StageDir "licenses")
+        )
         $StagedBots = Join-Path $StageDir "bots"
         if (Test-Path $StagedBots) {
             $AppItems += $StagedBots
@@ -108,7 +123,13 @@ if ($Zip) {
 
     if ($BuildHeadless) {
         $HeadlessZip = Join-Path $DistDir "grimlite-headless-$Version-windows-x64.zip"
-        Compress-Archive -Path (Join-Path $StageDir "grimlite-headless.exe") -DestinationPath $HeadlessZip -Force
+        $HeadlessItems = @(
+            (Join-Path $StageDir "grimlite-headless.exe"),
+            (Join-Path $StageDir "LICENSE"),
+            (Join-Path $StageDir "THIRD-PARTY-NOTICES.md"),
+            (Join-Path $StageDir "licenses")
+        )
+        Compress-Archive -Path $HeadlessItems -DestinationPath $HeadlessZip -Force
         Write-Host "==> Created archive: $HeadlessZip"
     }
 }

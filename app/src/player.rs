@@ -5,7 +5,7 @@ use crate::backends::{
 use crate::cli::FilesystemAccessMode;
 use crate::cli::GameModePreference;
 use crate::custom_event::RuffleEvent;
-use crate::gui::{FilePicker, MovieView};
+use crate::gui::{FilePicker, MovieView, MovieViewSoftwareTarget};
 use crate::preferences::GlobalPreferences;
 use crate::{CALLSTACK, RENDER_INFO, SWF_INFO};
 use anyhow::anyhow;
@@ -22,10 +22,10 @@ use ruffle_frontend_utils::content::{ContentDescriptor, PlayingContent};
 use ruffle_frontend_utils::player_options::PlayerOptions;
 use ruffle_frontend_utils::recents::Recent;
 use ruffle_render::backend::RenderBackend;
-use ruffle_render::quality::StageQuality;
 use ruffle_render_wgpu::backend::WgpuRenderBackend;
 use ruffle_render_wgpu::clap::PowerPreference;
 use ruffle_render_wgpu::descriptors::Descriptors;
+use ruffle_render_wgpu::target::RenderTarget as _;
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -281,18 +281,35 @@ impl ActivePlayer {
             GameModePreference::Off => false,
         };
 
-        let renderer = WgpuRenderBackend::new(descriptors, movie_view)
-            .map_err(|e| anyhow!(e.to_string()))
-            .expect("Couldn't create wgpu rendering backend");
-        RENDER_INFO.with(|i| *i.borrow_mut() = Some(renderer.debug_info().to_string()));
-        // AQW build: with the render thread on, pictures are recorded there (see
-        // `ruffle_render_wgpu::render_thread`).
-        let renderer: Box<dyn RenderBackend> = if ruffle_render_wgpu::render_thread::enabled() {
-            Box::new(ruffle_render_wgpu::render_thread::ThreadedBackend::new(
-                renderer,
-            ))
-        } else {
+        let renderer: Box<dyn RenderBackend> = if crate::mugetsu::use_software_renderer() {
+            // `vello_cpu` rasterizes exact curves with analytic AA at any scale/stretch, so
+            // Lyon soft-edge skirts (`flash_aa`) are unnecessary and would otherwise multiply
+            // `TessellationCache` entries and glyph re-registrations.
+            ruffle_render::tessellator::set_flash_aa(false);
+            ruffle_render::tessellator::set_edge_mode(ruffle_render::tessellator::EdgeMode::Off);
+            let dims = ruffle_render::backend::ViewportDimensions {
+                width: movie_view.width(),
+                height: movie_view.height(),
+                scale_factor: window.scale_factor(),
+            };
+            let target = MovieViewSoftwareTarget::new(movie_view, descriptors);
+            let renderer = ruffle_render_software::SoftwareRenderBackend::new(target, dims);
+            RENDER_INFO.with(|i| *i.borrow_mut() = Some(renderer.debug_info().to_string()));
             Box::new(renderer)
+        } else {
+            let renderer = WgpuRenderBackend::new(descriptors, movie_view)
+                .map_err(|e| anyhow!(e.to_string()))
+                .expect("Couldn't create wgpu rendering backend");
+            RENDER_INFO.with(|i| *i.borrow_mut() = Some(renderer.debug_info().to_string()));
+            // AQW build: with the render thread on, pictures are recorded there (see
+            // `ruffle_render_wgpu::render_thread`).
+            if ruffle_render_wgpu::render_thread::enabled() {
+                Box::new(ruffle_render_wgpu::render_thread::ThreadedBackend::new(
+                    renderer,
+                ))
+            } else {
+                Box::new(renderer)
+            }
         };
 
         if opt.player.dummy_external_interface.unwrap_or_default() {
@@ -349,7 +366,11 @@ impl ActivePlayer {
             .with_autoplay(true)
             .with_letterbox(opt.player.letterbox.unwrap_or(Letterbox::On))
             .with_max_execution_duration(opt.player.max_execution_duration.unwrap_or(Duration::MAX))
-            .with_quality(opt.player.quality.unwrap_or(StageQuality::High))
+            .with_quality(
+                opt.player
+                    .quality
+                    .unwrap_or_else(crate::mugetsu::default_stage_quality),
+            )
             .with_align(
                 opt.player.align.unwrap_or_default(),
                 opt.player.force_align.unwrap_or_default(),

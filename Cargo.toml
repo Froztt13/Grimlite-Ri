@@ -1,7 +1,7 @@
 [workspace]
 members = ["host", "bot", "frontend", "egui_ui", "app", "headless", "android"]
 default-members = ["app"]
-# `ruffle/` is the muktiarafi/ruffle-aqw submodule (Ruffle + Mugetsu 2.0.0 + Turu patches).
+# `ruffle/` is our Froztt13/ruffle-aqw submodule (synced directly from ruffle-rs/ruffle + AQW patches).
 exclude = ["ruffle"]
 resolver = "2"
 
@@ -43,7 +43,7 @@ tokio = "1.52.3"
 toml_edit = "0.25.4"
 tracing = "0.1.43"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
-url = "2.5.8"
+url = "2.5.9"
 walkdir = "2.5.0"
 wgpu = "30.0.1"
 zip = { version = "9.0.5", default-features = false }

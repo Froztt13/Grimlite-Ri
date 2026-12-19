@@ -1,6 +1,5 @@
-//! AQW build (Mugetsu): the right-click menu's settings as a "Mugetsu" menu in Ruffle's menu
-//! bar (shown with --gui). Changes go through the same events as the right-click menu, so
-//! they're applied the same way.
+//! Grimlite Ri menu-bar settings panel (mirrors the right-click settings rows and dispatches
+//! changes through the same `RuffleEvent::ClientSetting` channel).
 
 use crate::custom_event::RuffleEvent;
 use crate::gui::context_menu::*;
@@ -10,7 +9,7 @@ use winit::event_loop::EventLoopProxy;
 
 pub fn contents(ui: &mut Ui, event_loop: &EventLoopProxy<RuffleEvent>) {
     let send = |setting| {
-        let _ = event_loop.send_event(RuffleEvent::MugetsuSetting(setting));
+        let _ = event_loop.send_event(RuffleEvent::ClientSetting(setting));
     };
     let settings = MenuSettings::now();
     panel_style(ui.style_mut());

@@ -1058,18 +1058,27 @@ mod runtime {
         Some((field("MemAvailable")?, field("MemTotal")?))
     }
 
-    /// Frees unused shapes (>2 min) and idle pooled GPU textures across all tabs.
-    fn trim_tabs_memory(tabs: &mut [AndroidTab], why: &str) {
+    /// Frees unused shapes (>2 min), idle pooled GPU textures, and optionally unused SWF
+    /// libraries across all tabs. Sweeping unused libraries during low-memory / background trims
+    /// helps prevent Android LMK kills during long room-hopping farming sessions.
+    fn trim_tabs_memory(tabs: &mut [AndroidTab], why: &str, sweep_libraries: bool) {
         let shapes = ruffle_core::evict_unused_shapes(120);
+        let mut freed_libs = 0usize;
         for tab in tabs.iter_mut() {
             if let Some(mut p) = TabPlayerGuard::try_lock(&tab.player, &tab.segments) {
+                if sweep_libraries {
+                    let (libs, _) = p.free_unused_libraries_now();
+                    freed_libs += libs;
+                }
                 ruffle_render_wgpu::render_thread::with_wgpu_backend::<GpuTextureTarget, _>(
                     p.renderer_mut(),
                     |r| r.aqw_trim_memory(),
                 );
             }
         }
-        log::info!("memory trim ({why}): freed {shapes} unused shapes and spare GPU textures");
+        log::info!(
+            "memory trim ({why}): freed {shapes} unused shapes, {freed_libs} unused SWFs, and spare GPU textures"
+        );
     }
 
     /// On-demand aggressive trim (Game Options -> "Free Memory Now"): unloads unused SWF
@@ -2687,7 +2696,7 @@ mod runtime {
                     *surface = None;
                     *held_window = None;
                     let _ = done.send(());
-                    trim_tabs_memory(tabs, "window detached");
+                    trim_tabs_memory(tabs, "window detached", false);
                 }
                 EngineMsg::InitWindow => {
                     if let Some(native_win) = app.native_window() {
@@ -3121,7 +3130,7 @@ mod runtime {
                     *ui_dirty = true;
                 }
                 EngineMsg::TrimMemory(level) => {
-                    trim_tabs_memory(tabs, &format!("Android onTrimMemory({level})"));
+                    trim_tabs_memory(tabs, &format!("Android onTrimMemory({level})"), true);
                 }
                 EngineMsg::FreeMemoryNow => {
                     free_tabs_memory_now(tabs, mobile_perf);
@@ -3264,6 +3273,7 @@ mod runtime {
                             available >> 20,
                             total >> 20
                         ),
+                        true,
                     );
                 }
             }
@@ -3289,7 +3299,7 @@ mod runtime {
                         }
                     }
                     if changed {
-                        trim_tabs_memory(&mut tabs, "background 60s auto-headless");
+                        trim_tabs_memory(&mut tabs, "background 60s auto-headless", true);
                         ui_dirty = true;
                     }
                 }

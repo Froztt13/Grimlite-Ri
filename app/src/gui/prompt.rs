@@ -1,6 +1,5 @@
-//! AQW build (Mugetsu): questions and notices in the game window, in the style of Mugetsu's
-//! right-click menu: before restarting with another graphics API, a new version, and the
-//! one-time graphics tips. Native message boxes were unreliable: one opened from winit's event
+//! In-window modal prompts and notices for Grimlite Ri (graphics API restarts and one-time
+//! performance/GPU tips). Native message boxes were unreliable: one opened from winit's event
 //! handler was never shown (see `gui::RuffleGui::ask_graphics_restart`), and those from
 //! background threads could open behind the game.
 
@@ -16,13 +15,8 @@ const WIDTH: f32 = 330.0;
 /// What answering a prompt does.
 pub enum Action {
     RestartWithGraphics(Option<Graphics>),
-    OpenReleasesPage,
     OpenGraphicsSettings,
-    /// No more reminders for this version (newer ones still are).
-    SkipVersion(String),
-    /// No more reminders at all (the right-click menu turns them back on).
-    StopUpdateReminders,
-    /// Mugetsu starts again as it is (see `Prompt::interpolation_restart`).
+    /// Grimlite Ri restarts with the updated settings (see `Prompt::interpolation_restart`).
     Restart,
     /// Performance mode at this level (see `Notice::PerformanceMode`).
     TurnOnPerformance(crate::mugetsu::Performance),
@@ -71,10 +65,10 @@ impl Prompt {
         }
     }
 
-    /// Shown when frame interpolation is turned on in a Mugetsu that started without it:
-    /// the render thread, which is where interpolation gets its pictures from in a crowded
-    /// room, is only set up when Mugetsu starts (see `mugetsu::render_thread_needs_restart`).
-    /// It needs one of its buttons (Enter may be meant for the chat, and would restart).
+    /// Shown when frame interpolation is turned on after Grimlite Ri started without it:
+    /// the render thread, which feeds interpolation frames in crowded rooms, is only set up
+    /// at startup (see `mugetsu::render_thread_needs_restart`).
+    /// It needs one of its buttons (Enter may be meant for chat, and would restart).
     pub fn interpolation_restart() -> Self {
         Self {
             title: "Restart Grimlite Ri for full speed?".to_string(),
@@ -99,22 +93,6 @@ impl Prompt {
 
     pub fn notice(notice: Notice) -> Self {
         match notice {
-            // Closing it (or "Remind me later") asks again at the next start, as does
-            // "Download" while this version is still the one running.
-            Notice::UpdateAvailable { latest, current } => Self {
-                title: format!("Grimlite Ri {latest} is available"),
-                body: format!("You have {current}. Open the download page?"),
-                hint: None,
-                buttons: vec![
-                    ("Download", Some(Action::OpenReleasesPage)),
-                    ("Remind me later", None),
-                ],
-                links: vec![
-                    ("Skip this version", Action::SkipVersion(latest)),
-                    ("Don't remind me again", Action::StopUpdateReminders),
-                ],
-                asked: false,
-            },
             Notice::BuiltInGraphics { chosen, dedicated } => Self {
                 title: "Grimlite Ri is on your built-in graphics".to_string(),
                 body: if cfg!(windows) {
@@ -177,7 +155,7 @@ impl Prompt {
             Notice::VulkanUnavailable { name, slower } => Self {
                 title: "Vulkan isn't available".to_string(),
                 body: format!(
-                    "Mugetsu is using {name} instead. {} Updating your graphics driver \
+                    "Grimlite Ri is using {name} instead. {} Updating your graphics driver \
                     usually makes Vulkan available (NVIDIA GTX 600, AMD Radeon HD 7000, \
                     Intel 6th-gen Core or newer).",
                     if slower {
@@ -220,7 +198,7 @@ impl Prompt {
         // Sized with the window, like the right-click menu.
         let z = (egui_ctx.content_rect().height() / 1000.0).clamp(0.6, 1.0);
         let mut picked = None;
-        let modal = Modal::new(Id::new("mugetsu_prompt"))
+        let modal = Modal::new(Id::new("grimlite_prompt"))
             .backdrop_color(Color32::from_black_alpha(120))
             .frame(
                 Frame::new()
@@ -335,17 +313,13 @@ mod tests {
     use super::*;
     use egui::{Event, PointerButton, RawInput, Rect, pos2};
 
-    /// Window sizes in points: Mugetsu's own, a small one and a big one.
+    /// Window sizes in points: Grimlite Ri's default, a small one, and a big one.
     const WINDOWS: [(f32, f32); 3] = [(960.0, 580.0), (640.0, 400.0), (1920.0, 1080.0)];
 
     /// Every kind of prompt, the graphics question first, with long names.
     fn prompts() -> Vec<Prompt> {
         vec![
             Prompt::graphics(None),
-            Prompt::notice(Notice::UpdateAvailable {
-                latest: "1.10.12".to_string(),
-                current: "1.6.0".to_string(),
-            }),
             Prompt::notice(Notice::BuiltInGraphics {
                 chosen: "Intel(R) Iris(R) Xe Graphics".to_string(),
                 dedicated: "NVIDIA GeForce RTX 4060 Laptop GPU".to_string(),
@@ -394,7 +368,7 @@ mod tests {
             assert_eq!(pass(&ctx, prompt, size, Vec::new()), None);
         }
         let rect = ctx
-            .memory(|memory| memory.area_rect(Id::new("mugetsu_prompt")))
+            .memory(|memory| memory.area_rect(Id::new("grimlite_prompt")))
             .expect("the prompt has a box");
         (ctx, rect)
     }

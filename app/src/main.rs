@@ -200,13 +200,11 @@ fn panic_hook(info: &PanicHookInfo) {
         .show();
 }
 
-/// AQW build (Mugetsu): the release ships this player as Mugetsu.exe, started by double-click
-/// without arguments. Without a movie it plays AdventureQuest Worlds with Mugetsu's settings (the
-/// ones Artix's own launcher uses for its Ruffle mode); options given on the command line win over
-/// those defaults. `--no-obs` turns off OBS's Game Capture hook (its Vulkan layer) for the game.
-fn mugetsu_args() -> Vec<std::ffi::OsString> {
-    const AQW_LOADER_URL: &str = "https://game.aq.com/game/gamefiles/Loader3.swf?ver=a";
-
+/// Grimlite Ri desktop defaults when launched without an explicit movie argument.
+/// Without a movie it launches AQW through the embedded host SWF with Grimlite Ri's
+/// runtime defaults; command-line options override those defaults. `--no-obs` disables
+/// OBS's Game Capture Vulkan layer hook.
+fn default_launch_args() -> Vec<std::ffi::OsString> {
     let mut args: Vec<std::ffi::OsString> = env::args_os().collect();
     let is = |arg: &std::ffi::OsString, flag: &str| {
         arg.to_str().is_some_and(|a| a.eq_ignore_ascii_case(flag))
@@ -249,11 +247,6 @@ fn mugetsu_args() -> Vec<std::ffi::OsString> {
         // (`RUFFLE_TEST_MEMORY_LIMIT_MB=<n>`, testing: the memory limit.)
         if env::var_os("RUFFLE_TEST_MEMORY_LIMIT_MB").is_some() {
             mugetsu::load_memory_limit();
-        }
-        // (`RUFFLE_TEST_SHOW_FPS=1`, testing: the FPS counter is shown, as a player can have
-        // it; its changing number makes the window be drawn between the movie's pictures.)
-        if env::var_os("RUFFLE_TEST_SHOW_FPS").is_some() {
-            mugetsu::show_fps_for_test();
         }
         return args;
     }
@@ -357,6 +350,42 @@ fn mugetsu_args() -> Vec<std::ffi::OsString> {
     full
 }
 
+/// Lowers background Rayon worker threads below normal priority so vector tessellation and
+/// segment encoding never starve the main frame, AVM2, or audio threads.
+fn lower_worker_thread_priority() {
+    #[cfg(windows)]
+    windows::lower_worker_thread_priority();
+
+    #[cfg(target_os = "macos")]
+    {
+        // `QOS_CLASS_UTILITY` (0x11 from `<sys/qos.h>`) steers background tessellation onto
+        // Apple Silicon efficiency cores while keeping performance cores free for gameplay.
+        const QOS_CLASS_UTILITY: u32 = 0x11;
+        unsafe extern "C" {
+            fn pthread_set_qos_class_self_np(qos_class: u32, relative_priority: i32) -> i32;
+        }
+        // SAFETY: standard macOS libSystem thread QoS hint for the calling thread.
+        unsafe {
+            let _ = pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        // `PRIO_PROCESS` (0) with `who = 0` adjusts the calling thread's nice value on Linux.
+        // Raising nice to +10 is always permitted for unprivileged processes; errors are ignored.
+        const PRIO_PROCESS: i32 = 0;
+        const WORKER_NICE: i32 = 10;
+        unsafe extern "C" {
+            fn setpriority(which: i32, who: u32, prio: i32) -> i32;
+        }
+        // SAFETY: standard libc `setpriority` hint for the calling thread.
+        unsafe {
+            let _ = setpriority(PRIO_PROCESS, 0, WORKER_NICE);
+        }
+    }
+}
+
 fn main() -> Result<(), Error> {
     // Configure global Rayon worker pool across all logical CPU cores (P + E cores on Apple Silicon,
     // all threads on x86_64/ARM64) so Ruffle's parallel segment encoding (`segments::finish_encoders`)
@@ -367,6 +396,7 @@ fn main() -> Result<(), Error> {
     let _ = rayon::ThreadPoolBuilder::new()
         .num_threads(worker_threads)
         .thread_name(|i| format!("grimlite-rayon-{i}"))
+        .start_handler(|_| lower_worker_thread_priority())
         .build_global();
 
     // AQW build: started again after a graphics change: the previous Mugetsu ends first.
@@ -388,7 +418,7 @@ fn main() -> Result<(), Error> {
     #[cfg(windows)]
     windows::aqw_tune_process();
 
-    let opt = Opt::parse_from(mugetsu_args());
+    let opt = Opt::parse_from(default_launch_args());
 
     #[cfg(feature = "shell-completions")]
     if let Some(shell) = opt.completions {

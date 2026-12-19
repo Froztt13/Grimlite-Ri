@@ -32,6 +32,10 @@ const STAGE_W: u32 = 958;
 const STAGE_H: u32 = 550;
 /// 8 MB stack for Ruffle AVM2 execution on non-main threads (prevents 512KB macOS / 1MB Windows stack overflows).
 const RUFFLE_THREAD_STACK_SIZE: usize = 8 * 1024 * 1024;
+/// Periodic sweep interval for unused SWF libraries & allocator pages during overnight multi-account runs.
+const HEADLESS_MEMORY_SWEEP_EVERY: Duration = Duration::from_secs(300);
+/// Maximum idle wakeup slice between frames; incoming events still wake immediately.
+const IDLE_RECV_SLICE: Duration = Duration::from_millis(200);
 
 /// Single shared lightweight Tokio runtime for all headless tabs (avoids spawning N * CPU-cores threads).
 fn shared_tokio_runtime() -> &'static tokio::runtime::Runtime {
@@ -218,10 +222,24 @@ impl HeadlessEngine {
 
                 // Main windowless tick loop
                 let mut last_tick = Instant::now();
+                let mut last_memory_sweep = Instant::now();
                 while run_flag.load(Ordering::Acquire) {
                     let now = Instant::now();
                     let next_frame = if let Ok(mut p) = player.lock() {
                         p.tick(FloatDuration::from_std(now.duration_since(last_tick)));
+                        if bot_engine.is_logged_in()
+                            && now.duration_since(last_memory_sweep) >= HEADLESS_MEMORY_SWEEP_EVERY
+                        {
+                            last_memory_sweep = now;
+                            let (freed_libs, _) = p.free_unused_libraries_now();
+                            // SAFETY: returns unused mimalloc pages for this account thread.
+                            unsafe { libmimalloc_sys::mi_collect(false) };
+                            if freed_libs > 0 {
+                                bot_engine.logs.push_debug(format!(
+                                    "[Headless] Swept {freed_libs} unused SWF libraries"
+                                ));
+                            }
+                        }
                         now + p.time_til_next_frame()
                     } else {
                         now + Duration::from_millis(50)
@@ -231,7 +249,7 @@ impl HeadlessEngine {
                     loop {
                         let wait = next_frame
                             .saturating_duration_since(Instant::now())
-                            .min(Duration::from_millis(50));
+                            .min(IDLE_RECV_SLICE);
                         match events.recv_timeout(wait) {
                             Ok(EngineEvent::TaskPoll(task)) => {
                                 task.run();
@@ -263,6 +281,9 @@ impl HeadlessEngine {
 
                 bot_engine.stop_bot();
                 bot_engine.set_game_loaded(false);
+                drop(player);
+                // SAFETY: force-return this stopped account thread's freed pages to the OS.
+                unsafe { libmimalloc_sys::mi_collect(true) };
                 bot_engine
                     .logs
                     .push_debug("[Headless] NullRenderer stopped");

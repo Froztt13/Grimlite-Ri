@@ -196,8 +196,8 @@ impl MenuBar {
                         ui.close();
                     }
                 });
-                // AQW build: Mugetsu's settings.
-                super::mugetsu_menu::menu_button(ui, &self.event_loop);
+                // Grimlite Ri client settings menu.
+                super::client_menu::menu_button(ui, &self.event_loop);
             });
         });
     }

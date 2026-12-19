@@ -501,12 +501,18 @@ fn free_memory(player: &mut ruffle_core::Player, thorough: bool) -> Freed {
     let started = Instant::now();
     let shapes = ruffle_core::evict_unused_shapes(30);
     let shapes_done = Instant::now();
-    ruffle_render_wgpu::render_thread::with_wgpu_backend(
+    if ruffle_render_wgpu::render_thread::with_wgpu_backend(
         player.renderer_mut(),
         |r: &mut ruffle_render_wgpu::backend::WgpuRenderBackend<crate::gui::MovieView>| {
             r.aqw_trim_memory()
         },
-    );
+    )
+    .is_none()
+        && let Some(soft) = (player.renderer_mut() as &mut dyn std::any::Any)
+            .downcast_mut::<ruffle_render_software::SoftwareRenderBackend<crate::gui::MovieViewSoftwareTarget>>()
+    {
+        soft.trim_memory();
+    }
     let textures_done = Instant::now();
     let heap_waited = thorough || heap_return_waits();
     // SAFETY: plain calls into the allocator, each on a thread that allocates with it.
@@ -596,20 +602,14 @@ fn memory_watch(player: &mut ruffle_core::Player) {
     // small, 3 minutes above `mugetsu::shape_store_mb`, 2 minutes above twice that. What is
     // on screen is drawn every picture and is never among them.
     if crate::mugetsu::shape_eviction_enabled()
-        && watch
-            .last_sweep
-            .is_none_or(|t| t.elapsed() >= Duration::from_secs(60))
+        && watch.last_sweep.is_none_or(|t| {
+            t.elapsed() >= Duration::from_secs(crate::mugetsu::shape_eviction_interval_secs())
+        })
     {
         watch.last_sweep = Some(Instant::now());
         let store_mb = (ruffle_render_wgpu::perf_counters::live().1.max(0) as u64) >> 20;
         let soft_mb = crate::mugetsu::shape_store_mb();
-        let unused_secs = if soft_mb == 0 || store_mb <= soft_mb {
-            600
-        } else if store_mb <= soft_mb * 2 {
-            180
-        } else {
-            120
-        };
+        let unused_secs = crate::mugetsu::shape_eviction_unused_secs(store_mb, soft_mb);
         let freed = ruffle_core::evict_unused_shapes(unused_secs);
         if freed > 0 {
             let now_mb = (ruffle_render_wgpu::perf_counters::live().1.max(0) as u64) >> 20;
@@ -663,7 +663,6 @@ fn memory_watch(player: &mut ruffle_core::Player) {
     let Some((budget, usage)) = crate::mugetsu::video_memory() else {
         return;
     };
-    let budget = crate::mugetsu::test_video_budget().map_or(budget, |test| test.min(budget));
     if usage > budget / 100 * 85 {
         // Shapes not drawn for 2 minutes (gear of players who left, other maps) are
         // tessellated again if they come back.
@@ -692,7 +691,7 @@ fn memory_watch(player: &mut ruffle_core::Player) {
                 after >> 20
             );
         }
-    } else if watch.pressure {
+    } else if watch.pressure && !crate::mugetsu::is_software_adapter() {
         if usage < budget / 100 * 65 {
             let low_since = *watch.low_since.get_or_insert_with(Instant::now);
             if low_since.elapsed() >= Duration::from_secs(60) {
@@ -935,6 +934,15 @@ impl MainWindow {
                     } else {
                         self.repeats_since_picture += 1;
                     }
+                }
+
+                // On Windows with `PresentThread`, do not queue another GUI-only present behind
+                // one still waiting on DXGI VSync; `PresentGuard` will trigger a follow-up redraw
+                // as soon as the in-flight present finishes.
+                if !rendered_movie && !uncapped && self.gui.is_present_busy() {
+                    self.gui.defer_gui_redraw();
+                    self.draw_started = started;
+                    return;
                 }
 
                 self.gui.render(event_loop, player);
@@ -1376,7 +1384,6 @@ impl MainWindow {
                 self.frame_since_render = true;
                 self.gui.window().request_redraw();
             }
-            Setting::UpdateReminders(on) => mugetsu::set_update_reminders(on),
             // (The frames' way to the window changes on the pacer's next turn: see
             // `pace_interpolation`.)
             // (Set as picked, without a question first: the menu's hint says what it is for.)
@@ -1662,8 +1669,6 @@ impl MainWindow {
                             perf.last_drawn_fps,
                             events,
                         );
-                        crate::mugetsu::test_restart_tick(events);
-                        crate::mugetsu::test_mouse_tick(&mut player);
                     }
                     if low_resource {
                         new_time + Duration::from_millis(100)
@@ -2058,8 +2063,14 @@ impl MainWindow {
         let gui_needs_render = self.gui.needs_render()
             && self.gui.wants_redraws()
             && (!self.no_gui || self.last_redraw.elapsed() >= Duration::from_millis(16));
-        if player_needs_render || gui_needs_render {
+        if player_needs_render {
             self.gui.window().request_redraw();
+        } else if gui_needs_render {
+            if self.gui.is_present_busy() {
+                self.gui.defer_gui_redraw();
+            } else {
+                self.gui.window().request_redraw();
+            }
         }
     }
 }
@@ -2281,11 +2292,11 @@ impl ApplicationHandler<RuffleEvent> for App {
                 }
             }
 
-            (Some(main_window), RuffleEvent::MugetsuSetting(setting)) => {
+            (Some(main_window), RuffleEvent::ClientSetting(setting)) => {
                 main_window.apply_setting(setting);
             }
 
-            (Some(main_window), RuffleEvent::MugetsuNotice(notice)) => {
+            (Some(main_window), RuffleEvent::ClientNotice(notice)) => {
                 main_window.gui.show_notice(notice);
             }
 

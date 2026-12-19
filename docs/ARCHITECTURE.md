@@ -4,12 +4,12 @@
 
 | Path | Crate | Role |
 |---|---|---|
-| `ruffle/` | *(submodule)* | `muktiarafi/ruffle-aqw` (branch `aqw`): Ruffle + Mugetsu 2.0.0 + Turu patches (`wgpu-core`, `wgpu-hal`, `gc-arena`, `lyon_path`, `lyon_algorithms`, `egui-wgpu`). |
+| `ruffle/` | *(submodule)* | `Froztt13/ruffle-aqw` (branch `aqw`): synced directly from `ruffle-rs/ruffle` + AQW performance/compatibility patches (`wgpu-core`, `wgpu-hal`, `gc-arena`, `lyon_path`, `lyon_algorithms`, `egui-wgpu`). See `docs/RUFFLE_SYNC.md`. |
 | `host/` | `grimlite_host` | AS3 host sources (`host/as3/grimlite/host/Main.as`, `host/as3/grimoire/...`) and SWF compiler via Ruffle's `asc.jar` → outputs `bot/assets/grimlite.swf`. |
 | `bot/` | `grimlite_bot` | Core bot engine with no Ruffle or UI dependencies (unit-testable with a fake `FlashHost`). |
 | `frontend/` | `grimlite_frontend` | Shared Ruffle ↔ `grimlite_bot` bridge (`CaptureNavigator`, `GrimliteExternalInterface`, `RuffleFlashHost`, `shared_http_cache`, and optional `wgpu` helpers `GpuBlit`, `GpuTextureTarget`, `TabPlayerGuard`). No `egui`, `winit`, or `rfd` dependencies. |
 | `egui_ui/` | `grimlite_egui` | Cross-platform `egui` overlay and tool windows (`BotManagerWindow`, `MaidWindow`, `GameOptionsWindow`, `ToolsWindows`, mobile rail/layout, theme, command editor). |
-| `app/` | `grimlite-ri` | Desktop binary (`winit` + `wgpu` Metal/DX12/Vulkan + native `rfd` file dialogs) with multi-tab support. |
+| `app/` | `grimlite-ri` | Desktop binary (`winit` + `wgpu` Metal/DX12/Vulkan, automatic `ruffle_render_software` `vello_cpu` 2D CPU renderer on `DeviceType::Cpu` adapters, native `rfd` file dialogs) with multi-tab support. |
 | `headless/` | `grimlite-headless` | Headless multi-account desktop client (`eframe` + Ruffle `NullRenderer`, 0% GPU, 2 FPS in-game). |
 | `android/` | `grimlite_android` | Android runtime (`cdylib` via `android-activity` `GameActivity` + `wgpu` + `egui` with frame-paced loop and memory-pressure management). |
 
