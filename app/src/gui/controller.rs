@@ -1471,7 +1471,7 @@ fn aqw_warn_vulkan_fallback(
     let _ = std::fs::create_dir_all(&preferences.cli.config);
     let _ = std::fs::write(&marker, name);
     // Shown in the game window once it's up (see `gui::prompt`); the game keeps loading.
-    let _ = events.send_event(RuffleEvent::MugetsuNotice(
+    let _ = events.send_event(RuffleEvent::ClientNotice(
         crate::mugetsu::Notice::VulkanUnavailable { name, slower },
     ));
 }
@@ -1483,7 +1483,7 @@ fn fps_counter(ctx: &egui::Context, top: f64) -> usize {
     let fps = f32::from_bits(crate::mugetsu::SHOWN_FPS.load(std::sync::atomic::Ordering::Relaxed));
     let text = format!("{fps:.0} FPS");
     let origin = pos2(8.0, top as f32 / ctx.pixels_per_point() + 8.0);
-    let painter = ctx.layer_painter(LayerId::new(Order::Background, Id::new("mugetsu_fps")));
+    let painter = ctx.layer_painter(LayerId::new(Order::Background, Id::new("grimlite_fps")));
     let galley = painter.layout_no_wrap(
         text,
         FontId::monospace(12.0),

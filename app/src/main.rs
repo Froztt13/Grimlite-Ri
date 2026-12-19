@@ -200,11 +200,11 @@ fn panic_hook(info: &PanicHookInfo) {
         .show();
 }
 
-/// AQW build (Mugetsu): the release ships this player as Mugetsu.exe, started by double-click
-/// without arguments. Without a movie it plays AdventureQuest Worlds with Mugetsu's settings (the
-/// ones Artix's own launcher uses for its Ruffle mode); options given on the command line win over
-/// those defaults. `--no-obs` turns off OBS's Game Capture hook (its Vulkan layer) for the game.
-fn mugetsu_args() -> Vec<std::ffi::OsString> {
+/// Grimlite Ri desktop defaults when launched without an explicit movie argument.
+/// Without a movie it launches AQW through the embedded host SWF with Grimlite Ri's
+/// runtime defaults; command-line options override those defaults. `--no-obs` disables
+/// OBS's Game Capture Vulkan layer hook.
+fn default_launch_args() -> Vec<std::ffi::OsString> {
     let mut args: Vec<std::ffi::OsString> = env::args_os().collect();
     let is = |arg: &std::ffi::OsString, flag: &str| {
         arg.to_str().is_some_and(|a| a.eq_ignore_ascii_case(flag))
@@ -247,11 +247,6 @@ fn mugetsu_args() -> Vec<std::ffi::OsString> {
         // (`RUFFLE_TEST_MEMORY_LIMIT_MB=<n>`, testing: the memory limit.)
         if env::var_os("RUFFLE_TEST_MEMORY_LIMIT_MB").is_some() {
             mugetsu::load_memory_limit();
-        }
-        // (`RUFFLE_TEST_SHOW_FPS=1`, testing: the FPS counter is shown, as a player can have
-        // it; its changing number makes the window be drawn between the movie's pictures.)
-        if env::var_os("RUFFLE_TEST_SHOW_FPS").is_some() {
-            mugetsu::show_fps_for_test();
         }
         return args;
     }
@@ -423,7 +418,7 @@ fn main() -> Result<(), Error> {
     #[cfg(windows)]
     windows::aqw_tune_process();
 
-    let opt = Opt::parse_from(mugetsu_args());
+    let opt = Opt::parse_from(default_launch_args());
 
     #[cfg(feature = "shell-completions")]
     if let Some(shell) = opt.completions {

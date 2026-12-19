@@ -663,7 +663,6 @@ fn memory_watch(player: &mut ruffle_core::Player) {
     let Some((budget, usage)) = crate::mugetsu::video_memory() else {
         return;
     };
-    let budget = crate::mugetsu::test_video_budget().map_or(budget, |test| test.min(budget));
     if usage > budget / 100 * 85 {
         // Shapes not drawn for 2 minutes (gear of players who left, other maps) are
         // tessellated again if they come back.
@@ -1670,8 +1669,6 @@ impl MainWindow {
                             perf.last_drawn_fps,
                             events,
                         );
-                        crate::mugetsu::test_restart_tick(events);
-                        crate::mugetsu::test_mouse_tick(&mut player);
                     }
                     if low_resource {
                         new_time + Duration::from_millis(100)
@@ -2295,11 +2292,11 @@ impl ApplicationHandler<RuffleEvent> for App {
                 }
             }
 
-            (Some(main_window), RuffleEvent::MugetsuSetting(setting)) => {
+            (Some(main_window), RuffleEvent::ClientSetting(setting)) => {
                 main_window.apply_setting(setting);
             }
 
-            (Some(main_window), RuffleEvent::MugetsuNotice(notice)) => {
+            (Some(main_window), RuffleEvent::ClientNotice(notice)) => {
                 main_window.gui.show_notice(notice);
             }
 

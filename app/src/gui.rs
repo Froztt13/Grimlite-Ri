@@ -4,7 +4,7 @@ pub mod dialogs;
 mod locale;
 mod menu_bar;
 mod movie;
-mod mugetsu_menu;
+mod client_menu;
 mod picker;
 mod prompt;
 mod theme;
@@ -278,18 +278,18 @@ impl RuffleGui {
         {
             match self.prompts.remove(0).into_action(picked) {
                 Some(Action::RestartWithGraphics(choice)) => {
-                    let _ = self.event_loop.send_event(RuffleEvent::MugetsuSetting(
+                    let _ = self.event_loop.send_event(RuffleEvent::ClientSetting(
                         crate::mugetsu::Setting::RestartWithGraphics(choice),
                     ));
                 }
                 Some(Action::OpenGraphicsSettings) => crate::mugetsu::open_graphics_settings(),
                 Some(Action::Restart) => {
-                    let _ = self.event_loop.send_event(RuffleEvent::MugetsuSetting(
+                    let _ = self.event_loop.send_event(RuffleEvent::ClientSetting(
                         crate::mugetsu::Setting::Restart,
                     ));
                 }
                 Some(Action::TurnOnPerformance(level)) => {
-                    let _ = self.event_loop.send_event(RuffleEvent::MugetsuSetting(
+                    let _ = self.event_loop.send_event(RuffleEvent::ClientSetting(
                         crate::mugetsu::Setting::Performance(level),
                     ));
                 }

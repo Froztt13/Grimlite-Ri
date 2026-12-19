@@ -13,7 +13,7 @@ use super::text;
 
 pub struct ContextMenu {
     items: Vec<ContextMenuItem>,
-    /// AQW build: Mugetsu's settings, below the movie's items (AQW has none of its own).
+    /// Grimlite Ri settings shown below the movie's own context-menu items (if any).
     settings: Option<MenuSettings>,
     position: Option<Pos2>,
     close_event: PlayerEvent,
@@ -45,7 +45,7 @@ impl ContextMenu {
         fullscreen: bool,
     ) -> bool {
         if let Some(settings) = self.settings {
-            return self.show_mugetsu(egui_ctx, event_loop, settings);
+            return self.show_client_settings(egui_ctx, event_loop, settings);
         }
         let mut item_clicked = false;
         self.position = self.position.or(egui_ctx.pointer_latest_pos());
@@ -105,8 +105,8 @@ impl ContextMenu {
         !should_close
     }
 
-    /// AQW build: Mugetsu's settings panel (the movie's own items, if any, on top).
-    fn show_mugetsu(
+    /// Grimlite Ri's right-click settings panel (the movie's own items, if any, on top).
+    fn show_client_settings(
         &mut self,
         egui_ctx: &egui::Context,
         event_loop: &EventLoopProxy<RuffleEvent>,
@@ -189,7 +189,7 @@ impl ContextMenu {
                             }
                         }
 
-                        // Mugetsu's settings (the same rows as the menu bar's "Mugetsu" menu).
+                        // Grimlite Ri settings (same rows as the menu bar's "Grimlite Ri" menu).
                         if settings_rows(ui, z, &settings, MENU_ID, &mut changes) {
                             item_clicked = true;
                         }
@@ -206,7 +206,7 @@ impl ContextMenu {
                     _ => {}
                 }
             }
-            send(RuffleEvent::MugetsuSetting(setting));
+            send(RuffleEvent::ClientSetting(setting));
         }
 
         let should_close = item_clicked
@@ -252,8 +252,8 @@ pub(crate) fn performance_options() -> (&'static [&'static str], &'static [Perfo
     )
 }
 
-/// Mugetsu's settings as rows, the same in the right-click menu and in the menu bar's
-/// "Mugetsu" menu (`id` keeps the two apart): one line per setting with its value on the
+/// Grimlite Ri settings rows shared between the right-click menu and the menu bar
+/// (`id` keeps the two apart): one line per setting with its value on the
 /// right. A setting with choices opens under its line when clicked, one at a time, and the
 /// line at the bottom says what the row under the mouse does. (Before, every setting showed
 /// its name, a hint and its choices all the time: twice as tall, and crowded.) Every change
@@ -420,7 +420,7 @@ impl<'a> Rows<'a> {
     }
 
     fn open_key(id: &str) -> Id {
-        Id::new(("mugetsu_open_row", id))
+        Id::new(("grimlite_open_row", id))
     }
 
     /// Every setting of the menu `id` is one line again.
@@ -581,7 +581,7 @@ const ROW: f32 = 30.0;
 
 /// The keyboard goes to the number field of `id` (see `number_row`) when it is next drawn.
 fn focus_number_row(ui: &Ui, id: &str) {
-    ui.data_mut(|data| data.insert_temp(Id::new(("mugetsu_number_focus", id)), true));
+    ui.data_mut(|data| data.insert_temp(Id::new(("grimlite_number_focus", id)), true));
 }
 
 /// The memory limit's rows: what the limit is compared with right now, then none, three
@@ -734,7 +734,7 @@ pub(crate) fn number_row(
         FontId::proportional(11.5 * z),
         MUTED,
     );
-    let key = Id::new(("mugetsu_number", id));
+    let key = Id::new(("grimlite_number", id));
     let mut text = ui
         .data(|data| data.get_temp::<String>(key))
         .unwrap_or_else(|| current.to_string());
@@ -745,7 +745,7 @@ pub(crate) fn number_row(
             .font(FontId::proportional(13.0 * z))
             .horizontal_align(Align::Center),
     );
-    let focus_key = Id::new(("mugetsu_number_focus", id));
+    let focus_key = Id::new(("grimlite_number_focus", id));
     if ui.data(|data| data.get_temp::<bool>(focus_key)).is_some() {
         ui.data_mut(|data| {
             data.remove::<bool>(focus_key);

@@ -367,10 +367,10 @@ pub fn started_again() -> bool {
     STARTED_AGAIN.load(Ordering::Relaxed)
 }
 
-/// Names the Mugetsu process this one was started again from (see `start_again_now`).
-const RESTARTED_FROM: &str = "MUGETSU_RESTARTED_FROM";
+/// Environment variable carrying the previous process PID across an automatic restart.
+const RESTARTED_FROM: &str = "GRIMLITE_RESTARTED_FROM";
 
-/// Starts Mugetsu again (after `should_start_again`) as soon as this process has let go of the
+/// Starts Grimlite Ri again (after `should_start_again`) as soon as this process has let go of the
 /// player and the graphics device (the end of `App::exiting`), not at the very end: a switch
 /// from DirectX 12 crashed in D3D12Core.dll in what's left of the shutdown, before the restart.
 /// The new process waits for this one to end before it starts (see `wait_for_restarted_from`).
@@ -389,44 +389,6 @@ pub fn start_again_now() {
     STARTED_AGAIN.store(started.is_ok(), Ordering::Relaxed);
 }
 
-/// Whether this process was started by `start_again_now`.
-static WAS_STARTED_AGAIN: AtomicBool = AtomicBool::new(false);
-
-/// `RUFFLE_TEST_RESTART=1` (testing): closes Mugetsu and starts it again, once, at the first
-/// perf window (5 s after the movie starts), the way picking another graphics API does; the
-/// saved choice stays as it is.
-pub fn test_restart_tick(
-    events: &winit::event_loop::EventLoopProxy<crate::custom_event::RuffleEvent>,
-) {
-    static DONE: AtomicBool = AtomicBool::new(false);
-    if std::env::var_os("RUFFLE_TEST_RESTART").is_none()
-        || WAS_STARTED_AGAIN.load(Ordering::Relaxed)
-        || DONE.swap(true, Ordering::Relaxed)
-    {
-        return;
-    }
-    let _ = events.send_event(crate::custom_event::RuffleEvent::MugetsuSetting(
-        Setting::RestartWithGraphics(saved_graphics()),
-    ));
-}
-
-/// `RUFFLE_TEST_MOUSE=x,y` (testing): puts the mouse at that place of the movie (in the
-/// movie's own pixels) at every perf window, without the real pointer being there, so a test
-/// run has something under the mouse whatever is in front of its window. A real pointer
-/// moving over the window still takes over until the next perf window.
-pub fn test_mouse_tick(player: &mut ruffle_core::Player) {
-    static AT: OnceLock<Option<(f64, f64)>> = OnceLock::new();
-    let at = AT.get_or_init(|| {
-        let value = std::env::var("RUFFLE_TEST_MOUSE").ok()?;
-        let (x, y) = value.split_once(',')?;
-        Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
-    });
-    if let Some((x, y)) = *at {
-        player.set_mouse_in_stage(true);
-        player.handle_event(ruffle_core::PlayerEvent::MouseMove { x, y });
-    }
-}
-
 /// In a process started by `start_again_now`: waits (up to 10 s) for the previous one to end,
 /// so its last log lines are written and its graphics device is gone before this one creates
 /// its own. Called first thing in `main`.
@@ -437,7 +399,6 @@ pub fn wait_for_restarted_from() {
     else {
         return;
     };
-    WAS_STARTED_AGAIN.store(true, Ordering::Relaxed);
     // SAFETY: called at the start of `main`, before any other thread exists. Removed so that a
     // later start from this process doesn't wait for a process id that may have been reused.
     unsafe { std::env::remove_var(RESTARTED_FROM) };
@@ -761,11 +722,6 @@ pub fn load_show_fps() {
 
 pub fn show_fps() -> bool {
     SHOW_FPS.load(Ordering::Relaxed)
-}
-
-/// The counter is on for this run only: nothing is saved (see `RUFFLE_TEST_SHOW_FPS`).
-pub fn show_fps_for_test() {
-    SHOW_FPS.store(true, Ordering::Relaxed);
 }
 
 pub fn set_show_fps(on: bool) {
@@ -1495,14 +1451,6 @@ pub fn video_memory() -> Option<(u64, u64)> {
         .and_then(ruffle_render_wgpu::backend::adapter_memory)
 }
 
-/// A smaller graphics memory budget to test the memory watch with on a big card: a file
-/// `test-vram-mb.txt` next to the exe with a number of MB.
-pub fn test_video_budget() -> Option<u64> {
-    let exe = std::env::current_exe().ok()?;
-    let text = std::fs::read_to_string(exe.parent()?.join("test-vram-mb.txt")).ok()?;
-    Some(text.trim().parse::<u64>().ok()? << 20)
-}
-
 // --- "Quality Low" tip on built-in graphics -----------------------------------------------
 //
 // Built-in graphics run AQW several times faster on Quality Low (no edge smoothing): an Intel
@@ -1573,7 +1521,7 @@ pub fn low_quality_tick(
         _ => "High",
     };
     tracing::info!("Suggesting Quality Low: {drawn_fps:.1} FPS drawn on {chip} at {quality_name}");
-    let _ = events.send_event(crate::custom_event::RuffleEvent::MugetsuNotice(
+    let _ = events.send_event(crate::custom_event::RuffleEvent::ClientNotice(
         Notice::QualityLow {
             chip,
             quality: quality_name,
@@ -1651,7 +1599,7 @@ pub fn performance_offer_tick(
     tracing::info!(
         "Offering Performance mode ({level:?}): {drawn_fps:.1} FPS drawn on {chip} at Quality Low"
     );
-    let _ = events.send_event(crate::custom_event::RuffleEvent::MugetsuNotice(
+    let _ = events.send_event(crate::custom_event::RuffleEvent::ClientNotice(
         Notice::PerformanceMode { chip, level },
     ));
 }
@@ -1723,7 +1671,7 @@ pub fn check_gpu_choice(
                 let _ = std::fs::create_dir_all(&dir);
                 let _ = std::fs::write(&marker, &dedicated.name);
             }
-            let _ = events.send_event(crate::custom_event::RuffleEvent::MugetsuNotice(
+            let _ = events.send_event(crate::custom_event::RuffleEvent::ClientNotice(
                 Notice::BuiltInGraphics {
                     chosen: chosen_name,
                     dedicated: dedicated.name,

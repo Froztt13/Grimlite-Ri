@@ -40,11 +40,11 @@ pub enum RuffleEvent {
     /// The user selected an item in the right-click context menu.
     ContextMenuItemClicked(usize),
 
-    /// AQW build: the user changed one of Mugetsu's settings (right-click menu).
-    MugetsuSetting(crate::mugetsu::Setting),
+    /// The user changed one of Grimlite Ri's client settings (right-click or menu bar).
+    ClientSetting(crate::mugetsu::Setting),
 
-    /// AQW build: something to tell the player in the game window (a new version, tips).
-    MugetsuNotice(crate::mugetsu::Notice),
+    /// In-window client notice (graphics fallback, built-in GPU tip, performance offer).
+    ClientNotice(crate::mugetsu::Notice),
 
     /// The movie wants to open a dialog.
     OpenDialog(DialogDescriptor),

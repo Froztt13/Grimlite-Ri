@@ -174,7 +174,7 @@ unsafe extern "system" fn crash_filter(
     // SAFETY: as above.
     let address = unsafe { (*(*info).ExceptionRecord).ExceptionAddress as usize };
     let module = module_at(address);
-    let in_mugetsu = module.as_ref().is_none_or(|module| module.is_main_exe);
+    let in_main_exe = module.as_ref().is_none_or(|module| module.is_main_exe);
     let file_name = module.as_ref().map_or_else(
         || "an unknown module".to_string(),
         |module| {
@@ -229,12 +229,10 @@ unsafe extern "system" fn crash_filter(
         |folder| folder.display().to_string(),
     );
 
-    if code == EXCEPTION_ILLEGAL_INSTRUCTION && in_mugetsu {
+    if code == EXCEPTION_ILLEGAL_INSTRUCTION && in_main_exe {
         message_box(
-            // (It said the processor lacked AVX2: true of the builds up to 1.6.0, which
-            // needed it. From 1.7.0 Mugetsu is built for any 64-bit processor.)
             &format!(
-                "Mugetsu has to close: it ran into an instruction this PC's processor doesn't \
+                "Grimlite Ri has to close: it ran into an instruction this PC's processor doesn't \
                 have. That shouldn't happen on a 64-bit processor, so please report it, with \
                 the file crash.txt from:\n{where_saved}"
             ),
@@ -246,12 +244,12 @@ unsafe extern "system" fn crash_filter(
         crate::mugetsu::save_vulkan_crash(&module.path);
         let restart = message_box(
             &format!(
-                "The graphics driver crashed while Mugetsu was starting Vulkan (in {file_name}).\n\n\
-                Mugetsu will use DirectX 12 on this PC instead, which runs about as well. On \
+                "The graphics driver crashed while Grimlite Ri was starting Vulkan (in {file_name}).\n\n\
+                Grimlite Ri will use DirectX 12 on this PC instead, which runs about as well. On \
                 a laptop's built-in graphics, set Quality to Low in AQW's options if the game \
-                runs slowly. Mugetsu tries Vulkan again by itself after you update your \
+                runs slowly. Grimlite Ri tries Vulkan again by itself after you update your \
                 graphics driver.\n\n\
-                Click OK to start Mugetsu again."
+                Click OK to start Grimlite Ri again."
             ),
             true,
         );
@@ -269,11 +267,11 @@ unsafe extern "system" fn crash_filter(
         crate::mugetsu::save_dx12_crash(&module.path);
         let restart = message_box(
             &format!(
-                "The graphics driver crashed while Mugetsu was starting DirectX 12 (in {file_name}).\n\n\
-                Mugetsu will use Vulkan on this PC instead, which runs about as well but needs \
-                more memory. Mugetsu tries DirectX 12 again by itself after you update your \
+                "The graphics driver crashed while Grimlite Ri was starting DirectX 12 (in {file_name}).\n\n\
+                Grimlite Ri will use Vulkan on this PC instead, which runs about as well but needs \
+                more memory. Grimlite Ri tries DirectX 12 again by itself after you update your \
                 graphics driver or Windows.\n\n\
-                Click OK to start Mugetsu again."
+                Click OK to start Grimlite Ri again."
             ),
             true,
         );
@@ -281,20 +279,20 @@ unsafe extern "system" fn crash_filter(
             start_again();
         }
     } else {
-        let hint = if in_mugetsu {
+        let hint = if in_main_exe {
             String::new()
         } else {
             format!(
-                "It happened inside {file_name}, which isn't part of Mugetsu: usually the \
+                "It happened inside {file_name}, which isn't part of Grimlite Ri: usually the \
                 graphics driver, or a program that hooks into games (overlays, recorders). \
                 Updating your graphics driver often fixes it.\n\n"
             )
         };
         message_box(
             &format!(
-                "Mugetsu crashed (error 0x{code:08X} in {file_name}) and has to close.\n\n{hint}\
+                "Grimlite Ri crashed (error 0x{code:08X} in {file_name}) and has to close.\n\n{hint}\
                 Details were saved to crash.txt and ruffle.log in {where_saved} (the log is \
-                replaced the next time Mugetsu starts)."
+                replaced the next time Grimlite Ri starts)."
             ),
             false,
         );
@@ -613,7 +611,7 @@ mod graphics_menu {
                 EVENTS.with(|e| {
                     if let Some(events) = &*e.borrow() {
                         let _ = events
-                            .send_event(RuffleEvent::MugetsuSetting(Setting::Graphics(choice)));
+                            .send_event(RuffleEvent::ClientSetting(Setting::Graphics(choice)));
                     }
                 });
                 return 0;
