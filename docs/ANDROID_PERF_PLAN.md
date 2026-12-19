@@ -24,7 +24,7 @@ Direct inspection of `libruffle_android.so` (BattleOn Engine 9.3.0) versus Griml
 
 ## 2. Phased Implementation Plan
 
-### Phase 1 — Eliminate EGL Contention & Per-Frame `egui` Overhead (Highest Immediate ROI)
+### Phase 1 — Eliminate EGL Contention & Per-Frame `egui` Overhead *(Implemented)*
 
 #### 1.1 Backend-Aware Threading & Smart `MobileGraphicsApi::Auto`
 - **Files**: [`android/src/lib.rs`](../android/src/lib.rs), [`egui_ui/src/lib.rs`](../egui_ui/src/lib.rs)
@@ -58,7 +58,7 @@ Direct inspection of `libruffle_android.so` (BattleOn Engine 9.3.0) versus Griml
 
 ---
 
-### Phase 2 — Android ADPF Performance Hints & Mobile Resolution Tuning
+### Phase 2 — Android ADPF Performance Hints & Mobile Resolution Tuning *(Implemented)*
 
 #### 2.1 Dynamic Android ADPF (`APerformanceHintManager`, API 31+)
 - **Files**: new [`android/src/adpf.rs`](../android/src/adpf.rs), [`android/src/lib.rs`](../android/src/lib.rs)
@@ -82,7 +82,7 @@ Direct inspection of `libruffle_android.so` (BattleOn Engine 9.3.0) versus Griml
 
 ---
 
-### Phase 3 — Persistent Vulkan Pipeline Cache & Optional `vello_cpu` Backend
+### Phase 3 — Persistent Vulkan Pipeline Cache & Optional `vello_cpu` Backend *(Implemented)*
 
 #### 3.1 Disk-Backed `wgpu::PipelineCache` (Vulkan)
 - **Files**: [`ruffle/render/wgpu/src/pipelines.rs`](../ruffle/render/wgpu/src/pipelines.rs), [`ruffle/render/wgpu/src/descriptors.rs`](../ruffle/render/wgpu/src/descriptors.rs), [`android/src/lib.rs`](../android/src/lib.rs)
@@ -103,18 +103,21 @@ Direct inspection of `libruffle_android.so` (BattleOn Engine 9.3.0) versus Griml
 
 ---
 
-### Phase 4 — Zero-Blit Direct-to-Swapchain Fast Path & Partial Redraw (Advanced)
+### Phase 4 — Zero-Blit Direct-to-Swapchain Fast Path & Partial Redraw *(Implemented)*
 
 #### 4.1 Direct-to-Swapchain Gameplay Pass
 - **Files**: [`android/src/lib.rs`](../android/src/lib.rs), [`frontend/src/gpu.rs`](../frontend/src/gpu.rs)
 - **Changes**:
-  - When `*rail_collapsed`, no `egui` window/flyout is open, and `MobileRenderPreset::Native` is active, eliminate the intermediate offscreen `GpuTextureTarget` + `GpuBlit` pass completely by rendering Ruffle's stage directly onto the swapchain surface texture (using `wgpu::LoadOp::Load` for the tiny collapsed-rail `egui` handle).
-  - Saves a full-screen render-target write + full-screen texture read per frame on mobile TBDR GPUs.
+  - Added format-aware `GpuTextureTarget::new_with_format(...)`, `set_direct_view(...)`, and `clear_direct_view()` so `RenderTarget::get_next_texture()` can render Ruffle's stage directly onto a borrowed swapchain `TextureView` without allocating or copying an intermediate offscreen surface.
+  - On Android, when `*rail_collapsed`, `MobileRenderPreset::Native`, `!use_software_cpu`, `!can_interpolate`, `!ui.has_open_window()`, and the swapchain format is non-sRGB, `engine_loop` acquires the swapchain frame once, arms `direct_view` for `p.render()`, and skips `GpuBlit` (rendering the collapsed rail handle directly over the stage via `wgpu::LoadOp::Load`).
+  - Tracks `offscreen_stale` per tab so expanding the rail, opening a flyout/window, or repainting standalone UI cleanly refreshes the offscreen `GpuTextureTarget` before falling back to `GpuBlit`.
 
 #### 4.2 Dirty-Rect Partial Redraw for `vello_cpu`
-- **Files**: [`ruffle/render/software/src/lib.rs`](../ruffle/render/software/src/lib.rs), [`ruffle/render/software/src/scene.rs`](../ruffle/render/software/src/scene.rs)
+- **Files**: [`ruffle/render/software/src/dirty.rs`](../ruffle/render/software/src/dirty.rs), [`ruffle/render/software/src/scene.rs`](../ruffle/render/software/src/scene.rs), [`ruffle/render/software/src/lib.rs`](../ruffle/render/software/src/lib.rs), [`ruffle/render/software/src/shape.rs`](../ruffle/render/software/src/shape.rs), [`ruffle/render/software/src/bitmap.rs`](../ruffle/render/software/src/bitmap.rs)
 - **Changes**:
-  - Track dirty screen-space bounding boxes across frames for static HUD/map layers and restrict `vello_cpu` rasterization + upload to changed regions, bringing the software path closer to BattleOn Engine 9.3.0's `RUFFLE_PARTIAL_REDRAW`.
+  - Added cross-frame `DirtyTracker` fingerprinting top-level Ruffle `CommandList` draws (shape IDs, live `SoftwareTexture` ID + atomic mutation `generation`, transforms, `ColorTransform`, blend modes, and grouped `PushMask..PopMask` blocks) and precomputed conservative shape bounds on `SoftwareShape`.
+  - **Clean-frame skip (`DirtyPlan::Clean`)**: Identical frames skip rasterization and texture upload completely (0 ms CPU render).
+  - **Tile-aligned partial redraw (`DirtyPlan::Partial(DirtyRect)`)**: Culls unaffected draws in `SceneExecutor`, rasterizes only the changed 4px tile-aligned rectangle into a reusable scratch `Pixmap` via `vello_cpu`'s `RasterizerSettings::offset`, copies it into the persistent framebuffer, and scans/uploads only changed rows within `dirty.y0..dirty.y1` (enabled by default; disable with `RUFFLE_PARTIAL_REDRAW=0`).
 
 ---
 
@@ -129,7 +132,7 @@ Measure before and after each phase on a real Android device using existing `Gri
 | **Idle `/join yulgar` (collapsed rail vs open rail)** | Low CPU usage, zero unnecessary `egui` tessellations, stable thermals & PSS RAM |
 | **Lifecycle & Audio Regression Check** | Multi-tab switching, background/resume, headphone/Bluetooth hotplug, and `onTrimMemory` stay crash-free with continuous AAudio playback |
 
-### Recommended Execution Order
-1. **Milestone A (Immediate)**: Phase 1 (`1.1` GLES single-thread + Vulkan Auto + `1.2` retained `egui` cache) + Phase 2 (`2.1` ADPF + `2.2` `Balanced660p` default & quality toggle).
-2. **Milestone B (Next)**: Phase 3 (`3.1` Vulkan persistent pipeline cache + `3.2` Android `vello_cpu` / `StripCache` backend option).
-3. **Milestone C (Optional/Long-term)**: Phase 4 (direct-to-swapchain fast path + `vello_cpu` dirty-rect partial redraw).
+### Implementation Status
+1. **Milestone A — Done**: Phase 1 (`1.1` GLES single-thread + Vulkan-first `Auto` with `vk_trial.flag` fallback + `1.2` retained `egui` cache) and Phase 2 (`2.1` dynamic ADPF + `2.2` `Balanced660p` default & live `Vector Quality` toggle).
+2. **Milestone B — Done**: Phase 3 (`3.1` disk-backed Vulkan `wgpu::PipelineCache` + `3.2` Android `vello_cpu` / 24 MB `StripCache` backend option).
+3. **Milestone C — Done**: Phase 4 (`4.1` zero-blit direct-to-swapchain fast path + `4.2` `vello_cpu` dirty-rect partial redraw & clean-frame skipping). Ready for on-device benchmarking.

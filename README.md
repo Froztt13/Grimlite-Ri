@@ -40,7 +40,7 @@ It brings your existing **`.gbot` scripts** and Grimlite-Li bot features to **Wi
 | **Tools** | **Fast Travel**, **Loader / Grabber** (load shops/quests/SWFs or grab IDs), **Smart Combat**, **Hotkeys**, **Cosmetics**, **Logs**, **Floating Keys** *(Android)*, and **Packets** (Logger, Spammer, Tamperer). |
 | **Packets** *(Desktop)* | Quick access to Packet Logger, Spammer & Sender, and Tamperer / Interceptor (also inside **Tools** on Android). |
 | **Plugins** | Load cross-platform `.lua` addons via **Plugin Manager** without restarting (see [docs/PLUGINS.md](docs/PLUGINS.md)). |
-| **Options** | Toggle game helpers (Infinite Attack Range, Enemy Magnet, Lag Killer, Hide Players, Disable FX, Skip Cutscenes, Walk Speed, Anti-Counter Attack), **Low Resource Mode**, and **Android Graphics & Memory** controls (**Graphics API**, **Render Scale**, **Frame Interpolation**, FPS overlay, memory trimming). |
+| **Options** | Toggle game helpers (Infinite Attack Range, Enemy Magnet, Lag Killer, Hide Players, Disable FX, Skip Cutscenes, Walk Speed, Anti-Counter Attack), **Low Resource Mode**, and **Android Graphics & Memory** controls (**Graphics API**: Auto / Vulkan / GLES / CPU 2D, **Render Scale**, **Vector Quality**, **Frame Interpolation**, FPS overlay, memory trimming). |
 | **Maid** | Party/follower automation (Maid Remake) with presets and ultra boss support. |
 
 ---
@@ -54,22 +54,22 @@ It brings your existing **`.gbot` scripts** and Grimlite-Li bot features to **Wi
 - **Cross-Platform Lua 5.4 Plugins**: Single-file `.lua` addons powered by `mlua` with dedicated worker threads, packet hooks, Flash calls, auto-attack API, hot-reload, and declarative `egui` UIs.
 - **Built-In Software Updater**: Checks GitHub Releases once daily (or on demand in **About**), with in-place auto-update on Windows, macOS & Linux and direct browser APK download on Android.
 - **Desktop, Android & Headless**:
-  - **Desktop**: Responsive top navigation bar, detached tool windows, frame interpolation pacing, **Low Resource Mode** with live player telemetry & active quest progress, and an automatic multi-threaded **`vello_cpu` 2D CPU software renderer** (`ruffle_render_software`) for GPU-less Windows/Linux systems (such as WARP / VMs).
-  - **Android**: Touch-friendly collapsible left icon rail with flyout menus, floating keys, native IME text bar above the soft keyboard, SAF folder/file pickers, threaded rendering + async present, display-synced frame interpolation (`60–120 Hz`), render scale presets (`540p` / `660p` / `Native`), hardware `GpuBlit`, background foreground-service botting with automatic headless transition, and mobile memory management.
+  - **Desktop**: Responsive top navigation bar, detached tool windows, frame interpolation pacing, **Low Resource Mode** with live player telemetry & active quest progress, and an automatic multi-threaded **`vello_cpu` 2D CPU software renderer** (`ruffle_render_software`) with a cross-frame sparse-strip cache (`RUFFLE_STRIP_CACHE_MB`, default 64 MB) and dirty-rect partial redraw (`RUFFLE_PARTIAL_REDRAW`, default on) for GPU-less Windows/Linux systems (such as WARP / VMs).
+  - **Android**: Touch-friendly collapsible left icon rail with flyout menus, floating keys, native IME text bar above the soft keyboard, SAF folder/file pickers, native **AAudio** sound output (API 26+, with automatic headset/Bluetooth disconnect recovery and background silent-mode pausing), smart Vulkan-first `Auto` backend (with single-thread GLES fallback and disk-backed Vulkan pipeline cache), zero-blit direct-to-swapchain fast path in Native + collapsed-rail gameplay, optional **`CPU 2D`** (`vello_cpu` + 24 MB strip cache + dirty-rect partial redraw) backend, retained `egui` primitive caching, Android ADPF (`APerformanceHintManager`, API 31+), display-synced frame interpolation (`60–120 Hz`), render scale presets (`540p` / `660p` default / `Native`) & live Vector Quality (`Low` / `Medium` / `High`), hardware `GpuBlit`, background foreground-service botting with automatic headless transition, and mobile memory management.
   - **Headless**: Multi-account dashboard using Ruffle `NullRenderer` (0% GPU, 2 FPS in-game) with room number tracking and per-tab inventory search.
 
 ---
 
 ## Workspace Architecture (For Developers)
 
-- `ruffle/` — [`Froztt13/ruffle-aqw`](https://github.com/Froztt13/ruffle-aqw) submodule (branch `aqw`), synced directly from [`ruffle-rs/ruffle`](https://github.com/ruffle-rs/ruffle) with AQW patches and `ruffle/render/software` (`vello_cpu` 2D CPU renderer)
+- `ruffle/` — [`Froztt13/ruffle-aqw`](https://github.com/Froztt13/ruffle-aqw) submodule (branch `aqw`), synced directly from [`ruffle-rs/ruffle`](https://github.com/ruffle-rs/ruffle) with AQW patches, disk-backed Vulkan pipeline caching, and `ruffle/render/software` (`vello_cpu` 2D CPU renderer + cross-frame sparse-strip cache + dirty-rect partial redraw)
 - `host/` — `grimlite_host`: ActionScript 3 host SWF (`grimlite.swf`), based on `grimlite-li-swf` and compiled with Ruffle's `asc.jar`
 - `bot/` — `grimlite_bot`: Core bot engine (`.gbot` runner, Maid Remake, auto-attack, command executors, packet capture/tampering/spamming, boss/Maid handlers, grabber, Lua 5.4 plugin runtime, self-updater, state) with zero Ruffle/UI dependencies
 - `frontend/` — `grimlite_frontend`: Shared Ruffle `Player` ↔ `grimlite_bot` bridge (`RuffleFlashHost`, `GrimliteExternalInterface`, `CaptureNavigator`, `shared_http_cache`, frame interpolation `Pacing`, and `wgpu` helpers)
 - `egui_ui/` — `grimlite_egui`: Shared cross-platform `egui` interface, design system (`theme.rs`), modular Bot Manager (`bot_managers/`), Maid UI, Command Editor, Tools, and mobile left-rail UI (`mobile.rs`)
 - `app/` — `grimlite-ri`: Desktop application (`winit` + `wgpu` / `vello_cpu` software renderer) with multi-tab support
 - `headless/` — `grimlite-headless`: Multi-account headless runner using Ruffle `NullRenderer` (0% GPU, 2 FPS in-game)
-- `android/` — `grimlite_android`: Android runtime (`cdylib` via `android-activity` `GameActivity` + `wgpu` + `egui`) packaged with Gradle
+- `android/` — `grimlite_android`: Android runtime (`cdylib` via `android-activity` `GameActivity` + `wgpu` / `vello_cpu` + `egui` + native AAudio + dynamic ADPF) packaged with Gradle
 
 ## Build & Run
 
@@ -159,7 +159,7 @@ Prebuilt artifacts can also be generated on demand via **GitHub Actions** ([`.gi
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Workspace crate map, key files, and threading rules
 - [docs/PLUGINS.md](docs/PLUGINS.md) — Cross-platform Lua 5.4 plugin development guide
 - [docs/RUFFLE_SYNC.md](docs/RUFFLE_SYNC.md) — Runbook for syncing the `ruffle/` submodule directly from `ruffle-rs/ruffle`
-- [docs/VELLO_CPU_STRIP_CACHE_PLAN.md](docs/VELLO_CPU_STRIP_CACHE_PLAN.md) — Design plan for cross-frame `strip_cache` optimization in `ruffle_render_software`
+- [docs/ANDROID_PERF_PLAN.md](docs/ANDROID_PERF_PLAN.md) — Android rendering & runtime performance roadmap (Phases 1–3 implemented; Phase 4 future work)
 
 ## References & Credits
 
