@@ -88,26 +88,54 @@ android {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
     }
+}
 
-    sourceSets {
-        getByName("main") {
-            assets.srcDir(layout.buildDirectory.dir("generated/licenseAssets"))
-        }
+abstract class GenerateLicenseAssetsTask : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val gplLicense: RegularFileProperty
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val thirdPartyNotices: RegularFileProperty
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val ruffleLicense: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun generate() {
+        val licensesDir = outputDir.get().asFile.resolve("licenses")
+        licensesDir.mkdirs()
+        gplLicense.get().asFile.copyTo(licensesDir.resolve("LICENSE"), overwrite = true)
+        thirdPartyNotices.get().asFile.copyTo(
+            licensesDir.resolve("THIRD-PARTY-NOTICES.md"),
+            overwrite = true,
+        )
+        ruffleLicense.get().asFile.copyTo(
+            licensesDir.resolve("RUFFLE-LICENSE.md"),
+            overwrite = true,
+        )
     }
 }
 
-val syncLicenseAssets by tasks.registering(Copy::class) {
+androidComponents {
     val repoRoot = rootProject.projectDir.parentFile
-    into(layout.buildDirectory.dir("generated/licenseAssets/licenses"))
-    from(repoRoot.resolve("LICENSE"))
-    from(repoRoot.resolve("THIRD-PARTY-NOTICES.md"))
-    from(repoRoot.resolve("ruffle/LICENSE.md")) {
-        rename { "RUFFLE-LICENSE.md" }
+    onVariants { variant ->
+        val taskName = "generate${variant.name.replaceFirstChar(Char::uppercase)}LicenseAssets"
+        val taskProvider = tasks.register<GenerateLicenseAssetsTask>(taskName) {
+            gplLicense.set(repoRoot.resolve("LICENSE"))
+            thirdPartyNotices.set(repoRoot.resolve("THIRD-PARTY-NOTICES.md"))
+            ruffleLicense.set(repoRoot.resolve("ruffle/LICENSE.md"))
+        }
+        variant.sources.assets?.addGeneratedSourceDirectory(
+            taskProvider,
+            GenerateLicenseAssetsTask::outputDir,
+        )
     }
-}
-
-tasks.named("preBuild") {
-    dependsOn(syncLicenseAssets)
 }
 
 kotlin {
