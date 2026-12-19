@@ -1290,14 +1290,25 @@ pub fn apply_software_adapter_defaults(adapter_name: &str) {
     );
 }
 
-/// Default initial `StageQuality` when none was explicitly passed on the command line.
-/// Software adapters start at `Low` to avoid heavy soft-edge tessellation and MSAA overhead.
-pub fn default_stage_quality() -> ruffle_render::quality::StageQuality {
-    if is_software_adapter() {
+/// Resolves the default initial `StageQuality` when none was passed on the command line.
+///
+/// The `vello_cpu` software renderer performs analytic anti-aliasing without MSAA overhead,
+/// so it keeps crisp `High` quality (matching Artix's official client). Only the legacy
+/// WARP `wgpu` fallback drops to `Low` to avoid heavy soft-edge tessellation and MSAA.
+fn resolve_default_stage_quality(
+    is_cpu_adapter: bool,
+    use_cpu_renderer: bool,
+) -> ruffle_render::quality::StageQuality {
+    if is_cpu_adapter && !use_cpu_renderer {
         ruffle_render::quality::StageQuality::Low
     } else {
         ruffle_render::quality::StageQuality::High
     }
+}
+
+/// Default initial `StageQuality` when none was explicitly passed on the command line.
+pub fn default_stage_quality() -> ruffle_render::quality::StageQuality {
+    resolve_default_stage_quality(is_software_adapter(), use_software_renderer())
 }
 
 fn default_shape_store_mb(software: bool, built_in: bool) -> u64 {
@@ -1850,8 +1861,18 @@ mod tests {
 mod software_adapter_tests {
     use super::{
         Performance, SOFTWARE_DEFAULT_MEMORY_LIMIT_MB, compute_shape_eviction_unused_secs,
-        default_shape_store_mb, resolve_software_defaults, resolve_software_renderer_choice,
+        default_shape_store_mb, resolve_default_stage_quality, resolve_software_defaults,
+        resolve_software_renderer_choice,
     };
+
+    #[test]
+    fn default_stage_quality_stays_high_on_vello_cpu_and_low_on_warp_fallback() {
+        use ruffle_render::quality::StageQuality;
+        assert_eq!(resolve_default_stage_quality(true, true), StageQuality::High);
+        assert_eq!(resolve_default_stage_quality(true, false), StageQuality::Low);
+        assert_eq!(resolve_default_stage_quality(false, false), StageQuality::High);
+        assert_eq!(resolve_default_stage_quality(false, true), StageQuality::High);
+    }
 
     #[test]
     fn software_renderer_selection_honors_adapter_and_env_override() {
