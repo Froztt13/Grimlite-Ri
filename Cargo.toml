@@ -74,6 +74,7 @@ gc-arena = { path = "ruffle/patches/gc-arena" }
 lyon_path = { path = "ruffle/patches/lyon_path" }
 lyon_algorithms = { path = "ruffle/patches/lyon_algorithms" }
 egui-wgpu = { path = "ruffle/patches/egui-wgpu" }
+vello_cpu = { path = "ruffle/patches/vello_cpu" }
 
 [profile.release.build-override]
 opt-level = 0

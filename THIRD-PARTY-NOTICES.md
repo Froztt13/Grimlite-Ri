@@ -19,6 +19,7 @@ Grimlite Ri incorporates and links third-party open-source software whose origin
 - **Upstream**: https://github.com/linebender/vello
 - **License**: Dual-licensed under **Apache License, Version 2.0** OR **MIT**
 - **Copyright**: Copyright © The Vello Authors / Linebender contributors
+- **Notice of Modifications (Apache-2.0 §4(b))**: Grimlite Ri applies a local patch to `vello_cpu` under `ruffle/patches/vello_cpu` exposing `RenderContext::fill_cached_strips` for cross-frame sparse-strip caching.
 
 ### wgpu (`wgpu`, `wgpu-core`, `wgpu-hal`, `naga`)
 - **Upstream**: https://github.com/gfx-rs/wgpu
