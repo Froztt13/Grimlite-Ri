@@ -4,7 +4,7 @@
 
 | Path | Crate | Role |
 |---|---|---|
-| `ruffle/` | *(submodule)* | `muktiarafi/ruffle-aqw` (branch `aqw`): Ruffle + Mugetsu 2.0.0 + Turu patches (`wgpu-core`, `wgpu-hal`, `gc-arena`, `lyon_path`, `lyon_algorithms`, `egui-wgpu`). |
+| `ruffle/` | *(submodule)* | `Froztt13/ruffle-aqw` (branch `aqw`): synced directly from `ruffle-rs/ruffle` + AQW performance/compatibility patches (`wgpu-core`, `wgpu-hal`, `gc-arena`, `lyon_path`, `lyon_algorithms`, `egui-wgpu`). See `docs/RUFFLE_SYNC.md`. |
 | `host/` | `grimlite_host` | AS3 host sources (`host/as3/grimlite/host/Main.as`, `host/as3/grimoire/...`) and SWF compiler via Ruffle's `asc.jar` → outputs `bot/assets/grimlite.swf`. |
 | `bot/` | `grimlite_bot` | Core bot engine with no Ruffle or UI dependencies (unit-testable with a fake `FlashHost`). |
 | `frontend/` | `grimlite_frontend` | Shared Ruffle ↔ `grimlite_bot` bridge (`CaptureNavigator`, `GrimliteExternalInterface`, `RuffleFlashHost`, `shared_http_cache`, and optional `wgpu` helpers `GpuBlit`, `GpuTextureTarget`, `TabPlayerGuard`). No `egui`, `winit`, or `rfd` dependencies. |
