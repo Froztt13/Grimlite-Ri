@@ -1379,7 +1379,6 @@ impl MainWindow {
                 self.frame_since_render = true;
                 self.gui.window().request_redraw();
             }
-            Setting::UpdateReminders(on) => mugetsu::set_update_reminders(on),
             // (The frames' way to the window changes on the pacer's next turn: see
             // `pace_interpolation`.)
             // (Set as picked, without a question first: the menu's hint says what it is for.)

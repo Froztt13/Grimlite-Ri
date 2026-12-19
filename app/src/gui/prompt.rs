@@ -16,13 +16,8 @@ const WIDTH: f32 = 330.0;
 /// What answering a prompt does.
 pub enum Action {
     RestartWithGraphics(Option<Graphics>),
-    OpenReleasesPage,
     OpenGraphicsSettings,
-    /// No more reminders for this version (newer ones still are).
-    SkipVersion(String),
-    /// No more reminders at all (the right-click menu turns them back on).
-    StopUpdateReminders,
-    /// Mugetsu starts again as it is (see `Prompt::interpolation_restart`).
+    /// Grimlite Ri restarts with the updated settings (see `Prompt::interpolation_restart`).
     Restart,
     /// Performance mode at this level (see `Notice::PerformanceMode`).
     TurnOnPerformance(crate::mugetsu::Performance),
@@ -99,22 +94,6 @@ impl Prompt {
 
     pub fn notice(notice: Notice) -> Self {
         match notice {
-            // Closing it (or "Remind me later") asks again at the next start, as does
-            // "Download" while this version is still the one running.
-            Notice::UpdateAvailable { latest, current } => Self {
-                title: format!("Grimlite Ri {latest} is available"),
-                body: format!("You have {current}. Open the download page?"),
-                hint: None,
-                buttons: vec![
-                    ("Download", Some(Action::OpenReleasesPage)),
-                    ("Remind me later", None),
-                ],
-                links: vec![
-                    ("Skip this version", Action::SkipVersion(latest)),
-                    ("Don't remind me again", Action::StopUpdateReminders),
-                ],
-                asked: false,
-            },
             Notice::BuiltInGraphics { chosen, dedicated } => Self {
                 title: "Grimlite Ri is on your built-in graphics".to_string(),
                 body: if cfg!(windows) {
@@ -342,10 +321,6 @@ mod tests {
     fn prompts() -> Vec<Prompt> {
         vec![
             Prompt::graphics(None),
-            Prompt::notice(Notice::UpdateAvailable {
-                latest: "1.10.12".to_string(),
-                current: "1.6.0".to_string(),
-            }),
             Prompt::notice(Notice::BuiltInGraphics {
                 chosen: "Intel(R) Iris(R) Xe Graphics".to_string(),
                 dedicated: "NVIDIA GeForce RTX 4060 Laptop GPU".to_string(),

@@ -282,10 +282,7 @@ impl RuffleGui {
                         crate::mugetsu::Setting::RestartWithGraphics(choice),
                     ));
                 }
-                Some(Action::OpenReleasesPage) => crate::mugetsu::open_releases_page(),
                 Some(Action::OpenGraphicsSettings) => crate::mugetsu::open_graphics_settings(),
-                Some(Action::SkipVersion(version)) => crate::mugetsu::skip_update(&version),
-                Some(Action::StopUpdateReminders) => crate::mugetsu::set_update_reminders(false),
                 Some(Action::Restart) => {
                     let _ = self.event_loop.send_event(RuffleEvent::MugetsuSetting(
                         crate::mugetsu::Setting::Restart,

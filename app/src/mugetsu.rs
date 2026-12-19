@@ -8,12 +8,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use winit::window::Window;
 
-/// Mugetsu's own version. Keep it equal to `ProductVersion` in desktop/Cargo.toml
-/// ([package.metadata.winresource]) and to the GitHub release tag (`v1.1.1`).
+/// Grimlite Ri desktop version (kept in sync with `Cargo.toml`).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-
-const RELEASES_API: &str = "https://api.github.com/repos/Froztt13/Grimlite-Ri/releases/latest";
-const RELEASES_PAGE: &str = "https://github.com/Froztt13/Grimlite-Ri/releases/latest";
 
 // --- Window title -------------------------------------------------------------------------
 
@@ -304,8 +300,6 @@ pub enum Setting {
     /// for after frame interpolation was turned on: see `render_thread_needs_restart`).
     Restart,
     ShowFps(bool),
-    /// Whether a new version is asked about at start (see `spawn_update_check`).
-    UpdateReminders(bool),
     /// Uncapped frame pacing picked in a menu (see `uncapped`): set as picked. (It was asked
     /// about first; the user: no other game asks, and the menu's hint says what it is for.)
     Uncapped(bool),
@@ -321,10 +315,6 @@ pub enum Setting {
 /// Something Mugetsu tells the player in the game window (see `gui::prompt`). These were
 /// message boxes from background threads, which could open behind the game.
 pub enum Notice {
-    UpdateAvailable {
-        latest: String,
-        current: String,
-    },
     /// Running on `chosen` (built-in graphics) although the PC has `dedicated`.
     BuiltInGraphics {
         chosen: String,
@@ -472,7 +462,6 @@ pub struct MenuSettings {
     /// Whether the graphics choice applies (Windows and Linux, playing AQW).
     pub graphics_choice: bool,
     pub show_fps: bool,
-    pub update_reminders: bool,
     pub uncapped: bool,
     pub fps_limit: FpsLimit,
     pub performance: Performance,
@@ -486,7 +475,6 @@ impl MenuSettings {
             graphics: saved_graphics(),
             graphics_choice: (cfg!(windows) || cfg!(target_os = "linux")) && plays_aqw(),
             show_fps: show_fps(),
-            update_reminders: update_reminders(),
             uncapped: uncapped(),
             fps_limit: fps_limit(),
             performance: performance(),
@@ -926,6 +914,7 @@ pub fn set_log_folder(path: PathBuf) {
 }
 
 /// Where the log is written, once set.
+#[cfg(windows)]
 pub fn log_folder() -> Option<&'static PathBuf> {
     LOG_FOLDER.get()
 }
@@ -933,6 +922,7 @@ pub fn log_folder() -> Option<&'static PathBuf> {
 /// How far a normal exit has got (see `exit_phase`): the crash record says where a crash
 /// during shutdown happened.
 static EXIT_PHASE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+#[cfg(windows)]
 const EXIT_PHASES: [&str; 7] = [
     "running",
     "closing: dropping the player and renderer",
@@ -949,11 +939,13 @@ pub fn set_exit_phase(phase: u8) {
 
 /// What the program was doing, for the crash record: "running", or the last closing step
 /// reached.
+#[cfg(windows)]
 pub fn exit_phase() -> &'static str {
     EXIT_PHASES[(EXIT_PHASE.load(Ordering::Relaxed) as usize).min(EXIT_PHASES.len() - 1)]
 }
 
 /// Whether a normal exit is under way.
+#[cfg(windows)]
 pub fn exiting() -> bool {
     EXIT_PHASE.load(Ordering::Relaxed) != 0
 }
@@ -1234,8 +1226,8 @@ pub fn apply_software_adapter_defaults(adapter_name: &str) {
     // Treat software adapters as shared-RAM low-power graphics so the Quality Low tip and
     // Performance offer also activate when needed.
     let _ = BUILT_IN_GRAPHICS.set(adapter_name.to_owned());
-    // Clamp wgpu's TexturePool idle budget (512 -> 64 MB) and LayerCache (256 -> 32 MB), which
-    // otherwise live in system RAM on WARP because ruffle_render_wgpu only detects IntegratedGpu.
+    // Keep memory pressure enabled alongside ruffle_render_wgpu's native DeviceType::Cpu caps
+    // (TexturePool <= 32 MB, LayerCache <= 32 MB, smaller BufferArena chunks, 1x MSAA).
     ruffle_render_wgpu::set_memory_pressure(true);
 
     let (perf, mem_mb) = resolve_software_defaults(
@@ -1251,7 +1243,7 @@ pub fn apply_software_adapter_defaults(adapter_name: &str) {
     add_title_note("software graphics");
     tracing::info!(
         "Software graphics adapter detected ({adapter_name}); low-overhead mode enabled \
-        (texture pool <= 64 MB, layer cache <= 32 MB, shape store <= {} MB, performance {:?}, \
+        (texture pool <= 32 MB, layer cache <= 32 MB, shape store <= {} MB, performance {:?}, \
         memory limit {} MB)",
         shape_store_mb(),
         perf,
@@ -1690,126 +1682,8 @@ pub fn check_gpu_choice(
         });
 }
 
-// --- New version notice -------------------------------------------------------------------
-
-/// Asks GitHub for the latest release once at startup. If it is newer, the window title says
-/// so and the game window asks whether to open the download page (at each start, until that
-/// version is skipped or reminders are turned off). Nothing is downloaded or installed; a
-/// `no-update-check` file next to Mugetsu.exe turns this off.
-pub fn spawn_update_check(
-    window: Arc<Window>,
-    events: winit::event_loop::EventLoopProxy<crate::custom_event::RuffleEvent>,
-) {
-    if exe_flag("no-update-check") {
-        return;
-    }
-    let _ = std::thread::Builder::new()
-        .name("update check".to_string())
-        .spawn(move || {
-            let latest = match latest_release() {
-                Ok(latest) => latest,
-                Err(error) => {
-                    tracing::info!("Update check failed: {error}");
-                    return;
-                }
-            };
-            let Some(latest_number) = parse_version(&latest) else {
-                return;
-            };
-            // `RUFFLE_TEST_UPDATE_FROM=0.9` pretends to be that version (testing).
-            let current = std::env::var("RUFFLE_TEST_UPDATE_FROM").unwrap_or(VERSION.to_string());
-            if Some(latest_number) <= parse_version(&current) {
-                tracing::info!("Grimlite Ri {current} is up to date (latest release: {latest})");
-                return;
-            }
-            let latest = latest.trim_start_matches('v').to_string();
-            tracing::info!("Grimlite Ri {latest} is available");
-            add_title_note(format!("update {latest} available"));
-            window.set_title(&window_title());
-
-            if !update_reminders() || skipped_update().is_some_and(|skipped| skipped == latest) {
-                return;
-            }
-            // Asked in the game window (see `gui::prompt`): a message box from this thread
-            // could open behind it.
-            let _ = events.send_event(crate::custom_event::RuffleEvent::MugetsuNotice(
-                Notice::UpdateAvailable { latest, current },
-            ));
-        });
-}
-
-/// Opens the latest release's page in the browser (the new-version prompt's "Download").
-pub fn open_releases_page() {
-    let _ = webbrowser::open(RELEASES_PAGE);
-}
-
-/// The version the new-version prompt was answered "Skip this version" for. Versions before
-/// the prompt had that choice were written here when first announced.
-const UPDATE_SKIPPED_FILE: &str = "mugetsu-update-notified";
-
-fn skipped_update() -> Option<String> {
-    let text = std::fs::read_to_string(config_dir()?.join(UPDATE_SKIPPED_FILE)).ok()?;
-    Some(text.trim().to_string())
-}
-
-pub fn skip_update(version: &str) {
-    let Some(dir) = config_dir() else {
-        return;
-    };
-    let _ = std::fs::create_dir_all(&dir);
-    let _ = std::fs::write(dir.join(UPDATE_SKIPPED_FILE), version);
-}
-
-/// New-version reminders (on by default): this file exists while they're off. The title bar
-/// still says when an update is out.
-const NO_UPDATE_REMINDERS_FILE: &str = "mugetsu-no-update-reminders";
-
-pub fn update_reminders() -> bool {
-    !config_dir().is_some_and(|dir| dir.join(NO_UPDATE_REMINDERS_FILE).exists())
-}
-
-pub fn set_update_reminders(on: bool) {
-    let Some(dir) = config_dir() else {
-        return;
-    };
-    let path = dir.join(NO_UPDATE_REMINDERS_FILE);
-    if on {
-        let _ = std::fs::remove_file(path);
-    } else {
-        let _ = std::fs::create_dir_all(&dir);
-        let _ = std::fs::write(path, "off\n");
-    }
-}
-
-fn latest_release() -> Result<String, Box<dyn std::error::Error>> {
-    let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(15))
-        .user_agent(format!("GrimliteRi/{VERSION}"))
-        .build()?;
-    let body = client
-        .get(RELEASES_API)
-        .header("Accept", "application/vnd.github+json")
-        .send()?
-        .error_for_status()?
-        .text()?;
-    let release: serde_json::Value = serde_json::from_str(&body)?;
-    let tag = release["tag_name"]
-        .as_str()
-        .ok_or("no tag_name in the release")?;
-    Ok(tag.to_string())
-}
-
-/// "v1.0.2" / "1.0.2" -> (1, 0, 2); missing parts are 0.
-fn parse_version(text: &str) -> Option<(u32, u32, u32)> {
-    let mut parts = text.trim().trim_start_matches('v').split('.');
-    let mut next = || -> Option<u32> { parts.next().map_or(Some(0), |p| p.parse().ok()) };
-    Some((next()?, next()?, next()?))
-}
-
 #[cfg(test)]
 mod tests {
-    use super::parse_version;
-
     #[test]
     fn performance_mode_is_read_back_as_it_was_saved() {
         use super::Performance;
@@ -1825,15 +1699,6 @@ mod tests {
         assert_eq!(Performance::Off.scale(), 1.0);
         assert!(Performance::Balanced.scale() < 1.0);
         assert!(Performance::Fast.scale() < Performance::Balanced.scale());
-    }
-
-    #[test]
-    fn versions() {
-        assert_eq!(parse_version("v1.0.2"), Some((1, 0, 2)));
-        assert_eq!(parse_version("1.1"), Some((1, 1, 0)));
-        assert_eq!(parse_version("v2"), Some((2, 0, 0)));
-        assert_eq!(parse_version("v1.0-beta"), None);
-        assert!(parse_version("v1.0.10") > parse_version("1.0.9"));
     }
 
     const NEW: [&str; 8] = [
