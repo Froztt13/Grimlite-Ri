@@ -54,7 +54,7 @@ It brings your existing **`.gbot` scripts** and Grimlite-Li bot features to **Wi
 - **Cross-Platform Lua 5.4 Plugins**: Single-file `.lua` addons powered by `mlua` with dedicated worker threads, packet hooks, Flash calls, auto-attack API, hot-reload, and declarative `egui` UIs.
 - **Built-In Software Updater**: Checks GitHub Releases once daily (or on demand in **About**), with in-place auto-update on Windows, macOS & Linux and direct browser APK download on Android.
 - **Desktop, Android & Headless**:
-  - **Desktop**: Responsive top navigation bar, detached tool windows, frame interpolation pacing, and **Low Resource Mode** with live player telemetry & active quest progress.
+  - **Desktop**: Responsive top navigation bar, detached tool windows, frame interpolation pacing, **Low Resource Mode** with live player telemetry & active quest progress, and an automatic multi-threaded **`vello_cpu` 2D CPU software renderer** (`ruffle_render_software`) for GPU-less Windows/Linux systems (such as WARP / VMs).
   - **Android**: Touch-friendly collapsible left icon rail with flyout menus, floating keys, native IME text bar above the soft keyboard, SAF folder/file pickers, threaded rendering + async present, display-synced frame interpolation (`60–120 Hz`), render scale presets (`540p` / `660p` / `Native`), hardware `GpuBlit`, background foreground-service botting with automatic headless transition, and mobile memory management.
   - **Headless**: Multi-account dashboard using Ruffle `NullRenderer` (0% GPU, 2 FPS in-game) with room number tracking and per-tab inventory search.
 
@@ -62,12 +62,12 @@ It brings your existing **`.gbot` scripts** and Grimlite-Li bot features to **Wi
 
 ## Workspace Architecture (For Developers)
 
-- `ruffle/` — [`Froztt13/ruffle-aqw`](https://github.com/Froztt13/ruffle-aqw) submodule (fork of [`muktiarafi/ruffle-aqw`](https://github.com/muktiarafi/ruffle-aqw))
+- `ruffle/` — [`Froztt13/ruffle-aqw`](https://github.com/Froztt13/ruffle-aqw) submodule (branch `aqw`), synced directly from [`ruffle-rs/ruffle`](https://github.com/ruffle-rs/ruffle) with AQW patches and `ruffle/render/software` (`vello_cpu` 2D CPU renderer)
 - `host/` — `grimlite_host`: ActionScript 3 host SWF (`grimlite.swf`), based on `grimlite-li-swf` and compiled with Ruffle's `asc.jar`
 - `bot/` — `grimlite_bot`: Core bot engine (`.gbot` runner, Maid Remake, auto-attack, command executors, packet capture/tampering/spamming, boss/Maid handlers, grabber, Lua 5.4 plugin runtime, self-updater, state) with zero Ruffle/UI dependencies
 - `frontend/` — `grimlite_frontend`: Shared Ruffle `Player` ↔ `grimlite_bot` bridge (`RuffleFlashHost`, `GrimliteExternalInterface`, `CaptureNavigator`, `shared_http_cache`, frame interpolation `Pacing`, and `wgpu` helpers)
 - `egui_ui/` — `grimlite_egui`: Shared cross-platform `egui` interface, design system (`theme.rs`), modular Bot Manager (`bot_managers/`), Maid UI, Command Editor, Tools, and mobile left-rail UI (`mobile.rs`)
-- `app/` — `grimlite-ri`: Desktop application (`winit` + `wgpu`) with multi-tab support
+- `app/` — `grimlite-ri`: Desktop application (`winit` + `wgpu` / `vello_cpu` software renderer) with multi-tab support
 - `headless/` — `grimlite-headless`: Multi-account headless runner using Ruffle `NullRenderer` (0% GPU, 2 FPS in-game)
 - `android/` — `grimlite_android`: Android runtime (`cdylib` via `android-activity` `GameActivity` + `wgpu` + `egui`) packaged with Gradle
 
@@ -158,6 +158,8 @@ Prebuilt artifacts can also be generated on demand via **GitHub Actions** ([`.gi
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Workspace crate map, key files, and threading rules
 - [docs/PLUGINS.md](docs/PLUGINS.md) — Cross-platform Lua 5.4 plugin development guide
+- [docs/RUFFLE_SYNC.md](docs/RUFFLE_SYNC.md) — Runbook for syncing the `ruffle/` submodule directly from `ruffle-rs/ruffle`
+- [docs/VELLO_CPU_STRIP_CACHE_PLAN.md](docs/VELLO_CPU_STRIP_CACHE_PLAN.md) — Design plan for cross-frame `strip_cache` optimization in `ruffle_render_software`
 
 ## References & Credits
 
@@ -165,8 +167,9 @@ Grimlite Ri builds upon and draws reference from the following open-source proje
 
 - **[Grimlite-Li](https://github.com/Froztt13/Grimlite-Li)** — Base project.
 - **[grimlite-li-swf](https://github.com/Froztt13/grimlite-li-swf)** — ActionScript 3 host SWF architecture (`grimoire.game.*`, `Externalizer`, `Caller`) adapted in `host/as3/`.
-- **[ruffle-aqw](https://github.com/muktiarafi/ruffle-aqw)** (`aqw` branch, incorporating **Mugetsu** and **Turu** patches) — AQW-compatible Ruffle runtime and socket capture/injection hooks.
 - **[Ruffle](https://github.com/ruffle-rs/ruffle)** — Open-source Flash Player emulator written in Rust (Copyright © Ruffle LLC and Ruffle contributors, dual-licensed under MIT / Apache-2.0).
+- **[muktiarafi/ruffle-aqw](https://github.com/muktiarafi/ruffle-aqw)** — Historical AQW Ruffle compatibility patches that informed early `ruffle-aqw` work.
+- **[Vello (`vello_cpu`)](https://github.com/linebender/vello)** — SIMD-accelerated 2D CPU vector renderer (Apache-2.0 / MIT).
 - **[egui](https://github.com/emilk/egui)** & **[wgpu](https://github.com/gfx-rs/wgpu)** — Cross-platform immediate-mode GUI and GPU rendering stack (MIT / Apache-2.0).
 
 ## Contact
@@ -175,9 +178,9 @@ Grimlite Ri builds upon and draws reference from the following open-source proje
 
 ## License & Copyright
 
-- **Grimlite Ri** is licensed under the **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)**, matching `ruffle-aqw` and Mugetsu.
+- **Grimlite Ri** is licensed under the **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)** — see [`LICENSE`](LICENSE).
 - Copyright © 2026 Grimlite Ri contributors.
-- Third-party components retain their respective copyrights and licenses (see `ruffle/LICENSE.md` for Ruffle's MIT / Apache-2.0 notices).
+- Third-party components (including **Ruffle**, **Vello**, **wgpu**, **egui**, **lyon**, **mlua**, **mimalloc**, and optional **OpenH264**) retain their respective copyrights and licenses — see [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) and [`ruffle/LICENSE.md`](ruffle/LICENSE.md). All release packages bundle `LICENSE`, `THIRD-PARTY-NOTICES.md`, and `licenses/RUFFLE-LICENSE.md` (with full MIT and Apache-2.0 texts).
 
 ## Disclaimer
 

@@ -9,7 +9,7 @@
 | `bot/` | `grimlite_bot` | Core bot engine with no Ruffle or UI dependencies (unit-testable with a fake `FlashHost`). |
 | `frontend/` | `grimlite_frontend` | Shared Ruffle ↔ `grimlite_bot` bridge (`CaptureNavigator`, `GrimliteExternalInterface`, `RuffleFlashHost`, `shared_http_cache`, and optional `wgpu` helpers `GpuBlit`, `GpuTextureTarget`, `TabPlayerGuard`). No `egui`, `winit`, or `rfd` dependencies. |
 | `egui_ui/` | `grimlite_egui` | Cross-platform `egui` overlay and tool windows (`BotManagerWindow`, `MaidWindow`, `GameOptionsWindow`, `ToolsWindows`, mobile rail/layout, theme, command editor). |
-| `app/` | `grimlite-ri` | Desktop binary (`winit` + `wgpu` Metal/DX12/Vulkan + native `rfd` file dialogs) with multi-tab support. |
+| `app/` | `grimlite-ri` | Desktop binary (`winit` + `wgpu` Metal/DX12/Vulkan, automatic `ruffle_render_software` `vello_cpu` 2D CPU renderer on `DeviceType::Cpu` adapters, native `rfd` file dialogs) with multi-tab support. |
 | `headless/` | `grimlite-headless` | Headless multi-account desktop client (`eframe` + Ruffle `NullRenderer`, 0% GPU, 2 FPS in-game). |
 | `android/` | `grimlite_android` | Android runtime (`cdylib` via `android-activity` `GameActivity` + `wgpu` + `egui` with frame-paced loop and memory-pressure management). |
 
