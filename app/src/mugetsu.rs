@@ -1191,10 +1191,37 @@ pub fn is_software_adapter() -> bool {
     SOFTWARE_ADAPTER.load(Ordering::Relaxed)
 }
 
+/// Resolves whether the dedicated 2D CPU renderer (`ruffle_render_software` / `vello_cpu`)
+/// should be used instead of `WgpuRenderBackend`.
+///
+/// Defaults to `true` on `wgpu::DeviceType::Cpu` (WARP, llvmpipe, SwiftShader) and `false` on
+/// hardware GPUs. `RUFFLE_SOFTWARE_RENDERER=cpu|wgpu` overrides this explicitly.
+fn resolve_software_renderer_choice(
+    is_cpu_adapter: bool,
+    env_override: Option<&str>,
+) -> bool {
+    match env_override.map(str::trim) {
+        Some(v) if v.eq_ignore_ascii_case("cpu") || v == "1" => true,
+        Some(v) if v.eq_ignore_ascii_case("wgpu") || v == "0" => false,
+        _ => is_cpu_adapter,
+    }
+}
+
+/// Whether new players should use the multi-threaded 2D `vello_cpu` software backend.
+pub fn use_software_renderer() -> bool {
+    let env_val = std::env::var("RUFFLE_SOFTWARE_RENDERER").ok();
+    resolve_software_renderer_choice(is_software_adapter(), env_val.as_deref())
+}
+
 /// Resolves the effective `(Performance, memory_limit_mb)` for a software adapter without
 /// overriding explicit user preferences.
+///
+/// When using `vello_cpu` (`use_cpu_renderer == true`), resolution stays crisp (`Off` / 1.0x)
+/// by default; when falling back to WARP wgpu (`use_cpu_renderer == false`), `Fast` (0.7x)
+/// halves pixel fill work.
 fn resolve_software_defaults(
     aqw: bool,
+    use_cpu_renderer: bool,
     perf_user_set: bool,
     current_perf: Performance,
     mem_user_set: bool,
@@ -1205,6 +1232,8 @@ fn resolve_software_defaults(
     }
     let perf = if perf_user_set {
         current_perf
+    } else if use_cpu_renderer {
+        Performance::Off
     } else {
         Performance::Fast
     };
@@ -1230,8 +1259,10 @@ pub fn apply_software_adapter_defaults(adapter_name: &str) {
     // (TexturePool <= 32 MB, LayerCache <= 32 MB, smaller BufferArena chunks, 1x MSAA).
     ruffle_render_wgpu::set_memory_pressure(true);
 
+    let use_cpu_renderer = use_software_renderer();
     let (perf, mem_mb) = resolve_software_defaults(
         plays_aqw(),
+        use_cpu_renderer,
         PERFORMANCE_USER_SET.load(Ordering::Relaxed),
         performance(),
         MEMORY_LIMIT_USER_SET.load(Ordering::Relaxed),
@@ -1240,11 +1271,19 @@ pub fn apply_software_adapter_defaults(adapter_name: &str) {
     PERFORMANCE.store(perf as u8, Ordering::Relaxed);
     MEMORY_LIMIT_MB.store(mem_mb, Ordering::Relaxed);
 
-    add_title_note("software graphics");
+    add_title_note(if use_cpu_renderer {
+        "CPU renderer"
+    } else {
+        "software graphics"
+    });
     tracing::info!(
-        "Software graphics adapter detected ({adapter_name}); low-overhead mode enabled \
-        (texture pool <= 32 MB, layer cache <= 32 MB, shape store <= {} MB, performance {:?}, \
-        memory limit {} MB)",
+        "Software graphics adapter detected ({adapter_name}); renderer={}, \
+        shape store <= {} MB, performance {:?}, memory limit {} MB",
+        if use_cpu_renderer {
+            "vello_cpu (2D CPU)"
+        } else {
+            "wgpu (WARP fallback)"
+        },
         shape_store_mb(),
         perf,
         mem_mb,
@@ -1811,32 +1850,49 @@ mod tests {
 mod software_adapter_tests {
     use super::{
         Performance, SOFTWARE_DEFAULT_MEMORY_LIMIT_MB, compute_shape_eviction_unused_secs,
-        default_shape_store_mb, resolve_software_defaults,
+        default_shape_store_mb, resolve_software_defaults, resolve_software_renderer_choice,
     };
 
     #[test]
+    fn software_renderer_selection_honors_adapter_and_env_override() {
+        assert!(resolve_software_renderer_choice(true, None));
+        assert!(!resolve_software_renderer_choice(false, None));
+        assert!(resolve_software_renderer_choice(false, Some("cpu")));
+        assert!(resolve_software_renderer_choice(false, Some("1")));
+        assert!(!resolve_software_renderer_choice(true, Some("wgpu")));
+        assert!(!resolve_software_renderer_choice(true, Some("0")));
+    }
+
+    #[test]
     fn software_defaults_apply_when_unset_for_aqw() {
-        let (perf, mem_mb) = resolve_software_defaults(true, false, Performance::Off, false, 0);
-        assert_eq!(perf, Performance::Fast);
-        assert_eq!(mem_mb, SOFTWARE_DEFAULT_MEMORY_LIMIT_MB);
+        // vello_cpu keeps crisp 1.0x scale; WARP wgpu fallback uses Fast (0.7x).
+        let (perf_cpu, mem_cpu) =
+            resolve_software_defaults(true, true, false, Performance::Off, false, 0);
+        assert_eq!(perf_cpu, Performance::Off);
+        assert_eq!(mem_cpu, SOFTWARE_DEFAULT_MEMORY_LIMIT_MB);
+
+        let (perf_warp, mem_warp) =
+            resolve_software_defaults(true, false, false, Performance::Off, false, 0);
+        assert_eq!(perf_warp, Performance::Fast);
+        assert_eq!(mem_warp, SOFTWARE_DEFAULT_MEMORY_LIMIT_MB);
     }
 
     #[test]
     fn software_defaults_respect_explicit_user_overrides() {
         assert_eq!(
-            resolve_software_defaults(true, true, Performance::Off, true, 0),
+            resolve_software_defaults(true, false, true, Performance::Off, true, 0),
             (Performance::Off, 0)
         );
         assert_eq!(
-            resolve_software_defaults(true, true, Performance::Balanced, false, 0),
+            resolve_software_defaults(true, false, true, Performance::Balanced, false, 0),
             (Performance::Balanced, SOFTWARE_DEFAULT_MEMORY_LIMIT_MB)
         );
         assert_eq!(
-            resolve_software_defaults(true, false, Performance::Off, true, 1024),
+            resolve_software_defaults(true, false, false, Performance::Off, true, 1024),
             (Performance::Fast, 1024)
         );
         assert_eq!(
-            resolve_software_defaults(false, false, Performance::Off, false, 0),
+            resolve_software_defaults(false, false, false, Performance::Off, false, 0),
             (Performance::Off, 0)
         );
     }

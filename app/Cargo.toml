@@ -30,6 +30,7 @@ grimlite_egui = { path = "../egui_ui" }
 rayon = { workspace = true }
 ruffle_core = { path = "../ruffle/core", features = ["audio", "clap", "mp3", "aac", "nellymoser", "default_compatibility_rules", "egui"] }
 ruffle_render = { path = "../ruffle/render", features = ["clap"] }
+ruffle_render_software = { path = "../ruffle/render/software" }
 ruffle_render_wgpu = { path = "../ruffle/render/wgpu", features = ["clap"] }
 ruffle_video_software = { path = "../ruffle/video/software", optional = true }
 ruffle_video_external = { path = "../ruffle/video/external", features = ["openh264"], optional = true }

@@ -2,7 +2,7 @@ use super::dialogs::export_bundle_dialog::ExportBundleDialogConfiguration;
 use super::{DialogDescriptor, FilePicker};
 use crate::backends::DesktopUiBackend;
 use crate::custom_event::RuffleEvent;
-use crate::gui::movie::{MovieView, MovieViewRenderer};
+use crate::gui::movie::{MovieView, MovieViewRenderer, MovieViewSoftwareTarget};
 use crate::gui::theme::ThemeController;
 use crate::gui::{MENU_HEIGHT, RuffleGui};
 use crate::player::{LaunchOptions, PlayerController};
@@ -839,6 +839,11 @@ impl GuiController {
                     player.renderer_mut(),
                     |renderer: &mut WgpuRenderBackend<MovieView>| renderer.target().bind_group(),
                 )
+                .or_else(|| {
+                    (player.renderer() as &dyn Any)
+                        .downcast_ref::<ruffle_render_software::SoftwareRenderBackend<MovieViewSoftwareTarget>>()
+                        .map(|renderer| renderer.target().bind_group())
+                })
             };
             let Some(state) = render_thread::target_state::<MovieView>(player.renderer()) else {
                 return fresh(player);

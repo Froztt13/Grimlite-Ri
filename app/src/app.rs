@@ -501,12 +501,18 @@ fn free_memory(player: &mut ruffle_core::Player, thorough: bool) -> Freed {
     let started = Instant::now();
     let shapes = ruffle_core::evict_unused_shapes(30);
     let shapes_done = Instant::now();
-    ruffle_render_wgpu::render_thread::with_wgpu_backend(
+    if ruffle_render_wgpu::render_thread::with_wgpu_backend(
         player.renderer_mut(),
         |r: &mut ruffle_render_wgpu::backend::WgpuRenderBackend<crate::gui::MovieView>| {
             r.aqw_trim_memory()
         },
-    );
+    )
+    .is_none()
+        && let Some(soft) = (player.renderer_mut() as &mut dyn std::any::Any)
+            .downcast_mut::<ruffle_render_software::SoftwareRenderBackend<crate::gui::MovieViewSoftwareTarget>>()
+    {
+        soft.trim_memory();
+    }
     let textures_done = Instant::now();
     let heap_waited = thorough || heap_return_waits();
     // SAFETY: plain calls into the allocator, each on a thread that allocates with it.

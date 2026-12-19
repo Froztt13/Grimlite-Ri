@@ -17,7 +17,7 @@ pub use locale::available_languages;
 pub use locale::optional_text;
 pub use locale::text;
 pub use locale::text_with_args;
-pub use movie::MovieView;
+pub use movie::{MovieView, MovieViewSoftwareTarget};
 pub use picker::FilePicker;
 use ruffle_frontend_utils::content::ContentDescriptor;
 pub use theme::ThemePreference;
