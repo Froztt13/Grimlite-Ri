@@ -14,6 +14,9 @@
 //!   eviction so mobile GPUs never thrash system swap RAM.
 
 #[cfg(target_os = "android")]
+mod audio;
+
+#[cfg(target_os = "android")]
 mod runtime {
     use android_activity::input::{InputEvent, KeyAction, KeyMapChar, Keycode, MotionAction};
     use android_activity::{AndroidApp, InputStatus, MainEvent, PollEvent};
@@ -1140,7 +1143,7 @@ mod runtime {
         shared_objects_dir: PathBuf,
         bot: &Arc<Bot>,
     ) -> Arc<Mutex<Player>> {
-        PlayerBuilder::new()
+        let mut builder = PlayerBuilder::new()
             .with_renderer(renderer)
             .with_navigator(navigator)
             .with_storage(Box::new(DiskStorageBackend::new(shared_objects_dir)))
@@ -1150,8 +1153,18 @@ mod runtime {
             .with_quality(StageQuality::High)
             .with_max_execution_duration(Duration::MAX)
             .with_load_behavior(LoadBehavior::Streaming)
-            .with_autoplay(true)
-            .build()
+            .with_autoplay(true);
+        match crate::audio::AndroidAudioBackend::new() {
+            Ok(audio) => {
+                builder = builder.with_audio(audio);
+            }
+            Err(err) => {
+                log::error!(
+                    "Failed to initialize Android AAudio backend ({err:?}); falling back to silent audio"
+                );
+            }
+        }
+        builder.build()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1788,6 +1801,7 @@ mod runtime {
     fn suspend_inactive_tab(tab: &AndroidTab) {
         tab.bot.set_inactive_tab(true);
         if let Some(mut p) = TabPlayerGuard::try_lock(&tab.player, &tab.segments) {
+            p.audio_mut().pause();
             p.set_mouse_in_stage(false);
             p.handle_event(PlayerEvent::MouseLeave);
             p.handle_event(PlayerEvent::FocusLost);
@@ -1815,6 +1829,7 @@ mod runtime {
         tab.bot.set_inactive_tab(false);
         resize_tab_viewport(tab, win_w, win_h, ppp, rail_collapsed, max_render_height);
         if let Some(mut p) = TabPlayerGuard::try_lock(&tab.player, &tab.segments) {
+            p.audio_mut().play();
             p.set_mouse_in_stage(true);
             p.handle_event(PlayerEvent::FocusGained);
         }
@@ -2679,10 +2694,23 @@ mod runtime {
                 EngineMsg::Paused(p) => {
                     *paused = p;
                     if p {
+                        for tab in tabs.iter() {
+                            if let Some(mut pl) =
+                                TabPlayerGuard::try_lock(&tab.player, &tab.segments)
+                            {
+                                pl.audio_mut().pause();
+                            }
+                        }
                         *pending_game_move = None;
                         game_field.hide(app);
                         sync_service_notification(app, tabs, last_notif_state);
                     } else {
+                        if let Some(active_tab) = tabs.get(*active_idx)
+                            && let Some(mut pl) =
+                                TabPlayerGuard::try_lock(&active_tab.player, &active_tab.segments)
+                        {
+                            pl.audio_mut().play();
+                        }
                         *needs_game_render = true;
                         *ui_dirty = true;
                     }

@@ -15,6 +15,7 @@ import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.hardware.display.DisplayManager
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -206,6 +207,7 @@ class MainActivity : GameActivity() {
         super.onCreate(savedInstanceState)
         instance = this
         isQuitting = false
+        volumeControlStream = AudioManager.STREAM_MUSIC
         notifPromptedThisSession = false
         batteryPromptedThisSession = false
         awaitingInternalActivityResult = false
