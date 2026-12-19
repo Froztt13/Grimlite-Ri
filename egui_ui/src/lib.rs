@@ -62,6 +62,15 @@ impl MobileGraphicsApi {
             Self::SoftwareCpu => "cpu",
         }
     }
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::Vulkan => "Vulkan",
+            Self::Gl => "GLES",
+            Self::SoftwareCpu => "CPU 2D",
+        }
+    }
 }
 
 /// Flash vector edge-smoothing / tessellation quality preset on Android (`vector_quality.txt`).
@@ -210,6 +219,7 @@ impl MobileQolSettings {
 pub struct MobilePerfState {
     data_dir: std::path::PathBuf,
     active_backend: std::sync::Mutex<String>,
+    startup_graphics_api: MobileGraphicsApi,
     graphics_api: std::sync::atomic::AtomicU8,
     render_preset: std::sync::atomic::AtomicU8,
     vector_quality: std::sync::atomic::AtomicU8,
@@ -217,6 +227,7 @@ pub struct MobilePerfState {
     show_fps: std::sync::atomic::AtomicBool,
     rendered_fps_x10: std::sync::atomic::AtomicU32,
     on_free_memory: Box<dyn Fn() + Send + Sync>,
+    on_restart_app: Box<dyn Fn() + Send + Sync>,
     free_status: std::sync::Mutex<String>,
     qol: std::sync::Mutex<MobileQolSettings>,
 }
@@ -225,6 +236,7 @@ impl MobilePerfState {
     pub fn load(
         data_dir: std::path::PathBuf,
         on_free_memory: Box<dyn Fn() + Send + Sync>,
+        on_restart_app: Box<dyn Fn() + Send + Sync>,
     ) -> Arc<Self> {
         let graphics_api = std::fs::read_to_string(data_dir.join("graphics.txt"))
             .map(|s| MobileGraphicsApi::from_str_tag(&s))
@@ -245,6 +257,7 @@ impl MobilePerfState {
         Arc::new(Self {
             data_dir,
             active_backend: std::sync::Mutex::new(String::new()),
+            startup_graphics_api: graphics_api,
             graphics_api: std::sync::atomic::AtomicU8::new(graphics_api as u8),
             render_preset: std::sync::atomic::AtomicU8::new(render_preset as u8),
             vector_quality: std::sync::atomic::AtomicU8::new(vector_quality as u8),
@@ -252,6 +265,7 @@ impl MobilePerfState {
             show_fps: std::sync::atomic::AtomicBool::new(show_fps),
             rendered_fps_x10: std::sync::atomic::AtomicU32::new(0),
             on_free_memory,
+            on_restart_app,
             free_status: std::sync::Mutex::new(String::new()),
             qol: std::sync::Mutex::new(qol),
         })
@@ -289,6 +303,22 @@ impl MobilePerfState {
             let _ = std::fs::remove_file(path);
         } else {
             let _ = std::fs::write(path, format!("{}\n", api.as_str_tag()));
+        }
+    }
+
+    /// Returns `true` when the saved Graphics API differs from the currently active backend and
+    /// requires an app restart to take effect.
+    pub fn graphics_api_needs_restart(&self) -> bool {
+        let saved = self.graphics_api();
+        let active = self.active_backend();
+        if active.is_empty() {
+            return saved != self.startup_graphics_api;
+        }
+        match saved {
+            MobileGraphicsApi::Vulkan => active != "vulkan",
+            MobileGraphicsApi::Gl => active != "gl",
+            MobileGraphicsApi::SoftwareCpu => !active.starts_with("cpu"),
+            MobileGraphicsApi::Auto => saved != self.startup_graphics_api,
         }
     }
 
@@ -381,6 +411,10 @@ impl MobilePerfState {
 
     pub fn trigger_free_memory(&self) {
         (self.on_free_memory)();
+    }
+
+    pub fn trigger_restart_app(&self) {
+        (self.on_restart_app)();
     }
 
     pub fn set_free_status(&self, msg: String) {
@@ -1194,6 +1228,7 @@ impl GrimliteUi {
         self.about.open
             || self.show_bot_manager
             || self.game_options.open
+            || self.game_options.has_modal_open()
             || self.mobile_flyout.is_some()
             || self.tools.has_open_window()
             || self.updater.has_modal_open()
@@ -1722,5 +1757,52 @@ mod tests {
         let collapsed = detached_window_constrain_rect(base, Some(egui::vec2(300.0, 28.0)));
         assert_eq!(collapsed.min.y, 28.0);
         assert_eq!(collapsed.max.y, 480.0);
+    }
+
+    #[test]
+    fn mobile_perf_graphics_api_needs_restart_and_triggers_callback() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let dir = std::env::temp_dir().join(format!(
+            "grimlite_mobile_perf_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let restarts = Arc::new(AtomicUsize::new(0));
+        let restarts_cb = Arc::clone(&restarts);
+        let perf = MobilePerfState::load(
+            dir.clone(),
+            Box::new(|| {}),
+            Box::new(move || {
+                restarts_cb.fetch_add(1, Ordering::Relaxed);
+            }),
+        );
+        perf.set_active_backend("vulkan");
+
+        // Started in Auto running Vulkan -> Vulkan needs no restart, GLES/CPU 2D do.
+        assert!(!perf.graphics_api_needs_restart());
+        perf.set_graphics_api(MobileGraphicsApi::Vulkan);
+        assert!(!perf.graphics_api_needs_restart());
+        perf.set_graphics_api(MobileGraphicsApi::Gl);
+        assert!(perf.graphics_api_needs_restart());
+        perf.set_graphics_api(MobileGraphicsApi::SoftwareCpu);
+        assert!(perf.graphics_api_needs_restart());
+        perf.set_graphics_api(MobileGraphicsApi::Auto);
+        assert!(!perf.graphics_api_needs_restart());
+
+        // Starting in GLES and switching to Auto requires restart (Auto tries Vulkan first).
+        perf.set_graphics_api(MobileGraphicsApi::Gl);
+        let perf_gl = MobilePerfState::load(dir.clone(), Box::new(|| {}), Box::new(|| {}));
+        perf_gl.set_active_backend("gl");
+        assert!(!perf_gl.graphics_api_needs_restart());
+        perf_gl.set_graphics_api(MobileGraphicsApi::Auto);
+        assert!(perf_gl.graphics_api_needs_restart());
+
+        perf.trigger_restart_app();
+        assert_eq!(restarts.load(Ordering::Relaxed), 1);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

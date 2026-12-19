@@ -760,6 +760,25 @@ class MainActivity : GameActivity() {
     }
 
     /**
+     * Cleanly restarts Grimlite Ri into a fresh OS process so a newly selected Graphics API
+     * (Auto / Vulkan / GLES / CPU 2D) initializes without stale driver state.
+     */
+    fun restartApp() {
+        isQuitting = true
+        runOnUiThread {
+            try {
+                GrimliteService.update(applicationContext, false, false, "", "")
+            } catch (_: Exception) {
+            }
+            try {
+                RestartActivity.trigger(this)
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to launch RestartActivity: $e")
+            }
+        }
+    }
+
+    /**
      * Reads plain text from the Android clipboard for Flash / egui paste integration.
      */
     fun readClipboardText(): String {
