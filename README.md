@@ -154,6 +154,25 @@ cargo build --release -p grimlite-headless
 
 Prebuilt artifacts can also be generated on demand via **GitHub Actions** ([`.github/workflows/build.yml`](.github/workflows/build.yml)).
 
+## Verifying Official Downloads
+
+Only download Grimlite Ri from the official [GitHub Releases](https://github.com/Froztt13/Grimlite-Ri/releases) page. Every official release includes:
+
+- **`SHA256SUMS.txt`** — SHA-256 checksums for all `.zip`, `.tar.gz`, and `.apk` release packages (also verified automatically by the built-in updater before installation):
+  ```bash
+  # macOS / Linux
+  sha256sum -c SHA256SUMS.txt --ignore-missing
+  ```
+  ```powershell
+  # Windows (PowerShell)
+  Get-FileHash .\grimlite-ri-v0.7.0-windows-x64.zip -Algorithm SHA256
+  ```
+- **GitHub Build Provenance Attestations** — Cryptographic Sigstore attestations bound directly to `Froztt13/Grimlite-Ri`:
+  ```bash
+  gh attestation verify grimlite-ri-v0.7.0-windows-x64.zip --owner Froztt13
+  ```
+- **Android APK Signing Certificate (`ANDROID-SIGNING-SHA256.txt`)** — Official Android release APKs embed and self-verify the release signing certificate SHA-256 fingerprint on launch and warn if the APK was re-signed or tampered with.
+
 ## Documentation
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Workspace crate map, key files, and threading rules

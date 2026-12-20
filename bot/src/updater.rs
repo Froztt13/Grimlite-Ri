@@ -47,6 +47,7 @@ pub struct ReleaseInfo {
     pub asset_name: Option<String>,
     pub asset_url: Option<String>,
     pub asset_size: u64,
+    pub checksums_url: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -229,10 +230,19 @@ impl AppUpdater {
         let flavor = self.flavor;
         let status = Arc::clone(&self.status);
         let busy = Arc::clone(&self.busy);
+        let asset_name = release.asset_name.clone();
+        let checksums_url = release.checksums_url.clone();
         let _ = std::thread::Builder::new()
             .name("grimlite-update-install".into())
             .spawn(move || {
-                match download_and_install(flavor, &asset_url, release.asset_size, &status) {
+                match download_and_install(
+                    flavor,
+                    &asset_url,
+                    asset_name.as_deref(),
+                    checksums_url.as_deref(),
+                    release.asset_size,
+                    &status,
+                ) {
                     Ok(InstallOutcome::ReadyToRestart) => {
                         *status.lock() = UpdateStatus::ReadyToRestart;
                     }
@@ -369,6 +379,11 @@ fn fetch_latest_release(
         .filter(|u| !u.is_empty())
         .unwrap_or_else(|| GITHUB_RELEASES_PAGE.to_string());
     let matched = select_asset(&rel.assets, flavor, target_os, target_arch);
+    let checksums_url = rel
+        .assets
+        .iter()
+        .find(|a| a.name.eq_ignore_ascii_case("SHA256SUMS.txt"))
+        .map(|a| a.browser_download_url.clone());
 
     Ok(ReleaseInfo {
         version,
@@ -378,6 +393,7 @@ fn fetch_latest_release(
         asset_name: matched.map(|a| a.name.clone()),
         asset_url: matched.map(|a| a.browser_download_url.clone()),
         asset_size: matched.map_or(0, |a| a.size),
+        checksums_url,
     })
 }
 
@@ -436,9 +452,12 @@ pub fn is_newer_version(latest: &str, current: &str) -> bool {
 fn download_and_install(
     flavor: AppFlavor,
     asset_url: &str,
+    asset_name: Option<&str>,
+    checksums_url: Option<&str>,
     expected_size: u64,
     status: &Mutex<UpdateStatus>,
 ) -> Result<InstallOutcome, String> {
+    use sha2::{Digest, Sha256};
     use std::io::{Read, Write};
 
     let stage_dir = if cfg!(target_os = "android") {
@@ -462,6 +481,7 @@ fn download_and_install(
     let total = resp.content_length().unwrap_or(expected_size);
     let mut file = std::fs::File::create(&archive_path)
         .map_err(|e| format!("Create archive file failed: {e}"))?;
+    let mut hasher = Sha256::new();
     let mut buf = [0u8; 64 * 1024];
     let mut downloaded = 0u64;
     loop {
@@ -469,6 +489,7 @@ fn download_and_install(
         if n == 0 {
             break;
         }
+        hasher.update(&buf[..n]);
         file.write_all(&buf[..n])
             .map_err(|e| format!("Write error: {e}"))?;
         downloaded += n as u64;
@@ -485,11 +506,82 @@ fn download_and_install(
     }
     drop(file);
 
+    if let (Some(sums_url), Some(name)) = (checksums_url, asset_name) {
+        let actual_hex = encode_hex_lower(&hasher.finalize());
+        verify_downloaded_sha256(&client, sums_url, name, &actual_hex).inspect_err(|_| {
+            let _ = std::fs::remove_file(&archive_path);
+        })?;
+    }
+
     *status.lock() = UpdateStatus::Installing;
     let extract_dir = stage_dir.join("extracted");
     std::fs::create_dir_all(&extract_dir).map_err(|e| format!("Create extract dir failed: {e}"))?;
 
     install_extracted_platform(flavor, &archive_path, &extract_dir, &stage_dir)
+}
+
+fn encode_hex_lower(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0F) as usize] as char);
+    }
+    out
+}
+
+/// Parses a standard `sha256sum` manifest (`<64-hex>  <filename>` or `<64-hex> *<filename>`)
+/// and returns the expected lowercase SHA-256 hex digest for `asset_name`.
+pub fn parse_sha256_for_asset(manifest: &str, asset_name: &str) -> Option<String> {
+    for line in manifest.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut parts = line.split_whitespace();
+        let hash = parts.next()?;
+        let raw_name = parts.next()?;
+        let normalized_name = raw_name.trim_start_matches('*').trim_start_matches("./");
+        if normalized_name == asset_name
+            && hash.len() == 64
+            && hash.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Some(hash.to_ascii_lowercase());
+        }
+    }
+    None
+}
+
+fn verify_downloaded_sha256(
+    client: &reqwest::blocking::Client,
+    checksums_url: &str,
+    asset_name: &str,
+    actual_hex: &str,
+) -> Result<(), String> {
+    let resp = client
+        .get(checksums_url)
+        .send()
+        .map_err(|e| format!("Failed to fetch SHA256SUMS.txt: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!(
+            "Failed to fetch SHA256SUMS.txt (HTTP {})",
+            resp.status()
+        ));
+    }
+    let text = resp
+        .text()
+        .map_err(|e| format!("Failed to read SHA256SUMS.txt: {e}"))?;
+    let Some(expected) = parse_sha256_for_asset(&text, asset_name) else {
+        return Err(format!(
+            "SHA256SUMS.txt does not contain an entry for {asset_name}"
+        ));
+    };
+    if actual_hex != expected {
+        return Err(format!(
+            "Integrity check failed for {asset_name}: SHA-256 mismatch (expected {expected}, got {actual_hex})"
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "windows")]
@@ -1035,5 +1127,24 @@ mod tests {
         assert!(script.contains("/FO CSV /NH"));
         assert!(script.contains(":copy_loop"));
         assert!(script.contains("xcopy /E /I /Y"));
+    }
+
+    #[test]
+    fn parse_sha256_for_asset_handles_standard_and_binary_manifests() {
+        let hash_win = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let hash_apk = "ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789";
+        let manifest = format!(
+            "# Official checksums\n{hash_win}  grimlite-ri-v0.7.0-windows-x64.zip\n{hash_apk} *./grimlite-ri-v0.7.0-android-arm64-v8a.apk\nnotahash  broken.zip\n"
+        );
+        assert_eq!(
+            parse_sha256_for_asset(&manifest, "grimlite-ri-v0.7.0-windows-x64.zip").as_deref(),
+            Some(hash_win)
+        );
+        assert_eq!(
+            parse_sha256_for_asset(&manifest, "grimlite-ri-v0.7.0-android-arm64-v8a.apk").as_deref(),
+            Some(hash_apk.to_ascii_lowercase().as_str())
+        );
+        assert_eq!(parse_sha256_for_asset(&manifest, "broken.zip"), None);
+        assert_eq!(parse_sha256_for_asset(&manifest, "missing.zip"), None);
     }
 }

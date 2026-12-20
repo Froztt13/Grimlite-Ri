@@ -30,6 +30,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 env:
   CARGO_TERM_COLOR: always
@@ -275,11 +277,25 @@ jobs:
       - name: Decode Android signing keystore
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
             mkdir -p android/keystore
             printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/keystore/grimlite-release.jks
             echo "ANDROID_KEYSTORE_PATH=keystore/grimlite-release.jks" >> "$GITHUB_ENV"
+            if [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ]; then
+              CERT_SHA256="$(keytool -list -v \
+                -keystore android/keystore/grimlite-release.jks \
+                -storepass "$ANDROID_KEYSTORE_PASSWORD" \
+                -alias "$ANDROID_KEY_ALIAS" \
+                | awk '/SHA256:/ {print $2; exit}')"
+              if [ -n "$CERT_SHA256" ]; then
+                CERT_SHA256_CLEAN="$(printf '%s' "$CERT_SHA256" | tr -d ':' | tr '[:lower:]' '[:upper:]')"
+                echo "OFFICIAL_SIGNING_SHA256=$CERT_SHA256_CLEAN" >> "$GITHUB_ENV"
+                echo "OFFICIAL_SIGNING_SHA256_COLON=$CERT_SHA256" >> "$GITHUB_ENV"
+              fi
+            fi
           else
             echo "ANDROID_KEYSTORE_BASE64 not set; skipping keystore decode"
           fi
@@ -302,12 +318,18 @@ jobs:
           mkdir -p dist
           cp android/app/build/outputs/apk/release/app-release.apk \
             "dist/grimlite-ri-${VERSION}-android-arm64-v8a.apk"
+          if [ -n "${OFFICIAL_SIGNING_SHA256_COLON:-}" ]; then
+            printf 'Official Android APK Signing Certificate SHA-256:\n%s\n' \
+              "$OFFICIAL_SIGNING_SHA256_COLON" > dist/ANDROID-SIGNING-SHA256.txt
+          fi
 
       - name: Upload Android artifacts
         uses: actions/upload-artifact@v4
         with:
           name: android-arm64-v8a
-          path: dist/*.apk
+          path: |
+            dist/*.apk
+            dist/ANDROID-SIGNING-SHA256.txt
 
   release:
     name: Publish GitHub Release
@@ -320,6 +342,24 @@ jobs:
         with:
           path: artifacts
           merge-multiple: true
+
+      - name: Generate SHA-256 checksums
+        run: |
+          cd artifacts
+          shopt -s nullglob
+          FILES=(*.zip *.tar.gz *.apk)
+          if [ ${#FILES[@]} -gt 0 ]; then
+            sha256sum "${FILES[@]}" > SHA256SUMS.txt
+            cat SHA256SUMS.txt
+          fi
+
+      - name: Attest build provenance (Sigstore / GitHub)
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            artifacts/*.zip
+            artifacts/*.tar.gz
+            artifacts/*.apk
 
       - name: Determine release tag
         id: tag
@@ -339,3 +379,5 @@ jobs:
             artifacts/*.zip
             artifacts/*.tar.gz
             artifacts/*.apk
+            artifacts/SHA256SUMS.txt
+            artifacts/ANDROID-SIGNING-SHA256.txt

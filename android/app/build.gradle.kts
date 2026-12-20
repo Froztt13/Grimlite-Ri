@@ -36,10 +36,20 @@ val hasSharedKeystore = resolvedStoreFile != null
     && resolvedKeyAlias != null
     && resolvedKeyPassword != null
 
+val officialSigningSha256 = (
+    System.getenv("OFFICIAL_SIGNING_SHA256")
+        ?: (project.findProperty("officialSigningSha256") as? String)
+        ?: ""
+).replace(":", "").trim().uppercase()
+
 android {
     namespace = "com.grimlite.ri"
     compileSdk = 36
     ndkVersion = "28.2.13676358"
+
+    buildFeatures {
+        buildConfig = true
+    }
 
     defaultConfig {
         applicationId = "com.grimlite.ri"
@@ -47,6 +57,7 @@ android {
         targetSdk = 36
         versionCode = 11
         versionName = "0.7.0"
+        buildConfigField("String", "OFFICIAL_SIGNING_SHA256", "\"$officialSigningSha256\"")
         ndk {
             abiFilters += listOf("arm64-v8a")
         }

@@ -2,6 +2,7 @@ package com.grimlite.ri
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.GameManager
 import android.app.GameState
 import android.app.NotificationManager
@@ -35,6 +36,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.google.androidgamesdk.GameActivity
 import java.io.File
+import java.security.MessageDigest
 import kotlin.concurrent.thread
 import kotlin.math.roundToInt
 
@@ -252,6 +254,76 @@ class MainActivity : GameActivity() {
             null,
         )
         handleIncomingFileIntent(intent)
+        verifyOfficialApkSignature()
+    }
+
+    /**
+     * In official release builds (where [BuildConfig.OFFICIAL_SIGNING_SHA256] is embedded by CI),
+     * verifies that this APK's signing certificate matches the official release keystore and warns
+     * the user if the APK was re-signed or tampered with by a third-party rehoster.
+     */
+    private fun verifyOfficialApkSignature() {
+        val expected = BuildConfig.OFFICIAL_SIGNING_SHA256.trim().uppercase()
+        if (expected.isEmpty()) return
+
+        val actualFingerprints = currentApkSigningSha256List()
+        if (actualFingerprints.any { it.equals(expected, ignoreCase = true) }) {
+            return
+        }
+
+        Log.w(
+            TAG,
+            "APK signing certificate mismatch! Expected=$expected Actual=$actualFingerprints",
+        )
+        runOnUiThread {
+            if (isFinishing || isDestroyed) return@runOnUiThread
+            AlertDialog.Builder(this)
+                .setTitle("Unofficial or Modified Build")
+                .setMessage(
+                    "This APK's signing certificate does not match the official Grimlite Ri release. " +
+                        "It may have been modified or repackaged by a third party.\n\n" +
+                        "For your account safety, download Grimlite Ri only from the official GitHub Releases page.",
+                )
+                .setPositiveButton("Official Releases") { _, _ ->
+                    openUrl("https://github.com/Froztt13/Grimlite-Ri/releases")
+                }
+                .setNegativeButton("Continue Anyway", null)
+                .show()
+        }
+    }
+
+    private fun currentApkSigningSha256List(): List<String> {
+        return try {
+            val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val info = packageManager.getPackageInfo(
+                    packageName,
+                    PackageManager.GET_SIGNING_CERTIFICATES,
+                )
+                val signingInfo = info.signingInfo ?: return emptyList()
+                if (signingInfo.hasMultipleSigners()) {
+                    signingInfo.apkContentsSigners
+                } else {
+                    signingInfo.signingCertificateHistory
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                val info = packageManager.getPackageInfo(
+                    packageName,
+                    PackageManager.GET_SIGNATURES,
+                )
+                @Suppress("DEPRECATION")
+                info.signatures
+            } ?: return emptyList()
+
+            val digest = MessageDigest.getInstance("SHA-256")
+            signatures.map { sig ->
+                digest.reset()
+                digest.digest(sig.toByteArray()).joinToString("") { "%02X".format(it) }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to read APK signing certificate: $e")
+            emptyList()
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
