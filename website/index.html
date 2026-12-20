@@ -16,7 +16,7 @@
       <a class="brand" href="index.html" aria-label="Grimlite Ri">
         <img src="assets/img/grimlite-icon.png" alt="Grimlite Ri icon" />
         <span>Grimlite <b>Ri</b></span>
-        <span class="ver">v0.7.0</span>
+        <span class="ver">v0.7.1</span>
       </a>
       <button class="nav-toggle" aria-label="Menu" aria-expanded="false">
         <span></span><span></span><span></span>
@@ -39,7 +39,7 @@
     <div class="container hero-grid">
       <div>
         <div class="hero-badge">
-          <span class="badge"><span class="dot"></span> Beta · v0.7.0 · Open Source GPL-3.0</span>
+          <span class="badge"><span class="dot"></span> Beta · v0.7.1 · Open Source GPL-3.0</span>
         </div>
         <div class="hero-tagline">$ grimlite-ri <span class="caret"></span></div>
         <h1>Grimlite-Li rebuilt in<br /><span class="grad">Rust + Ruffle, everywhere.</span></h1>
@@ -159,8 +159,8 @@
           <h3>Smooth Ruffle FPS</h3>
           <p>It does not just emulate Flash — it makes it feel better. GPU rendering via wgpu, frame interpolation, and pacing options keep animation fluid and gameplay responsive.</p>
           <ul class="pillar-points">
-            <li>wgpu backends: Metal, DX12, Vulkan, OpenGL / OpenGL ES</li>
-            <li>Frame interpolation 60–120 Hz &amp; Stage FPS control</li>
+            <li>wgpu backends: Metal, DX12, Vulkan, OpenGL / OpenGL ES + <b>CPU 2D</b> (<code>vello_cpu</code>)</li>
+            <li>Steady frame interpolation &amp; Stage FPS control</li>
             <li>No Adobe Flash Player required; Low Resource Mode when you want 0 GPU</li>
           </ul>
         </div>
@@ -218,7 +218,7 @@
             <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
           </div>
           <h3>Smooth Ruffle FPS</h3>
-          <p>Powered by <code>ruffle-aqw</code> with GPU rendering via wgpu (Metal / DX12 / Vulkan / OpenGL), frame interpolation, disk SWF caching, packet capture/injection, and multi-tab support. No Adobe Flash needed.</p>
+          <p>Powered by <code>ruffle-aqw</code> with GPU rendering via wgpu (Metal / DX12 / Vulkan / OpenGL) plus a multi-threaded <code>vello_cpu</code> <b>CPU 2D</b> fallback with strip cache &amp; partial redraw, disk SWF caching, packet capture/injection, and multi-tab support.</p>
         </div>
         <div class="feature-card">
           <div class="feature-icon">
@@ -378,8 +378,16 @@
         <div class="platform">
           <div class="platform-icon" aria-hidden="true"><svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M17.523 15.3414c-.5511 0-.9993-.4486-.9993-.9997s.4483-.9993.9993-.9993c.5511 0 .9993.4483.9993.9993.0001.5511-.4482.9997-.9993.9997m-11.046 0c-.5511 0-.9993-.4486-.9993-.9997s.4482-.9993.9993-.9993c.5511 0 .9993.4483.9993.9993 0 .5511-.4483.9997-.9993.9997m11.4045-6.02l1.9973-3.4592a.416.416 0 00-.1521-.5676.416.416 0 00-.5676.1521l-2.0223 3.503C15.5902 8.2439 13.8533 7.8508 12 7.8508s-3.5902.3931-5.1367 1.0989L4.841 5.4467a.4161.4161 0 00-.5677-.1521.4157.4157 0 00-.1521.5676l1.9973 3.4592C2.6889 11.1867.3432 14.6589 0 18.761h24c-.3435-4.1021-2.6892-7.5743-6.1185-9.4396"/></svg></div>
           <h3>Android (arm64-v8a)</h3>
-          <p><code>grimlite-ri-*-android-arm64-v8a.apk</code>. In-app updates download the new APK directly. Requires OpenGL ES 3.0.</p>
+          <p><code>grimlite-ri-*-android-arm64-v8a.apk</code>. Native AAudio sound, Vulkan / GLES / CPU 2D backends, and SHA-256 verified in-app updates (Android 8.0+ / OpenGL ES 3.0).</p>
           <a href="https://github.com/Froztt13/Grimlite-Ri/releases" target="_blank" rel="noopener">Get it from Releases →</a>
+        </div>
+      </div>
+
+      <div class="callout callout-tip reveal" style="margin-top:20px">
+        <div class="ic">🔒</div>
+        <div>
+          <strong>Verify official downloads:</strong> Only download from <a href="https://github.com/Froztt13/Grimlite-Ri/releases" target="_blank" rel="noopener">github.com/Froztt13/Grimlite-Ri/releases</a>.
+          Every release includes <code>SHA256SUMS.txt</code>, Sigstore build attestations (<code>gh attestation verify &lt;file&gt; --owner Froztt13</code>), and Android's <code>ANDROID-SIGNING-SHA256.txt</code> certificate fingerprint. <a href="docs.html#installation">How to verify →</a>
         </div>
       </div>
 

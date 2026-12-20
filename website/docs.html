@@ -16,7 +16,7 @@
       <a class="brand" href="index.html" aria-label="Grimlite Ri">
         <img src="assets/img/grimlite-icon.png" alt="Grimlite Ri icon" />
         <span>Grimlite <b>Ri</b></span>
-        <span class="ver">v0.7.0</span>
+        <span class="ver">v0.7.1</span>
       </a>
       <button class="nav-toggle" aria-label="Menu" aria-expanded="false">
         <span></span><span></span><span></span>
@@ -109,7 +109,7 @@
         <h3>Why Grimlite Ri — three core advantages</h3>
         <ul>
           <li><strong>Rust performance</strong> — the entire bot engine runs in Rust: single-pass JSON packet parsing, a persistent Flash action worker with cached GPU texture views, allocation-free hot paths, virtualized Logs &amp; Sniffer views, and SWF disk caching (<code>HttpCache</code>).</li>
-          <li><strong>Smooth Ruffle FPS</strong> — GPU rendering through <b>wgpu</b> (Metal on macOS, DX12 on Windows, Vulkan/OpenGL on Linux, Vulkan/OpenGL ES on Android), <b>frame interpolation</b> (60–120 Hz on Android), Stage FPS control, and display-synced pacing keep the game fluid. No Adobe Flash Player required.</li>
+          <li><strong>Smooth Ruffle FPS</strong> — GPU rendering through <b>wgpu</b> (Metal on macOS, DX12/Vulkan/OpenGL on Windows, Vulkan/OpenGL on Linux, Vulkan/GLES on Android) plus a multi-threaded <b>CPU 2D</b> renderer (<code>vello_cpu</code> with strip cache &amp; dirty-rect partial redraw), steady <b>frame interpolation</b> (capped to clean <code>&lt;= 60 Hz</code> divisors on mobile), Stage FPS control, and display-synced pacing keep the game fluid. No Adobe Flash Player required.</li>
           <li><strong>Multi-platform support</strong> — Windows x64, macOS Apple Silicon, Linux x64, Android arm64-v8a, and Headless mode share the same scripts, Maid configs, and plugins.</li>
           <li><b>Low Resource Mode</b> suspends Flash rendering (headless-style) while bots, scripts, and networking stay active — great for long sessions or multi-account. Lag Killer is enabled automatically while Low Resource is active.</li>
           <li><b>Headless</b> mode uses Ruffle's <code>NullRenderer</code>: 0% GPU, 2 FPS in-game, multi-account dashboard with room number and per-tab inventory search.</li>
@@ -125,13 +125,21 @@
           <table>
             <thead><tr><th>Platform</th><th>Package</th><th>Notes</th></tr></thead>
             <tbody>
-              <tr><td><strong>Windows x64</strong></td><td><code>grimlite-ri-*-windows-x64.zip</code><br /><code>grimlite-headless-*-windows-x64.zip</code></td><td>Extract and run <code>grimlite-ri.exe</code>. The desktop ZIP includes the <code>bots/</code> folder.</td></tr>
+              <tr><td><strong>Windows x64</strong></td><td><code>grimlite-ri-*-windows-x64.zip</code><br /><code>grimlite-headless-*-windows-x64.zip</code></td><td>Extract and run <code>grimlite-ri.exe</code> (opens centered on screen). Switch between DirectX 12, Vulkan, OpenGL, or CPU 2D via the right-click menu.</td></tr>
               <tr><td><strong>macOS (Apple Silicon)</strong></td><td><code>grimlite-ri-*-macos-arm64.zip</code><br /><code>grimlite-headless-*-macos-arm64.zip</code></td><td>Contains <code>Grimlite Ri.app</code> + <code>bots/</code>; headless comes as <code>Grimlite Ri Headless.app</code>.</td></tr>
-              <tr><td><strong>Linux x64</strong></td><td><code>grimlite-ri-*-linux-x64.tar.gz</code><br /><code>grimlite-headless-*-linux-x64.tar.gz</code></td><td>Extract, then optionally run <code>./install-desktop.sh</code> to add an app menu entry (no root needed). Defaults to Vulkan with OpenGL fallback; headless can use <code>GRIMLITE_RENDERER=glow</code>.</td></tr>
-              <tr><td><strong>Android (arm64-v8a)</strong></td><td><code>grimlite-ri-*-android-arm64-v8a.apk</code></td><td>Requires OpenGL ES 3.0. Future updates can be downloaded directly inside the app.</td></tr>
+              <tr><td><strong>Linux x64</strong></td><td><code>grimlite-ri-*-linux-x64.tar.gz</code><br /><code>grimlite-headless-*-linux-x64.tar.gz</code></td><td>Extract, then optionally run <code>./install-desktop.sh</code> to add an app menu entry (no root needed). Defaults to Vulkan with OpenGL &amp; CPU 2D options; headless can use <code>GRIMLITE_RENDERER=glow</code>.</td></tr>
+              <tr><td><strong>Android (arm64-v8a)</strong></td><td><code>grimlite-ri-*-android-arm64-v8a.apk</code></td><td>Requires Android 8.0+ (API 26) &amp; OpenGL ES 3.0. Includes native AAudio sound and SHA-256 verified in-app updates.</td></tr>
             </tbody>
           </table>
         </div>
+
+        <h3>Verifying official downloads</h3>
+        <p>Only download Grimlite Ri from the official <a href="https://github.com/Froztt13/Grimlite-Ri/releases" target="_blank" rel="noopener">GitHub Releases</a> page. Every release publishes:</p>
+        <ul>
+          <li><code>SHA256SUMS.txt</code> — SHA-256 checksums for all release archives and APKs (also verified automatically by the built-in updater before installing).</li>
+          <li><strong>GitHub Build Attestations</strong> — verify directly with <code>gh attestation verify &lt;file&gt; --owner Froztt13</code>.</li>
+          <li><code>ANDROID-SIGNING-SHA256.txt</code> — official Android signing certificate fingerprint; release APKs also self-check their signing certificate on launch and warn if tampered with.</li>
+        </ul>
 
         <h3>Logging in to AQW</h3>
         <ol>
@@ -630,9 +638,9 @@
 
         <h3>Graphics &amp; Memory (Android)</h3>
         <ul>
-          <li><strong>Graphics API:</strong> Auto / Vulkan / OpenGL ES (changes require an app restart).</li>
-          <li><strong>Render Scale:</strong> 540p / 660p / Native.</li>
-          <li><strong>Frame Interpolation (60–120 Hz Smoothness)</strong>, <strong>Show Rendered FPS</strong>, and the <strong>Free Memory Now</strong> button.</li>
+          <li><strong>Graphics API:</strong> Auto / Vulkan / GLES / CPU 2D (<code>vello_cpu</code>) with a <b>Restart Now / Later</b> confirmation modal for clean process restarts.</li>
+          <li><strong>Render Scale:</strong> 540p / 660p (default) / Native, plus live <strong>Vector Quality</strong> (High / Medium / Low).</li>
+          <li><strong>Frame Interpolation</strong> (steady <code>&lt;= 60 Hz</code> integer-divisor pacing), <strong>Show Rendered FPS</strong>, and the <strong>Free Memory Now</strong> button.</li>
         </ul>
 
         <h3>Spawn Point</h3>
@@ -808,7 +816,8 @@ cargo build --release -p grimlite-headless</code></pre>
           <li><strong>Script stops on its own:</strong> check Logs → Debug/Script tabs. The bot also stops automatically on death (unless <em>Restart upon death</em> is on) or logout.</li>
           <li><strong>Maid is not following the target:</strong> make sure the target username is correct &amp; in the same map (or a goto-able map), <em>Unfollow</em> (hotkey <kbd>R</kbd>) is not active, and <em>Locked Map Handler</em> has the right alternative maps.</li>
           <li><strong>Lag Killer wallpaper does not appear:</strong> pick the image again via <strong>Options → Lag Killer Wallpaper → Choose...</strong> and click <strong>Clear</strong> if the cache is broken.</li>
-          <li><strong>Android feels heavy:</strong> lower Render Scale (540p), pick OpenGL ES or Vulkan to match your device, enable Low Resource Mode, or use <strong>Free Memory Now</strong>.</li>
+          <li><strong>Blocky shader artifacts on Intel Iris Xe (Windows):</strong> right-click the game (or title bar) → <strong>Graphics API → OpenGL</strong> (or <strong>CPU 2D</strong>) and restart.</li>
+          <li><strong>Android feels heavy:</strong> lower Render Scale (540p) or Vector Quality (Low/Medium), try Vulkan / GLES / CPU 2D for your device, enable Low Resource Mode, or use <strong>Free Memory Now</strong>.</li>
           <li><strong>Linux headless crashes on a VM / old GPU:</strong> run with <code>GRIMLITE_RENDERER=glow ./grimlite-headless</code>.</li>
           <li><strong>Plugin error:</strong> open Plugin Manager — the <em>Lua Error</em> message appears on the plugin card. Click <strong>Reload</strong> after fixing the file.</li>
         </ul>
@@ -823,7 +832,7 @@ cargo build --release -p grimlite-headless</code></pre>
         </div>
         <ul>
           <li><strong>License:</strong> Grimlite Ri is licensed under the <strong>GNU GPL v3.0 or later (GPL-3.0-or-later)</strong>.</li>
-          <li><strong>Credits:</strong> Grimlite-Li, grimlite-li-swf, ruffle-aqw (Froztt13 / muktiarafi, Mugetsu &amp; Turu patches), Ruffle, egui, wgpu.</li>
+          <li><strong>Credits:</strong> Grimlite-Li, grimlite-li-swf, Ruffle (<code>ruffle-rs/ruffle</code>), Mugetsu (<code>muktiarafi/ruffle-aqw</code>), Vello (<code>vello_cpu</code>), egui, wgpu, mlua / Lua 5.4 — see <code>THIRD-PARTY-NOTICES.md</code> for full license attributions.</li>
           <li><strong>Source:</strong> <a href="https://github.com/Froztt13/Grimlite-Ri" target="_blank" rel="noopener">github.com/Froztt13/Grimlite-Ri</a></li>
         </ul>
       </section>
