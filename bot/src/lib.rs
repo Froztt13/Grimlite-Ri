@@ -671,26 +671,32 @@ impl Bot {
     }
 
     /// Toggles Low Resource Mode (pauses Flash GPU rendering) and immediately syncs Flash's
-    /// Lag Killer state so the world display tree is hidden while Low Resource Mode is active
-    /// and restored immediately when disabled.
+    /// Lag Killer and throttled stage FPS so hidden tabs burn minimal AVM2 CPU and restore
+    /// immediately when disabled.
     pub fn set_low_resource_mode(&self, enabled: bool) {
         self.options.set_low_resource_mode(enabled);
-        let effective = self.options.effective_lag_killer(self.is_logged_in());
+        let logged_in = self.is_logged_in();
+        let effective_lk = self.options.effective_lag_killer(logged_in);
+        let effective_fps = self.options.effective_fps(logged_in);
         if let Some(flash) = self.flash() {
             let _ = std::thread::Builder::new()
-                .name("grimlite-low-res-lag-killer".into())
+                .name("grimlite-low-res-sync".into())
                 .spawn(move || {
-                    let _ = flash.call_bool("setLagKiller", &[FlashArg::Bool(effective)]);
+                    let _ = flash.call_bool("setLagKiller", &[FlashArg::Bool(effective_lk)]);
+                    let _ = flash.call_bool("setFPS", &[FlashArg::from(effective_fps)]);
                 });
         }
     }
 
-    /// Marks this tab as unfocused behind another tab so Flash Lag Killer automatically engages
-    /// once logged in without modifying the user's persisted `lag_killer` preference.
+    /// Marks this tab as unfocused behind another tab so Flash Lag Killer and throttled stage FPS
+    /// automatically engage once logged in without modifying the user's persisted preferences.
     pub fn set_inactive_tab(self: &Arc<Self>, inactive: bool) {
         self.options.set_inactive_tab(inactive);
-        let effective = self.options.effective_lag_killer(self.is_logged_in());
-        self.spawn_flash_action("setLagKiller", vec![FlashArg::Bool(effective)]);
+        let logged_in = self.is_logged_in();
+        let effective_lk = self.options.effective_lag_killer(logged_in);
+        let effective_fps = self.options.effective_fps(logged_in);
+        self.spawn_flash_action("setLagKiller", vec![FlashArg::Bool(effective_lk)]);
+        self.spawn_flash_action("setFPS", vec![FlashArg::from(effective_fps)]);
     }
 
     pub fn start_spammer(&self, packets: Vec<String>, delay_ms: u64) {
@@ -774,6 +780,7 @@ impl Bot {
             .spawn(move || {
                 let mut applied: Option<BotOptions> = None;
                 let mut applied_lag_killer: Option<bool> = None;
+                let mut applied_fps: Option<i32> = None;
                 let mut was_logged_in = false;
                 let mut tick: u64 = 0;
                 loop {
@@ -788,8 +795,10 @@ impl Bot {
 
                     let desired = bot.options.get();
                     let effective_lag_killer = bot.options.effective_lag_killer(logged_in);
+                    let effective_fps = bot.options.effective_fps(logged_in);
                     let options_changed = applied.as_ref() != Some(&desired)
                         || applied_lag_killer != Some(effective_lag_killer)
+                        || applied_fps != Some(effective_fps)
                         || just_logged_in;
                     let need_provoke =
                         desired.provoke_monsters && tick.is_multiple_of(2) && logged_in;
@@ -878,7 +887,8 @@ impl Bot {
                                 FlashArg::from(desired.walk_speed.clamp(1, 99)),
                             ],
                         );
-                        let _ = flash.call_bool("setFPS", &[FlashArg::from(desired.fps)]);
+                        let _ = flash.call_bool("setFPS", &[FlashArg::from(effective_fps)]);
+                        applied_fps = Some(effective_fps);
                         applied = Some(desired.clone());
                     }
 

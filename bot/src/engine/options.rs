@@ -10,6 +10,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub const LAG_KILLER_WIDTH: u32 = 960;
 pub const LAG_KILLER_HEIGHT: u32 = 550;
 
+/// Stage FPS cap automatically enforced on logged-in background tabs and Low Resource Mode tabs
+/// (4 FPS = 250 ms/frame: 6x-7.5x less AVM2 CPU while keeping bot/Maid/socket latency snappy).
+pub const LOW_RESOURCE_FPS: i32 = 4;
+
 static CUSTOM_CACHE_DIR: OnceLock<PathBuf> = OnceLock::new();
 
 /// Overrides the base cache directory on platforms where `dirs::cache_dir()` is unavailable (Android).
@@ -173,6 +177,18 @@ impl OptionsStore {
             || ((self.is_low_resource_mode() || self.is_inactive_tab()) && logged_in)
     }
 
+    /// Returns the stage FPS to enforce in Flash: automatically throttled to [`LOW_RESOURCE_FPS`]
+    /// while Low Resource Mode or inactive-tab suspension is active and the player is logged in,
+    /// restoring the user's configured FPS as soon as the tab is focused or exits Low Resource.
+    pub fn effective_fps(&self, logged_in: bool) -> i32 {
+        let user_fps = self.inner.read().fps.clamp(1, 60);
+        if (self.is_low_resource_mode() || self.is_inactive_tab()) && logged_in {
+            user_fps.min(LOW_RESOURCE_FPS)
+        } else {
+            user_fps
+        }
+    }
+
     /// Returns `true` if any active runtime gameplay toggle is enabled (for UI badge dot).
     pub fn any_gameplay_active(&self) -> bool {
         let o = self.inner.read();
@@ -311,5 +327,27 @@ mod tests {
 
         store.set_inactive_tab(false);
         assert!(!store.effective_lag_killer(true));
+    }
+
+    #[test]
+    fn effective_fps_throttles_low_resource_and_inactive_tabs_when_logged_in() {
+        let store = OptionsStore::default();
+        store.update(|o| o.fps = 30);
+        assert_eq!(store.effective_fps(true), 30);
+
+        store.set_low_resource_mode(true);
+        assert_eq!(store.effective_fps(true), LOW_RESOURCE_FPS);
+        // Login/relogin screen stays responsive before logging in.
+        assert_eq!(store.effective_fps(false), 30);
+
+        store.set_low_resource_mode(false);
+        assert_eq!(store.effective_fps(true), 30);
+
+        store.set_inactive_tab(true);
+        assert_eq!(store.effective_fps(true), LOW_RESOURCE_FPS);
+        assert_eq!(store.effective_fps(false), 30);
+
+        store.set_inactive_tab(false);
+        assert_eq!(store.effective_fps(true), 30);
     }
 }

@@ -3085,6 +3085,7 @@ mod runtime {
         let mut tabs: Vec<AndroidTab> = Vec::new();
         let mut tab_descriptors: Vec<TabDescriptor> = Vec::new();
         let mut active_idx: usize = 0;
+        let mut bg_cursor: usize = 0;
         let mut next_tab_id: u64 = 1;
         let mut rail_collapsed = false;
         let mut paused = false;
@@ -3898,58 +3899,84 @@ mod runtime {
                         let _ = ruffle_core::evict_unused_shapes(300);
                     }
 
-                    for (idx, tab) in tabs.iter_mut().enumerate() {
-                        if idx == active_idx {
-                            if let Some(mut p) = TabPlayerGuard::try_lock(&tab.player, &tab.segments)
-                            {
-                                if let Some((gx, gy)) = pending_game_move.take() {
-                                    p.handle_event(PlayerEvent::MouseMove { x: gx, y: gy });
-                                }
-                                let before = p.frames_run();
-                                let tick_started = Instant::now();
-                                p.tick(dt);
-                                let ran_frames = p.frames_run().saturating_sub(before);
-                                let frame_dur =
-                                    Duration::from_secs_f64(1.0 / p.frame_rate().max(1.0));
-                                if ran_frames > 0 {
-                                    let tick_took = tick_started.elapsed();
-                                    perf.record_frames(ran_frames, tick_took, frame_dur);
-                                    pacing.record_frame(tick_took.as_secs_f64() * 1000.0);
-                                }
-                                tick_ran_frames = ran_frames;
-                                game_field.sync_flash(&app, &mut p, egui_ime_active);
-
-                                // Anchor `next_tick` to `now` (START of tick), NOT post-render time,
-                                // so draw handoff latency never drifts subsequent frame cadence.
-                                next_tick = now + p.time_til_next_frame();
-                            }
+                    if let Some(tab) = tabs.get_mut(active_idx)
+                        && let Some(mut p) = TabPlayerGuard::try_lock(&tab.player, &tab.segments)
+                    {
+                        if let Some((gx, gy)) = pending_game_move.take() {
+                            p.handle_event(PlayerEvent::MouseMove { x: gx, y: gy });
+                        }
+                        let before = p.frames_run();
+                        let tick_started = Instant::now();
+                        let active_dt = if tab.bot.options.is_low_resource_mode() {
+                            let one_frame_cap =
+                                (1000.0 / p.frame_rate().max(1.0) + 10.0).min(260.0);
+                            FloatDuration::from_millis(dt.as_millis().min(one_frame_cap))
                         } else {
-                            let busy = !tab.bot.is_game_loaded()
-                                || tab.bot.is_auto_login_active()
-                                || tab.bot.runner.is_running()
-                                || tab.bot.auto_attack.is_running()
-                                || tab.bot.maid.is_running();
-                            let target_ms = if busy {
-                                100.0
-                            } else if tab.bot.is_logged_in() {
-                                500.0
-                            } else {
-                                1000.0
-                            };
-                            tab.bg_accum_ms += tick_dt_ms;
-                            if tab.bg_accum_ms >= target_ms {
-                                let step_ms = tab.bg_accum_ms.min(target_ms);
-                                tab.bg_accum_ms = 0.0;
-                                if let Some(mut p) =
-                                    TabPlayerGuard::try_lock(&tab.player, &tab.segments)
-                                {
-                                    if p.mouse_in_stage() {
-                                        p.set_mouse_in_stage(false);
-                                        p.handle_event(PlayerEvent::MouseLeave);
-                                    }
-                                    p.tick(FloatDuration::from_millis(step_ms));
-                                }
+                            dt
+                        };
+                        p.tick(active_dt);
+                        let ran_frames = p.frames_run().saturating_sub(before);
+                        let frame_dur = Duration::from_secs_f64(1.0 / p.frame_rate().max(1.0));
+                        if ran_frames > 0 {
+                            let tick_took = tick_started.elapsed();
+                            perf.record_frames(ran_frames, tick_took, frame_dur);
+                            pacing.record_frame(tick_took.as_secs_f64() * 1000.0);
+                        }
+                        tick_ran_frames = ran_frames;
+                        game_field.sync_flash(&app, &mut p, egui_ime_active);
+
+                        // Anchor `next_tick` to `now` (START of tick), NOT post-render time,
+                        // so draw handoff latency never drifts subsequent frame cadence.
+                        next_tick = now + p.time_til_next_frame();
+                    }
+
+                    // Stagger background tabs (round-robin, at most one due tab per engine tick)
+                    // and cap each step to a single frame so background bots never cause catch-up
+                    // burst freezes.
+                    let tab_len = tabs.len();
+                    if tab_len > 1 {
+                        for (idx, tab) in tabs.iter_mut().enumerate() {
+                            if idx != active_idx {
+                                tab.bg_accum_ms += tick_dt_ms;
                             }
+                        }
+                        let start = bg_cursor % tab_len;
+                        for offset in 0..tab_len {
+                            let idx = (start + offset) % tab_len;
+                            if idx == active_idx {
+                                continue;
+                            }
+                            let tab = &mut tabs[idx];
+                            let target_ms = if !tab.bot.is_logged_in()
+                                || tab.bot.is_auto_login_active()
+                            {
+                                100.0
+                            } else if tab.bot.runner.is_running()
+                                || tab.bot.auto_attack.is_running()
+                                || tab.bot.maid.is_running()
+                            {
+                                250.0
+                            } else {
+                                500.0
+                            };
+                            if tab.bg_accum_ms < target_ms {
+                                continue;
+                            }
+                            let accum = tab.bg_accum_ms;
+                            tab.bg_accum_ms = 0.0;
+                            bg_cursor = (idx + 1) % tab_len;
+                            if let Some(mut p) =
+                                TabPlayerGuard::try_lock(&tab.player, &tab.segments)
+                            {
+                                if p.mouse_in_stage() {
+                                    p.set_mouse_in_stage(false);
+                                    p.handle_event(PlayerEvent::MouseLeave);
+                                }
+                                let one_frame_cap =
+                                    (1000.0 / p.frame_rate().max(1.0) + 10.0).min(260.0);
+                                p.tick(FloatDuration::from_millis(accum.min(one_frame_cap)));
+                            }
+                            break;
                         }
                     }
                 }

@@ -1608,7 +1608,7 @@ impl MainWindow {
             };
             if should_tick {
                 let tick_dt = if low_resource {
-                    FloatDuration::from_millis(dt.as_millis().min(250.0))
+                    FloatDuration::from_millis(dt.as_millis().min(260.0))
                 } else {
                     dt
                 };
@@ -1675,7 +1675,7 @@ impl MainWindow {
                         );
                     }
                     if low_resource {
-                        new_time + Duration::from_millis(100)
+                        new_time + player.time_til_next_frame().max(Duration::from_millis(200))
                     } else {
                         new_time + player.time_til_next_frame()
                     }
