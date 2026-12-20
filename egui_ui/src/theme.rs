@@ -7,7 +7,10 @@
 //! - Section cards (`card`) — flat elevated slate panel with subtle hairline border & crimson title accent
 
 use egui::emath::Numeric;
-use egui::{Color32, ComboBox, Context, CornerRadius, DragValue, Margin, Response, RichText, Stroke, TextEdit, Ui, Visuals, WidgetText};
+use egui::{
+    Color32, ComboBox, Context, CornerRadius, DragValue, Margin, Response, RichText, Stroke,
+    TextEdit, Ui, Visuals, WidgetText,
+};
 use std::hash::Hash;
 use std::ops::RangeInclusive;
 
@@ -288,14 +291,10 @@ pub fn window_header_with_extra(
                             Palette::TEXT_MUTED
                         };
                         let stroke = Stroke::new(1.4, icon_col);
-                        ui.painter().line_segment(
-                            [c + egui::vec2(-d, -d), c + egui::vec2(d, d)],
-                            stroke,
-                        );
-                        ui.painter().line_segment(
-                            [c + egui::vec2(-d, d), c + egui::vec2(d, -d)],
-                            stroke,
-                        );
+                        ui.painter()
+                            .line_segment([c + egui::vec2(-d, -d), c + egui::vec2(d, d)], stroke);
+                        ui.painter()
+                            .line_segment([c + egui::vec2(-d, d), c + egui::vec2(d, -d)], stroke);
                         let btn_resp = btn_resp.on_hover_cursor(egui::CursorIcon::PointingHand);
                         if btn_resp.clicked() || consume_esc_if_focused(ui) {
                             *is_open = false;
@@ -593,12 +592,7 @@ pub fn dropdown_with_height<R>(
 }
 
 /// Icon-only Pause / Resume button (amber highlight while paused, muted when disabled).
-pub fn pause_button(
-    ui: &mut Ui,
-    paused: bool,
-    enabled: bool,
-    size: [f32; 2],
-) -> Response {
+pub fn pause_button(ui: &mut Ui, paused: bool, enabled: bool, size: [f32; 2]) -> Response {
     let desired = egui::vec2(size[0], size[1]);
     let (rect, resp) = ui.allocate_exact_size(
         desired,
@@ -708,12 +702,7 @@ pub fn primary_button(ui: &mut Ui, label: &str, size: [f32; 2]) -> Response {
 }
 
 /// Flat crimson primary action button (explicit size + enabled flag).
-pub fn primary_button_enabled(
-    ui: &mut Ui,
-    enabled: bool,
-    label: &str,
-    size: [f32; 2],
-) -> Response {
+pub fn primary_button_enabled(ui: &mut Ui, enabled: bool, label: &str, size: [f32; 2]) -> Response {
     ui.scope(|ui| {
         if enabled {
             apply_primary_button_visuals(ui);
@@ -828,11 +817,9 @@ pub fn segmented_options(
         }
 
         // Smooth sliding crimson pill
-        let anim_idx = ui.ctx().animate_value_with_time(
-            response.id.with("seg_slide"),
-            *selected as f32,
-            0.12,
-        );
+        let anim_idx =
+            ui.ctx()
+                .animate_value_with_time(response.id.with("seg_slide"), *selected as f32, 0.12);
         let pill_x = rect.min.x + seg_w * anim_idx;
         let active_rect = egui::Rect::from_min_size(
             egui::pos2(pill_x, rect.min.y),
@@ -1070,12 +1057,7 @@ pub fn reorderable_list_box(
                     if let Some(first) = first_row_rect
                         && pos.y < first.top()
                     {
-                        drop_slot = Some((
-                            0,
-                            first.left() + 2.0,
-                            first.right() - 2.0,
-                            first.top(),
-                        ));
+                        drop_slot = Some((0, first.left() + 2.0, first.right() - 2.0, first.top()));
                     } else if let Some(last) = last_row_rect
                         && pos.y > last.bottom()
                     {
@@ -1112,12 +1094,7 @@ pub fn reorderable_list_box(
                         .corner_radius(CornerRadius::same(4))
                         .inner_margin(Margin::symmetric(8, 3))
                         .show(ui, |ui| {
-                            ui.label(
-                                RichText::new(label)
-                                    .small()
-                                    .strong()
-                                    .color(Color32::WHITE),
-                            );
+                            ui.label(RichText::new(label).small().strong().color(Color32::WHITE));
                         });
                 });
         }
@@ -1430,11 +1407,9 @@ fn toggle_button_impl(
 ) -> Response {
     let label = if active { label_on } else { label_off };
     let font = egui::FontId::proportional(12.0);
-    let galley = ui.painter().layout_no_wrap(
-        label.to_owned(),
-        font,
-        Color32::WHITE,
-    );
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font, Color32::WHITE);
 
     let dot_r = 3.2_f32;
     let dot_gap = 6.0_f32;
@@ -1666,9 +1641,18 @@ pub fn checkbox(ui: &mut Ui, checked: &mut bool, text: impl Into<WidgetText>) ->
         // Crisp white checkmark when checked
         if t > 0.05 {
             let check_color = Color32::WHITE.gamma_multiply(if enabled { t } else { t * 0.5 });
-            let p1 = egui::pos2(box_rect.left() + box_size * 0.24, box_rect.top() + box_size * 0.53);
-            let p2 = egui::pos2(box_rect.left() + box_size * 0.43, box_rect.top() + box_size * 0.72);
-            let p3 = egui::pos2(box_rect.left() + box_size * 0.77, box_rect.top() + box_size * 0.30);
+            let p1 = egui::pos2(
+                box_rect.left() + box_size * 0.24,
+                box_rect.top() + box_size * 0.53,
+            );
+            let p2 = egui::pos2(
+                box_rect.left() + box_size * 0.43,
+                box_rect.top() + box_size * 0.72,
+            );
+            let p3 = egui::pos2(
+                box_rect.left() + box_size * 0.77,
+                box_rect.top() + box_size * 0.30,
+            );
             painter.add(egui::Shape::line(
                 vec![p1, p2, p3],
                 Stroke::new(1.8, check_color),
@@ -1809,8 +1793,8 @@ pub fn toolbar_group(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) -> Respons
     egui::Frame::new()
         .fill(Palette::BG_PILL)
         .stroke(Stroke::new(1.0, Palette::BORDER_SUBTLE))
-        .corner_radius(CornerRadius::same(6))
-        .inner_margin(Margin::symmetric(3, 2))
+        .corner_radius(CornerRadius::same(5))
+        .inner_margin(Margin::symmetric(3, 1))
         .show(ui, |ui| {
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = 3.0;
@@ -1820,16 +1804,33 @@ pub fn toolbar_group(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) -> Respons
         .response
 }
 
+/// Compact vertical hairline separator for the desktop navbar (`14 px` tall, zero vertical bloat).
+pub fn nav_separator(ui: &mut Ui) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(5.0, 14.0), egui::Sense::hover());
+    if ui.is_rect_visible(rect) {
+        ui.painter().line_segment(
+            [
+                egui::pos2(rect.center().x, rect.top() + 1.0),
+                egui::pos2(rect.center().x, rect.bottom() - 1.0),
+            ],
+            Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 24)),
+        );
+    }
+}
+
 /// Compact stylized brand badge for the top navbar (`[● Grimlite Ri]`).
 pub fn nav_brand_badge(ui: &mut Ui, title: &str) -> Response {
-    let font = egui::FontId::proportional(12.5);
+    let font = egui::FontId::proportional(12.0);
     let galley = ui
         .painter()
         .layout_no_wrap(title.to_owned(), font, Palette::ACCENT_BRAND);
-    let dot_r = 3.2_f32;
-    let gap = 5.5_f32;
-    let pad_x = 7.0_f32;
-    let desired = egui::vec2((pad_x * 2.0 + dot_r * 2.0 + gap + galley.size().x).ceil(), 22.0);
+    let dot_r = 3.0_f32;
+    let gap = 5.0_f32;
+    let pad_x = 6.0_f32;
+    let desired = egui::vec2(
+        (pad_x * 2.0 + dot_r * 2.0 + gap + galley.size().x).ceil(),
+        20.0,
+    );
     let (rect, resp) = ui.allocate_exact_size(desired, egui::Sense::click());
 
     if ui.is_rect_visible(rect) {
@@ -1838,14 +1839,14 @@ pub fn nav_brand_badge(ui: &mut Ui, title: &str) -> Response {
         if hovered {
             p.rect(
                 rect,
-                CornerRadius::same(5),
+                CornerRadius::same(4),
                 Color32::from_rgba_unmultiplied(230, 57, 70, 22),
                 Stroke::new(1.0, Color32::from_rgba_unmultiplied(230, 57, 70, 95)),
                 egui::StrokeKind::Inside,
             );
         }
         let dot_c = egui::pos2(rect.left() + pad_x + dot_r, rect.center().y);
-        p.circle_filled(dot_c, dot_r + 2.2, Palette::ACCENT_GLOW);
+        p.circle_filled(dot_c, dot_r + 2.0, Palette::ACCENT_GLOW);
         p.circle_filled(dot_c, dot_r, Palette::ACCENT_BRAND);
 
         let text_pos = egui::pos2(
@@ -1869,8 +1870,8 @@ pub fn nav_item(ui: &mut Ui, selected: bool, label: &str) -> Response {
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_owned(), font, Palette::TEXT_PRIMARY);
-    let pad_x = 7.0_f32;
-    let desired = egui::vec2((galley.size().x + pad_x * 2.0).ceil(), 22.0);
+    let pad_x = 6.0_f32;
+    let desired = egui::vec2((galley.size().x + pad_x * 2.0).ceil(), 20.0);
     let (rect, resp) = ui.allocate_exact_size(desired, egui::Sense::click());
 
     if ui.is_rect_visible(rect) {
@@ -1911,6 +1912,23 @@ pub fn nav_item(ui: &mut Ui, selected: bool, label: &str) -> Response {
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+/// Custom compact dropdown menu button for the desktop navbar reusing [`nav_item`] so every
+/// menu button matches the exact `20 px` height with zero vertical padding bloat.
+pub fn nav_menu_button(
+    ui: &mut Ui,
+    id_salt: impl std::hash::Hash + std::fmt::Debug,
+    label: &str,
+    add_contents: impl FnOnce(&mut Ui),
+) {
+    let popup_id = ui.make_persistent_id(id_salt);
+    let is_open = egui::Popup::is_id_open(ui.ctx(), popup_id);
+    let resp = nav_item(ui, is_open, label);
+    egui::Popup::menu(&resp).id(popup_id).show(|ui| {
+        ui.set_min_width(132.0);
+        add_contents(ui);
+    });
+}
+
 /// Compact split pill for Maid (`[● | Maid]`):
 /// left segment toggles Maid running state; right segment toggles the Maid window.
 /// Returns `(toggled_running, clicked_window)`.
@@ -1936,7 +1954,7 @@ pub fn maid_split_pill(ui: &mut Ui, running: bool, window_open: bool) -> (bool, 
     egui::Frame::new()
         .fill(fill)
         .stroke(Stroke::new(1.0, border))
-        .corner_radius(CornerRadius::same(5))
+        .corner_radius(CornerRadius::same(4))
         .inner_margin(Margin::symmetric(2, 1))
         .show(ui, |ui| {
             ui.horizontal_centered(|ui| {
@@ -1944,7 +1962,7 @@ pub fn maid_split_pill(ui: &mut Ui, running: bool, window_open: bool) -> (bool, 
 
                 // Left toggle segment (status dot)
                 let (dot_rect, dot_resp) =
-                    ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::click());
+                    ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::click());
                 if ui.is_rect_visible(dot_rect) {
                     let p = ui.painter();
                     if dot_resp.hovered() {
@@ -1956,19 +1974,15 @@ pub fn maid_split_pill(ui: &mut Ui, running: bool, window_open: bool) -> (bool, 
                     }
                     let c = dot_rect.center();
                     if running {
-                        p.circle_filled(
-                            c,
-                            5.2,
-                            Color32::from_rgba_unmultiplied(74, 222, 128, 65),
-                        );
-                        p.circle_filled(c, 3.2, Palette::SUCCESS);
+                        p.circle_filled(c, 4.8, Color32::from_rgba_unmultiplied(74, 222, 128, 65));
+                        p.circle_filled(c, 3.0, Palette::SUCCESS);
                     } else {
                         let col = if dot_resp.hovered() {
                             Palette::ACCENT_BRAND
                         } else {
                             Palette::TEXT_MUTED
                         };
-                        p.circle_filled(c, 3.0, col);
+                        p.circle_filled(c, 2.8, col);
                     }
                 }
                 if dot_resp
@@ -1981,11 +1995,11 @@ pub fn maid_split_pill(ui: &mut Ui, running: bool, window_open: bool) -> (bool, 
 
                 // Hairline divider between toggle and window label
                 let (div_rect, _) =
-                    ui.allocate_exact_size(egui::vec2(3.0, 14.0), egui::Sense::hover());
+                    ui.allocate_exact_size(egui::vec2(3.0, 12.0), egui::Sense::hover());
                 ui.painter().line_segment(
                     [
-                        egui::pos2(div_rect.center().x, div_rect.top() + 2.0),
-                        egui::pos2(div_rect.center().x, div_rect.bottom() - 2.0),
+                        egui::pos2(div_rect.center().x, div_rect.top() + 1.0),
+                        egui::pos2(div_rect.center().x, div_rect.bottom() - 1.0),
                     ],
                     Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 24)),
                 );
@@ -1996,7 +2010,7 @@ pub fn maid_split_pill(ui: &mut Ui, running: bool, window_open: bool) -> (bool, 
                     .painter()
                     .layout_no_wrap("Maid".to_owned(), font, Color32::WHITE);
                 let (lbl_rect, lbl_resp) = ui.allocate_exact_size(
-                    egui::vec2((galley.size().x + 10.0).ceil(), 18.0),
+                    egui::vec2((galley.size().x + 8.0).ceil(), 16.0),
                     egui::Sense::click(),
                 );
                 if ui.is_rect_visible(lbl_rect) {
@@ -2405,30 +2419,29 @@ mod tests {
             input
         };
 
-        let run_windows =
-            |input: egui::RawInput, back_open: &mut bool, front_open: &mut bool| {
-                let mut out = ctx.run_ui(input, |ui| {
-                    if *back_open {
-                        egui::Window::new("Back")
-                            .id(egui::Id::new("esc_test_back"))
-                            .default_pos([10.0, 10.0])
-                            .title_bar(false)
-                            .show(ui.ctx(), |ui| {
-                                window_header(ui, "Back", None, None, Some(back_open));
-                            });
-                    }
-                    if *front_open {
-                        egui::Window::new("Front")
-                            .id(egui::Id::new("esc_test_front"))
-                            .default_pos([300.0, 10.0])
-                            .title_bar(false)
-                            .show(ui.ctx(), |ui| {
-                                window_header(ui, "Front", None, None, Some(front_open));
-                            });
-                    }
-                });
-                out.textures_delta.clear();
-            };
+        let run_windows = |input: egui::RawInput, back_open: &mut bool, front_open: &mut bool| {
+            let mut out = ctx.run_ui(input, |ui| {
+                if *back_open {
+                    egui::Window::new("Back")
+                        .id(egui::Id::new("esc_test_back"))
+                        .default_pos([10.0, 10.0])
+                        .title_bar(false)
+                        .show(ui.ctx(), |ui| {
+                            window_header(ui, "Back", None, None, Some(back_open));
+                        });
+                }
+                if *front_open {
+                    egui::Window::new("Front")
+                        .id(egui::Id::new("esc_test_front"))
+                        .default_pos([300.0, 10.0])
+                        .title_bar(false)
+                        .show(ui.ctx(), |ui| {
+                            window_header(ui, "Front", None, None, Some(front_open));
+                        });
+                }
+            });
+            out.textures_delta.clear();
+        };
 
         // Frame 1 & 2: open back first, then front (front becomes top of focus stack)
         for _ in 0..2 {
@@ -2573,13 +2586,7 @@ mod tests {
                                     .rect,
                             );
                             let _ = compact_toggle_pill(
-                                ui,
-                                false,
-                                true,
-                                "Auto Atk",
-                                "Auto Atk",
-                                false,
-                                20.0,
+                                ui, false, true, "Auto Atk", "Auto Atk", false, 20.0,
                             );
                             let _ = refresh_icon_button(ui, 20.0);
                         })
@@ -2627,7 +2634,9 @@ mod tests {
                 ui.horizontal(|ui| {
                     btn_h = ui.button("Clear").rect.height();
                     input_h = text_input(ui, &mut val, "Hint", 120.0).rect.height();
-                    seg_h = segmented_switch(ui, &mut flag, "A", "B", 100.0).rect.height();
+                    seg_h = segmented_switch(ui, &mut flag, "A", "B", 100.0)
+                        .rect
+                        .height();
                 });
             });
         });
@@ -2682,6 +2691,54 @@ mod tests {
         assert!(
             group_w < 160.0,
             "toolbar_group should shrink-wrap its children, got width {group_w}"
+        );
+    }
+
+    #[test]
+    fn compact_navbar_primitives_stay_within_nav_bar_height() {
+        let ctx = Context::default();
+        apply(&ctx);
+        let mut bar_h = 0.0_f32;
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(960.0, 200.0),
+            )),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            let nav_frame = egui::Frame::new()
+                .fill(Palette::BG_SURFACE)
+                .inner_margin(Margin::symmetric(6, 3))
+                .stroke(Stroke::NONE);
+            let resp = egui::Panel::top("test_compact_nav")
+                .frame(nav_frame)
+                .show(ui, |ui| {
+                    ui.spacing_mut().interact_size.y = 20.0;
+                    ui.set_min_height(crate::NAV_BAR_HEIGHT - 6.0);
+                    ui.horizontal_centered(|ui| {
+                        ui.spacing_mut().item_spacing.x = 3.0;
+                        let _ = nav_brand_badge(ui, "Grimlite Ri");
+                        nav_separator(ui);
+                        let _ = nav_item(ui, false, "Accounts");
+                        nav_separator(ui);
+                        let _ = nav_item(ui, false, "Bot");
+                        nav_menu_button(ui, "test_tools", "Tools", |_| {});
+                        nav_menu_button(ui, "test_packets", "Packets", |_| {});
+                        nav_menu_button(ui, "test_plugins", "Plugins", |_| {});
+                        let _ = nav_item(ui, false, "Options");
+                        let _ = maid_split_pill(ui, false, false);
+                    });
+                })
+                .response;
+            bar_h = resp.rect.height();
+        });
+        out.textures_delta.clear();
+
+        assert!(
+            bar_h <= crate::NAV_BAR_HEIGHT + 1.0,
+            "compact navbar height should stay <= {}px, got {bar_h}px",
+            crate::NAV_BAR_HEIGHT + 1.0
         );
     }
 }

@@ -433,7 +433,7 @@ impl MobilePerfState {
 
 pub const TAB_BAR_HEIGHT: f32 = 26.0;
 pub const TAB_RAIL_WIDTH: f32 = MOBILE_RAIL_WIDTH;
-pub const NAV_BAR_HEIGHT: f32 = 34.0;
+pub const NAV_BAR_HEIGHT: f32 = 26.0;
 const APP_ICON_RGBA: &[u8] = include_bytes!("../assets/grimlite-icon-64.rgba");
 
 /// Layout orientation for the multi-account tab switcher (`TopBar` on desktop, `LeftRail` on mobile/Android).
@@ -1261,44 +1261,49 @@ impl GrimliteUi {
 
         let nav_frame = egui::Frame::new()
             .fill(theme::Palette::BG_SURFACE)
-            .inner_margin(egui::Margin::symmetric(8, 4))
+            .inner_margin(egui::Margin::symmetric(6, 3))
             .stroke(egui::Stroke::NONE);
 
         let nav_resp = Panel::top("grimlite_nav_bar")
             .frame(nav_frame)
             .show(egui_ui, |ui| {
                 const QA_H: f32 = 20.0;
+                ui.spacing_mut().interact_size.y = QA_H;
                 let is_wide = ui.available_width() >= single_row_min_width;
                 if is_wide {
-                    ui.set_min_height(NAV_BAR_HEIGHT - 8.0);
+                    ui.set_min_height(NAV_BAR_HEIGHT - 6.0);
                     ui.horizontal_centered(|ui| {
-                        ui.spacing_mut().item_spacing.x = 4.0;
+                        ui.spacing_mut().item_spacing.x = 3.0;
                         self.show_nav_menu_items(ui, snap.logged_in);
                         if snap.logged_in {
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui.spacing_mut().item_spacing.x = 5.0;
+                                ui.spacing_mut().item_spacing.x = 4.0;
                                 ui.spacing_mut().interact_size.y = QA_H;
 
                                 self.show_nav_bank_button(ui, QA_H);
+                                theme::nav_separator(ui);
                                 self.show_nav_cell_pad_controls(ui, &snap, QA_H);
+                                theme::nav_separator(ui);
                                 self.show_nav_bot_toggles(ui, QA_H);
                             });
                         }
                     });
                 } else {
                     ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 4.0;
+                        ui.spacing_mut().item_spacing.y = 2.0;
                         ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing.x = 4.0;
+                            ui.spacing_mut().item_spacing.x = 3.0;
                             self.show_nav_menu_items(ui, snap.logged_in);
                         });
                         if snap.logged_in {
                             ui.horizontal_wrapped(|ui| {
-                                ui.spacing_mut().item_spacing.x = 5.0;
+                                ui.spacing_mut().item_spacing.x = 4.0;
                                 ui.spacing_mut().interact_size.y = QA_H;
 
                                 self.show_nav_bot_toggles(ui, QA_H);
+                                theme::nav_separator(ui);
                                 self.show_nav_cell_pad_controls(ui, &snap, QA_H);
+                                theme::nav_separator(ui);
                                 self.show_nav_bank_button(ui, QA_H);
                             });
                         }
@@ -1432,7 +1437,7 @@ impl GrimliteUi {
         {
             self.about.open = !self.about.open;
         }
-        ui.separator();
+        theme::nav_separator(ui);
 
         if !logged_in {
             if theme::nav_item(ui, self.tools.accounts.open, "Accounts")
@@ -1441,37 +1446,21 @@ impl GrimliteUi {
             {
                 self.tools.accounts.open = !self.tools.accounts.open;
             }
-            ui.separator();
+            theme::nav_separator(ui);
         }
 
         if theme::nav_item(ui, self.show_bot_manager, "Bot").clicked() {
             self.show_bot_manager = !self.show_bot_manager;
         }
 
-        ui.scope(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            ui.spacing_mut().button_padding = egui::vec2(7.0, 3.0);
-            let w = &mut ui.visuals_mut().widgets;
-            w.inactive.weak_bg_fill = Color32::TRANSPARENT;
-            w.inactive.bg_fill = Color32::TRANSPARENT;
-            w.inactive.bg_stroke = egui::Stroke::NONE;
-            w.inactive.fg_stroke = egui::Stroke::new(1.0, theme::Palette::TEXT_TITLE);
-            w.hovered.weak_bg_fill = Color32::from_rgba_unmultiplied(255, 255, 255, 11);
-            w.hovered.bg_fill = Color32::from_rgba_unmultiplied(255, 255, 255, 11);
-            w.hovered.bg_stroke = egui::Stroke::NONE;
-            w.open.weak_bg_fill = Color32::from_rgba_unmultiplied(230, 57, 70, 26);
-            w.open.bg_fill = Color32::from_rgba_unmultiplied(230, 57, 70, 26);
-            w.open.bg_stroke = egui::Stroke::new(1.0, theme::Palette::ACCENT_BRAND);
-
-            ui.menu_button("Tools", |ui| {
-                self.tools.menu_items(ui);
-            });
-            ui.menu_button("Packets", |ui| {
-                self.tools.packets_menu_items(ui);
-            });
-            ui.menu_button("Plugins", |ui| {
-                self.tools.plugins_menu_items(ui);
-            });
+        theme::nav_menu_button(ui, "nav_menu_tools", "Tools", |ui| {
+            self.tools.menu_items(ui);
+        });
+        theme::nav_menu_button(ui, "nav_menu_packets", "Packets", |ui| {
+            self.tools.packets_menu_items(ui);
+        });
+        theme::nav_menu_button(ui, "nav_menu_plugins", "Plugins", |ui| {
+            self.tools.plugins_menu_items(ui);
         });
 
         if theme::nav_item(ui, self.game_options.open, "Options").clicked() {
@@ -1516,7 +1505,7 @@ impl GrimliteUi {
     }
 
     fn show_nav_bank_button(&self, ui: &mut Ui, qa_h: f32) {
-        if theme::toolbar_action_button(ui, "Bank", qa_h + 4.0)
+        if theme::toolbar_action_button(ui, "Bank", qa_h)
             .on_hover_text("Open Bank")
             .clicked()
         {
@@ -1527,54 +1516,52 @@ impl GrimliteUi {
     fn show_nav_bot_toggles(&self, ui: &mut Ui, qa_h: f32) {
         let rtl = ui.layout().main_dir() == egui::Direction::RightToLeft;
         let order = if rtl { [false, true] } else { [true, false] };
-        theme::toolbar_group(ui, |ui| {
-            for is_bot in order {
-                if is_bot {
-                    let bot_running = self.bot.runner.is_running();
-                    let has_cmds = self.bot.runner.has_commands();
-                    if theme::compact_toggle_pill(
-                        ui,
-                        bot_running,
-                        bot_running || has_cmds,
-                        "Bot",
-                        "Botting",
-                        true,
-                        qa_h,
-                    )
-                    .on_hover_text(if bot_running {
-                        "Stop running bot"
-                    } else if has_cmds {
-                        "Start loaded bot"
-                    } else {
-                        "Load or add bot commands first"
-                    })
-                    .clicked()
-                    {
-                        if bot_running {
-                            self.bot.stop_bot();
-                        } else {
-                            self.bot.start_bot();
-                        }
-                    }
+        for is_bot in order {
+            if is_bot {
+                let bot_running = self.bot.runner.is_running();
+                let has_cmds = self.bot.runner.has_commands();
+                if theme::compact_toggle_pill(
+                    ui,
+                    bot_running,
+                    bot_running || has_cmds,
+                    "Bot",
+                    "Botting",
+                    true,
+                    qa_h,
+                )
+                .on_hover_text(if bot_running {
+                    "Stop running bot"
+                } else if has_cmds {
+                    "Start loaded bot"
                 } else {
-                    let aa_on = self.bot.auto_attack.is_running();
-                    if theme::compact_toggle_pill(
-                        ui,
-                        aa_on,
-                        true,
-                        "Auto Atk",
-                        "Auto Atk",
-                        false,
-                        qa_h,
-                    )
-                    .on_hover_text("Toggle Auto Attack")
-                    .clicked()
-                    {
-                        self.bot.auto_attack.toggle(self.bot.clone());
+                    "Load or add bot commands first"
+                })
+                .clicked()
+                {
+                    if bot_running {
+                        self.bot.stop_bot();
+                    } else {
+                        self.bot.start_bot();
                     }
                 }
+            } else {
+                let aa_on = self.bot.auto_attack.is_running();
+                if theme::compact_toggle_pill(
+                    ui,
+                    aa_on,
+                    true,
+                    "Auto Atk",
+                    "Auto Atk",
+                    false,
+                    qa_h,
+                )
+                .on_hover_text("Toggle Auto Attack")
+                .clicked()
+                {
+                    self.bot.auto_attack.toggle(self.bot.clone());
+                }
             }
-        });
+        }
     }
 
     fn show_nav_cell_pad_controls(
@@ -1587,10 +1574,9 @@ impl GrimliteUi {
         let rtl = ui.layout().main_dir() == egui::Direction::RightToLeft;
         let order: [u8; 3] = if rtl { [2, 1, 0] } else { [0, 1, 2] };
 
-        theme::toolbar_group(ui, |ui| {
-            ui.spacing_mut().interact_size.y = qa_h;
+        ui.spacing_mut().interact_size.y = qa_h;
 
-            for slot in order {
+        for slot in order {
                 match slot {
                     0 => {
                         // Cell dropdown (themed + mouse-wheel scroll cycling when closed)
@@ -1731,7 +1717,6 @@ impl GrimliteUi {
                     }
                 }
             }
-        });
     }
 }
 
