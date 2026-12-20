@@ -166,6 +166,7 @@ fn main() -> eframe::Result {
         height: 64,
     };
     let mut native_options = eframe::NativeOptions {
+        centered: cfg!(windows),
         viewport: egui::ViewportBuilder::default()
             .with_title("Grimlite Ri — Headless")
             .with_app_id("grimlite-headless")

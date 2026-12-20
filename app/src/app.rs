@@ -1511,11 +1511,15 @@ impl MainWindow {
 
         self.loaded = state;
 
-        self.gui.window().set_fullscreen(if self.start_fullscreen {
-            Some(Fullscreen::Borderless(None))
+        if self.start_fullscreen {
+            self.gui
+                .window()
+                .set_fullscreen(Some(Fullscreen::Borderless(None)));
         } else {
-            None
-        });
+            self.gui.window().set_fullscreen(None);
+            #[cfg(windows)]
+            center_window_on_monitor(self.gui.window());
+        }
         self.gui.window().set_visible(true);
         self.gui.resize(viewport_size);
         self.gui.sync_active_viewport_dimensions(&self.player);
@@ -2214,6 +2218,8 @@ impl ApplicationHandler<RuffleEvent> for App {
 
             if movie_url.is_none() {
                 // No SWF provided on command line; show window with dummy movie immediately.
+                #[cfg(windows)]
+                center_window_on_monitor(&window);
                 window.set_visible(true);
                 loaded = LoadingState::Loaded;
             }
@@ -2657,4 +2663,21 @@ impl TestPointer {
 fn unbatched_mouse_moves() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ENABLED.get_or_init(|| std::env::var_os("RUFFLE_UNBATCHED_MOUSE").is_some())
+}
+
+/// Centers the desktop window on its current (or primary) monitor before making it visible.
+#[cfg(windows)]
+fn center_window_on_monitor(window: &winit::window::Window) {
+    let Some(monitor) = window
+        .current_monitor()
+        .or_else(|| window.primary_monitor())
+    else {
+        return;
+    };
+    let mon_pos = monitor.position();
+    let mon_size = monitor.size();
+    let win_size = window.outer_size();
+    let x = mon_pos.x + (mon_size.width as i32 - win_size.width as i32) / 2;
+    let y = mon_pos.y + (mon_size.height as i32 - win_size.height as i32) / 2;
+    window.set_outer_position(PhysicalPosition::new(x.max(mon_pos.x), y.max(mon_pos.y)));
 }
