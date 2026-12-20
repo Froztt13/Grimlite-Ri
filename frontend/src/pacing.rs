@@ -55,6 +55,20 @@ impl Pacing {
         self.refresh_interval
     }
 
+    /// Returns the steady interval between new interpolated pictures (`refresh_interval * draw_divisor`).
+    pub fn picture_interval(&self) -> Duration {
+        self.refresh_interval * self.draw_divisor
+    }
+
+    /// Computes the largest exact integer divisor of `display_mhz` that stays at or below 60 Hz
+    /// (e.g. 60->60, 90->45, 120->60, 144->48 Hz). Prevents 90/120 Hz thermal throttling and
+    /// unstable FPS oscillation on mobile SoCs while keeping zero VSync judder.
+    pub fn target_mobile_millihertz(display_mhz: u32) -> u32 {
+        let clamped = display_mhz.clamp(24_000, 360_000);
+        let div = clamped.div_ceil(60_000).max(1);
+        (clamped / div).max(24_000)
+    }
+
     /// Updates the display refresh rate in millihertz (clamped to `[24_000, 360_000]`).
     /// Returns `true` when the interval changed.
     pub fn set_refresh_rate(&mut self, millihertz: u32) -> bool {
@@ -171,7 +185,7 @@ impl Pacing {
             || lasted(
                 &mut self.divisor_down_since,
                 affordable < self.draw_divisor,
-                if big_step { 1.0 } else { 3.0 },
+                if big_step { 2.0 } else { 4.5 },
             )
         {
             self.draw_divisor = needed;
@@ -210,5 +224,14 @@ mod tests {
         assert!(pacing.plan(start, 24.0));
         let after = start + Duration::from_millis(600);
         assert!(!pacing.plan(after, 24.0));
+    }
+
+    #[test]
+    fn mobile_target_millihertz_picks_clean_integer_divisor_at_or_below_60hz() {
+        assert_eq!(Pacing::target_mobile_millihertz(60_000), 60_000);
+        assert_eq!(Pacing::target_mobile_millihertz(90_000), 45_000);
+        assert_eq!(Pacing::target_mobile_millihertz(120_000), 60_000);
+        assert_eq!(Pacing::target_mobile_millihertz(144_000), 48_000);
+        assert_eq!(Pacing::target_mobile_millihertz(165_000), 55_000);
     }
 }

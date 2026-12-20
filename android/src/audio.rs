@@ -215,7 +215,9 @@ fn open_output_stream(
     let stream = AudioStreamBuilder::new()?
         .direction(AudioDirection::Output)
         .sharing_mode(AudioSharingMode::Shared)
-        .performance_mode(AudioPerformanceMode::LowLatency)
+        // Use normal mixer latency instead of RT LowLatency (which wakes up at 250-500 Hz
+        // and contends with the Flash engine/render threads on mobile big cores).
+        .performance_mode(AudioPerformanceMode::None)
         .channel_count(i32::from(OUTPUT_CHANNELS))
         .sample_rate(sample_rate as i32)
         .format(format)
@@ -249,11 +251,12 @@ fn open_output_stream(
         }))
         .open_stream()?;
 
-    // Buffer at 3x hardware burst (~12 ms at 48 kHz) to prevent underruns during heavy Flash frames.
+    // Buffer at 4x hardware burst (~20-32 ms) to minimize audio callback wakeups and avoid
+    // underruns during heavy Flash frames.
     let burst = stream.frames_per_burst();
     let capacity = stream.buffer_capacity_in_frames();
     if burst > 0 && capacity > 0 {
-        let target_frames = (burst * 3).min(capacity);
+        let target_frames = (burst * 4).min(capacity);
         let _ = stream.set_buffer_size_in_frames(target_frames);
     }
 

@@ -19,6 +19,7 @@ rayon = { workspace = true }
 serde_json = { workspace = true }
 ruffle_core = { path = "../ruffle/core", features = ["audio", "mp3", "aac", "nellymoser", "lzma", "jpegxr", "default_compatibility_rules", "default_font"] }
 ruffle_render = { path = "../ruffle/render" }
+ruffle_render_software = { path = "../ruffle/render/software" }
 ruffle_render_wgpu = { path = "../ruffle/render/wgpu" }
 ruffle_frontend_utils = { path = "../ruffle/frontend-utils", default-features = false, features = ["navigator", "fs"] }
 reqwest = { workspace = true, features = ["rustls-no-provider"] }

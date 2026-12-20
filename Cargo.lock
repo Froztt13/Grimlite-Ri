@@ -2413,6 +2413,7 @@ dependencies = [
  "ruffle_core",
  "ruffle_frontend_utils",
  "ruffle_render",
+ "ruffle_render_software",
  "ruffle_render_wgpu",
  "rustls",
  "rustls-platform-verifier",
