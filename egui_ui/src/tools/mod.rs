@@ -107,6 +107,7 @@ impl ToolsWindows {
             self.hotkeys.open = !self.hotkeys.open;
             ui.close();
         }
+        #[cfg(target_os = "android")]
         if ui
             .selectable_label(self.floating_keys.open, "Floating Keys")
             .clicked()
@@ -146,6 +147,7 @@ impl ToolsWindows {
 
     /// Polls active hotkeys and renders all open tool windows.
     pub fn show(&mut self, ctx: &Context) -> HotkeyEffects {
+        #[cfg(target_os = "android")]
         self.floating_keys.show_overlay(ctx);
 
         let child_keys: Vec<Key> = ctx.data_mut(|d| {
@@ -183,6 +185,7 @@ impl ToolsWindows {
         self.loaders.show(ctx);
         self.logs.show(ctx);
         self.hotkeys.show(ctx);
+        #[cfg(target_os = "android")]
         self.floating_keys.show(ctx);
         self.cosmetics.show(ctx);
         self.smart_combat.show(ctx);
