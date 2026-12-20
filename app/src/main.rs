@@ -294,7 +294,7 @@ fn default_launch_args() -> Vec<std::ffi::OsString> {
         mugetsu::add_title_note(format!("{} · right-click here to change", chosen.name()));
         #[cfg(target_os = "macos")]
         mugetsu::add_title_note(chosen.name());
-        chosen.arg()
+        chosen.cli_graphics_arg()
     } else if cfg!(target_os = "macos") {
         // Metal is the only graphics backend macOS offers (wgpu's Vulkan port needs MoltenVK).
         "metal"

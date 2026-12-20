@@ -188,23 +188,38 @@ pub enum Graphics {
     Vulkan,
     #[cfg(windows)]
     Dx12,
-    #[cfg(target_os = "linux")]
+    #[cfg(not(target_os = "macos"))]
     Gl,
+    #[cfg(not(target_os = "macos"))]
+    SoftwareCpu,
     #[cfg(target_os = "macos")]
     Metal,
 }
 
 impl Graphics {
+    /// Persisted tag in `mugetsu-graphics.txt`.
     pub fn arg(self) -> &'static str {
         match self {
             #[cfg(not(target_os = "macos"))]
             Graphics::Vulkan => "vulkan",
             #[cfg(windows)]
             Graphics::Dx12 => "dx12",
-            #[cfg(target_os = "linux")]
+            #[cfg(not(target_os = "macos"))]
             Graphics::Gl => "gl",
+            #[cfg(not(target_os = "macos"))]
+            Graphics::SoftwareCpu => "cpu",
             #[cfg(target_os = "macos")]
             Graphics::Metal => "metal",
+        }
+    }
+
+    /// CLI value passed to `--graphics` (Ruffle's presentation surface backend).
+    /// `SoftwareCpu` uses `vello_cpu` for Flash rendering and `default` for the swapchain surface.
+    pub fn cli_graphics_arg(self) -> &'static str {
+        match self {
+            #[cfg(not(target_os = "macos"))]
+            Graphics::SoftwareCpu => "default",
+            other => other.arg(),
         }
     }
 
@@ -214,8 +229,10 @@ impl Graphics {
             Graphics::Vulkan => "Vulkan",
             #[cfg(windows)]
             Graphics::Dx12 => "DirectX 12",
-            #[cfg(target_os = "linux")]
+            #[cfg(not(target_os = "macos"))]
             Graphics::Gl => "OpenGL",
+            #[cfg(not(target_os = "macos"))]
+            Graphics::SoftwareCpu => "CPU 2D",
             #[cfg(target_os = "macos")]
             Graphics::Metal => "Metal",
         }
@@ -241,8 +258,10 @@ pub fn saved_graphics() -> Option<Graphics> {
         "vulkan" => Some(Graphics::Vulkan),
         #[cfg(windows)]
         "dx12" => Some(Graphics::Dx12),
-        #[cfg(target_os = "linux")]
+        #[cfg(not(target_os = "macos"))]
         "gl" => Some(Graphics::Gl),
+        #[cfg(not(target_os = "macos"))]
+        "cpu" => Some(Graphics::SoftwareCpu),
         #[cfg(target_os = "macos")]
         "metal" => Some(Graphics::Metal),
         _ => None,
@@ -1150,23 +1169,30 @@ pub fn is_software_adapter() -> bool {
 /// Resolves whether the dedicated 2D CPU renderer (`ruffle_render_software` / `vello_cpu`)
 /// should be used instead of `WgpuRenderBackend`.
 ///
-/// Defaults to `true` on `wgpu::DeviceType::Cpu` (WARP, llvmpipe, SwiftShader) and `false` on
-/// hardware GPUs. `RUFFLE_SOFTWARE_RENDERER=cpu|wgpu` overrides this explicitly.
+/// Priority:
+/// 1. Explicit `RUFFLE_SOFTWARE_RENDERER=cpu|1|wgpu|0` environment override
+/// 2. Saved `Graphics::SoftwareCpu` preference in the Graphics API menu
+/// 3. Automatic fallback on `wgpu::DeviceType::Cpu` adapters (WARP, llvmpipe, SwiftShader)
 fn resolve_software_renderer_choice(
     is_cpu_adapter: bool,
+    saved_cpu_choice: bool,
     env_override: Option<&str>,
 ) -> bool {
     match env_override.map(str::trim) {
         Some(v) if v.eq_ignore_ascii_case("cpu") || v == "1" => true,
         Some(v) if v.eq_ignore_ascii_case("wgpu") || v == "0" => false,
-        _ => is_cpu_adapter,
+        _ => saved_cpu_choice || is_cpu_adapter,
     }
 }
 
 /// Whether new players should use the multi-threaded 2D `vello_cpu` software backend.
 pub fn use_software_renderer() -> bool {
     let env_val = std::env::var("RUFFLE_SOFTWARE_RENDERER").ok();
-    resolve_software_renderer_choice(is_software_adapter(), env_val.as_deref())
+    #[cfg(not(target_os = "macos"))]
+    let saved_cpu_choice = saved_graphics() == Some(Graphics::SoftwareCpu);
+    #[cfg(target_os = "macos")]
+    let saved_cpu_choice = false;
+    resolve_software_renderer_choice(is_software_adapter(), saved_cpu_choice, env_val.as_deref())
 }
 
 /// Resolves the effective `(Performance, memory_limit_mb)` for a software adapter without
@@ -1824,12 +1850,13 @@ mod software_adapter_tests {
 
     #[test]
     fn software_renderer_selection_honors_adapter_and_env_override() {
-        assert!(resolve_software_renderer_choice(true, None));
-        assert!(!resolve_software_renderer_choice(false, None));
-        assert!(resolve_software_renderer_choice(false, Some("cpu")));
-        assert!(resolve_software_renderer_choice(false, Some("1")));
-        assert!(!resolve_software_renderer_choice(true, Some("wgpu")));
-        assert!(!resolve_software_renderer_choice(true, Some("0")));
+        assert!(resolve_software_renderer_choice(true, false, None));
+        assert!(!resolve_software_renderer_choice(false, false, None));
+        assert!(resolve_software_renderer_choice(false, true, None));
+        assert!(resolve_software_renderer_choice(false, false, Some("cpu")));
+        assert!(resolve_software_renderer_choice(false, false, Some("1")));
+        assert!(!resolve_software_renderer_choice(true, true, Some("wgpu")));
+        assert!(!resolve_software_renderer_choice(true, true, Some("0")));
     }
 
     #[test]

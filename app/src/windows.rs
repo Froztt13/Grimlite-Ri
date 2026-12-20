@@ -534,9 +534,11 @@ mod graphics_menu {
 
     // System-menu command ids must keep their low 4 bits clear and stay below 0xF000.
     const AUTOMATIC: usize = 0x1000;
-    const VULKAN: usize = 0x1010;
-    const DX12: usize = 0x1020;
-    const MORE: usize = 0x1040;
+    const DX12: usize = 0x1010;
+    const VULKAN: usize = 0x1020;
+    const OPENGL: usize = 0x1030;
+    const CPU_2D: usize = 0x1040;
+    const MORE: usize = 0x1050;
 
     static PREVIOUS_PROC: AtomicIsize = AtomicIsize::new(0);
 
@@ -564,14 +566,20 @@ mod graphics_menu {
                 current.is_none(),
             ),
             (
+                DX12,
+                "Graphics: DirectX 12",
+                current == Some(Graphics::Dx12),
+            ),
+            (
                 VULKAN,
                 "Graphics: Vulkan",
                 current == Some(Graphics::Vulkan),
             ),
+            (OPENGL, "Graphics: OpenGL", current == Some(Graphics::Gl)),
             (
-                DX12,
-                "Graphics: DirectX 12",
-                current == Some(Graphics::Dx12),
+                CPU_2D,
+                "Graphics: CPU 2D",
+                current == Some(Graphics::SoftwareCpu),
             ),
         ];
         // SAFETY: `hwnd` is our live window, on its own thread; the strings outlive the calls.
@@ -603,8 +611,10 @@ mod graphics_menu {
         if message == WM_SYSCOMMAND {
             let choice = match wparam & 0xFFF0 {
                 AUTOMATIC => Some(None),
-                VULKAN => Some(Some(Graphics::Vulkan)),
                 DX12 => Some(Some(Graphics::Dx12)),
+                VULKAN => Some(Some(Graphics::Vulkan)),
+                OPENGL => Some(Some(Graphics::Gl)),
+                CPU_2D => Some(Some(Graphics::SoftwareCpu)),
                 _ => None,
             };
             if let Some(choice) = choice {
@@ -633,8 +643,10 @@ mod graphics_menu {
             if !menu.is_null() {
                 for (id, checked) in [
                     (AUTOMATIC, current.is_none()),
-                    (VULKAN, current == Some(Graphics::Vulkan)),
                     (DX12, current == Some(Graphics::Dx12)),
+                    (VULKAN, current == Some(Graphics::Vulkan)),
+                    (OPENGL, current == Some(Graphics::Gl)),
+                    (CPU_2D, current == Some(Graphics::SoftwareCpu)),
                 ] {
                     let state = if checked { MF_CHECKED } else { MF_UNCHECKED };
                     CheckMenuItem(menu, id as u32, MF_BYCOMMAND | state);

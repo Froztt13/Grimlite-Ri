@@ -4,14 +4,14 @@
 
 | Path | Crate | Role |
 |---|---|---|
-| `ruffle/` | *(submodule)* | `Froztt13/ruffle-aqw` (branch `aqw`): synced directly from `ruffle-rs/ruffle` + AQW performance/compatibility patches (`wgpu-core`, `wgpu-hal`, `gc-arena`, `lyon_path`, `lyon_algorithms`, `egui-wgpu`, `vello_cpu`), disk-backed Vulkan `PipelineCache`, and `ruffle/render/software` (`vello_cpu` 2D CPU renderer + cross-frame `StripCache`). See `docs/RUFFLE_SYNC.md`. |
+| `ruffle/` | *(submodule)* | `Froztt13/ruffle-aqw` (branch `aqw`): synced directly from `ruffle-rs/ruffle` + AQW performance/compatibility patches (`wgpu-core`, `wgpu-hal`, `gc-arena`, `lyon_path`, `lyon_algorithms`, `egui-wgpu`, `vello_cpu`), disk-backed Vulkan `PipelineCache`, and `ruffle_render_software` (`vello_cpu` + cross-frame `StripCache` + dirty-rect partial redraw). See `docs/RUFFLE_SYNC.md`. |
 | `host/` | `grimlite_host` | AS3 host sources (`host/as3/grimlite/host/Main.as`, `host/as3/grimoire/...`) and SWF compiler via Ruffle's `asc.jar` → outputs `bot/assets/grimlite.swf`. |
 | `bot/` | `grimlite_bot` | Core bot engine with no Ruffle or UI dependencies (unit-testable with a fake `FlashHost`). |
-| `frontend/` | `grimlite_frontend` | Shared Ruffle ↔ `grimlite_bot` bridge (`CaptureNavigator`, `GrimliteExternalInterface`, `RuffleFlashHost`, `shared_http_cache`, and optional `wgpu` helpers `GpuBlit`, `GpuTextureTarget`, `TabPlayerGuard`). No `egui`, `winit`, or `rfd` dependencies. |
+| `frontend/` | `grimlite_frontend` | Shared Ruffle ↔ `grimlite_bot` bridge (`CaptureNavigator`, `GrimliteExternalInterface`, `RuffleFlashHost`, `shared_http_cache`, frame-interpolation `Pacing`, and optional `wgpu` helpers `GpuBlit`, `GpuTextureTarget`, `TabPlayerGuard`). No `egui`, `winit`, or `rfd` dependencies. |
 | `egui_ui/` | `grimlite_egui` | Cross-platform `egui` overlay and tool windows (`BotManagerWindow`, `MaidWindow`, `GameOptionsWindow`, `ToolsWindows`, mobile rail/layout, theme, command editor). |
-| `app/` | `grimlite-ri` | Desktop binary (`winit` + `wgpu` Metal/DX12/Vulkan, automatic `ruffle_render_software` `vello_cpu` 2D CPU renderer + 64 MB `StripCache` on `DeviceType::Cpu` adapters, native `rfd` file dialogs) with multi-tab support. |
+| `app/` | `grimlite-ri` | Desktop binary (`winit` + `wgpu` Metal/DX12/Vulkan/OpenGL, selectable & automatic `ruffle_render_software` `vello_cpu` 2D CPU renderer, native `rfd` file dialogs) with multi-tab support. |
 | `headless/` | `grimlite-headless` | Headless multi-account desktop client (`eframe` + Ruffle `NullRenderer`, 0% GPU, 2 FPS in-game). |
-| `android/` | `grimlite_android` | Android runtime (`cdylib` via `android-activity` `GameActivity` + `wgpu` Vulkan/GLES or `vello_cpu` 2D + retained `egui` cache + native AAudio + dynamic ADPF API 31+ with frame-paced loop and memory-pressure management). |
+| `android/` | `grimlite_android` | Android runtime (`cdylib` via `android-activity` `GameActivity` + `wgpu` Vulkan/GLES or `vello_cpu` CPU 2D + retained `egui` cache + native AAudio + steady `<= 60 Hz` frame pacing + memory-pressure management). |
 
 ## Key File Map
 
@@ -47,6 +47,7 @@
   - `frontend/src/capture.rs` — `CaptureNavigator` and `RuffleSocketSink` (socket capture & direct packet injection)
   - `frontend/src/external.rs` — `GrimliteExternalInterface`
   - `frontend/src/gpu.rs` — `TabPlayerGuard`, `GpuBlit`, `GpuTextureTarget`
+  - `frontend/src/pacing.rs` — Adaptive frame-interpolation `Pacing` and mobile `<= 60 Hz` integer-divisor cadence cap (`target_mobile_millihertz`)
 - **Host SWF AS3 Sources (`host/as3/`)**:
   - `host/as3/grimlite/host/Main.as` — Host SWF entrypoint and `ExternalInterface` bridge
   - `host/as3/grimoire/` — `Caller.as`, `Externalizer.as`, `Root.as`, and `game/` (`AutoRelogin.as`, `Bank.as`, `Inventory.as`, `Player.as`, `Quests.as`, `Settings.as`, `Shops.as`, `TempInventory.as`, `World.as`)
@@ -57,14 +58,12 @@
   - `egui_ui/src/tools/` — `ToolsWindows` (`accounts.rs`, `cosmetics.rs`, `hotkeys.rs`, `loaders.rs`, `packets.rs`, `plugins.rs`, `travels.rs`)
   - `egui_ui/src/game_options.rs`, `egui_ui/src/command_editor.rs`, `egui_ui/src/mobile.rs`, `egui_ui/src/theme.rs`
 - **Android Runtime (`android/`)**:
-  - `android/src/lib.rs` — `GameActivity` engine loop, Vulkan-first `Auto` backend + crash sentinel (`vk_trial.flag`), single-thread GLES enforcement, zero-blit direct-to-swapchain fast path (Native + collapsed rail), retained `egui` primitive/GPU-buffer cache (`EguiCacheState`), `AndroidSoftwareTarget` (`vello_cpu` 24 MB `StripCache` + dirty-rect partial redraw), and multi-tab lifecycle
-  - `android/src/audio.rs` — `AndroidAudioBackend`: native AAudio (API 26+) stereo output with automatic headset/Bluetooth disconnect recovery and Turu silent-mode pausing
-  - `android/src/adpf.rs` — `AdpfSession`: runtime `dlsym` loader for Android ADPF (`APerformanceHintManager`, API 31+, `minSdk = 26` safe)
-  - `android/app/src/main/java/com/grimlite/ri/MainActivity.kt` — `GameActivity` subclass, `STREAM_MUSIC` volume binding, SAF pickers, native IME bar, foreground service & APK updater
+  - `android/src/lib.rs` — `GameActivity` engine loop, Vulkan-first `Auto` backend + crash sentinel (`vk_trial.flag`), retained `egui` primitive/GPU-buffer cache (`EguiCacheState`), `AndroidSoftwareTarget` (`vello_cpu` 24 MB `StripCache` + dirty-rect partial redraw), and multi-tab lifecycle
+  - `android/src/audio.rs` — `AndroidAudioBackend`: native AAudio (API 26+) stereo output (`AudioPerformanceMode::None`) with automatic headset/Bluetooth disconnect recovery and background silent-mode pausing
+  - `android/app/src/main/java/com/grimlite/ri/MainActivity.kt` & `RestartActivity.kt` — `GameActivity` subclass, `STREAM_MUSIC` volume binding, SAF pickers, native IME bar, foreground service, APK updater, and clean `:restart` process trampoline for Graphics API switches
 
 ## Critical Threading Rules
 
 1. **Ruffle `Player` runs only on its engine/main thread**: All `FlashHost::call` invocations from bot or plugin worker threads are marshaled onto the player's engine loop (`RuffleEvent::GrimliteFlashCall` on desktop `app/`, or `EngineMsg` on `headless/` and `android/`) and executed via `answer_flash_call` (`frontend/src/ruffle_host.rs`).
 2. **The engine/UI thread must never call Flash synchronously**: `RuffleFlashHost::call` explicitly rejects calls originating from `engine_thread` to prevent deadlocks. UI actions (Fast Travel, Loaders, etc.) must always be dispatched asynchronously via `Bot::spawn_flash_action(...)`.
 3. **Inbound `ExternalInterface` callbacks (`Bot::on_flash_call`) must be non-blocking**: They must not acquire blocking locks or call back into Flash synchronously during execution.
-4. **Android OpenGL ES stays single-threaded**: When `wgpu::Backend::Gl` or `CPU 2D` is active on Android, `RUFFLE_RENDER_THREAD`, `RUFFLE_SHAPE_UPLOADS`, and `RUFFLE_GL_WARM_UP` are forced off so no secondary thread contests the EGL context; threaded command recording is enabled only on hardware Vulkan.

@@ -232,15 +232,26 @@ pub(crate) const MUTED: Color32 = Color32::from_rgb(142, 153, 173);
 pub(crate) fn graphics_options() -> (&'static [&'static str], &'static [Option<Graphics>]) {
     #[cfg(target_os = "linux")]
     return (
-        &["Auto", "Vulkan", "OpenGL"],
-        &[None, Some(Graphics::Vulkan), Some(Graphics::Gl)],
+        &["Auto", "Vulkan", "OpenGL", "CPU 2D"],
+        &[
+            None,
+            Some(Graphics::Vulkan),
+            Some(Graphics::Gl),
+            Some(Graphics::SoftwareCpu),
+        ],
     );
     #[cfg(target_os = "macos")]
     return (&["Auto", "Metal"], &[None, Some(Graphics::Metal)]);
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     return (
-        &["Auto", "Vulkan", "DirectX 12"],
-        &[None, Some(Graphics::Vulkan), Some(Graphics::Dx12)],
+        &["Auto", "DirectX 12", "Vulkan", "OpenGL", "CPU 2D"],
+        &[
+            None,
+            Some(Graphics::Dx12),
+            Some(Graphics::Vulkan),
+            Some(Graphics::Gl),
+            Some(Graphics::SoftwareCpu),
+        ],
     );
 }
 

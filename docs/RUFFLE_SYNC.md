@@ -38,7 +38,7 @@ git -C ruffle remote add ruffle-upstream https://github.com/ruffle-rs/ruffle.git
    git -C ruffle checkout -b sync/upstream-YYYY-MM-DD
    git -C ruffle merge <target-tag> --no-commit
    ```
-   - Resolve conflicts while preserving AQW optimizations (`swf/src/shapes/read.rs` lazy font/shape parsing, `staging_write` OOM guards, `set_forgiving_removal`, `evict_unused_shapes`, `render_thread`, `PresentThread`, `aqw_trim_memory`, `DeviceType::Cpu` budgets, disk-backed Vulkan `PipelineCache` in `render/wgpu`, and `render/software` `vello_cpu` + `StripCache`).
+   - Resolve conflicts while preserving AQW optimizations (`swf/src/shapes/read.rs` lazy font/shape parsing, `staging_write` OOM guards, `set_forgiving_removal`, `evict_unused_shapes`, `render_thread`, `PresentThread`, `aqw_trim_memory`, `DeviceType::Cpu` budgets, disk-backed Vulkan `PipelineCache`, and `ruffle_render_software` `vello_cpu` + `StripCache` + dirty-rect partial redraw).
    - Keep `[workspace.dependencies]` in root `Cargo.toml` aligned with `ruffle/Cargo.toml`.
 4. **Verify both `ruffle/` and the root workspace**:
    ```sh
