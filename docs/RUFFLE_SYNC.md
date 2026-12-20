@@ -32,17 +32,17 @@ git -C ruffle remote add ruffle-upstream https://github.com/ruffle-rs/ruffle.git
    - `rust-version`: Compare against root `rust-toolchain.toml` and `.github/workflows/build.yml`.
    - `wgpu` / `naga`: Compare against `ruffle/patches/wgpu-core` and `ruffle/patches/wgpu-hal`.
    - `egui` / `egui-wgpu`: Compare against `ruffle/patches/egui-wgpu`, `egui_ui/`, and `headless/` (`eframe`).
-   - `gc-arena`, `lyon_path`, `lyon_algorithms`: Compare against `ruffle/patches/*`.
+   - `gc-arena`, `lyon_path`, `lyon_algorithms`, `vello_cpu`: Compare against `ruffle/patches/*`.
 3. **Merge on an integration branch** (never rebase published `aqw` history):
    ```sh
    git -C ruffle checkout -b sync/upstream-YYYY-MM-DD
    git -C ruffle merge <target-tag> --no-commit
    ```
-   - Resolve conflicts while preserving AQW optimizations (`swf/src/shapes/read.rs` lazy font/shape parsing, `staging_write` OOM guards, `set_forgiving_removal`, `evict_unused_shapes`, `render_thread`, `PresentThread`, `aqw_trim_memory`, and `DeviceType::Cpu` budgets).
+   - Resolve conflicts while preserving AQW optimizations (`swf/src/shapes/read.rs` lazy font/shape parsing, `staging_write` OOM guards, `set_forgiving_removal`, `evict_unused_shapes`, `render_thread`, `PresentThread`, `aqw_trim_memory`, `DeviceType::Cpu` budgets, disk-backed Vulkan `PipelineCache`, and `ruffle_render_software` `vello_cpu` + `StripCache` + dirty-rect partial redraw).
    - Keep `[workspace.dependencies]` in root `Cargo.toml` aligned with `ruffle/Cargo.toml`.
 4. **Verify both `ruffle/` and the root workspace**:
    ```sh
-   cargo test --manifest-path ruffle/Cargo.toml -p swf -p ruffle_render_wgpu -p ruffle_core --lib -- --test-threads=4
+   cargo test --manifest-path ruffle/Cargo.toml -p swf -p ruffle_render_wgpu -p ruffle_render_software -p ruffle_core --lib -- --test-threads=4
    cargo test -p grimlite-ri --no-default-features --features software_video,external_video,lzma,jpegxr,fontconfig-dlopen
    cargo test -p grimlite_bot
    cargo test -p grimlite-headless

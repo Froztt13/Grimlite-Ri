@@ -168,9 +168,11 @@ Grimlite Ri builds upon and draws reference from the following open-source proje
 - **[Grimlite-Li](https://github.com/Froztt13/Grimlite-Li)** — Base project.
 - **[grimlite-li-swf](https://github.com/Froztt13/grimlite-li-swf)** — ActionScript 3 host SWF architecture (`grimoire.game.*`, `Externalizer`, `Caller`) adapted in `host/as3/`.
 - **[Ruffle](https://github.com/ruffle-rs/ruffle)** — Open-source Flash Player emulator written in Rust (Copyright © Ruffle LLC and Ruffle contributors, dual-licensed under MIT / Apache-2.0).
-- **[muktiarafi/ruffle-aqw](https://github.com/muktiarafi/ruffle-aqw)** — Historical AQW Ruffle compatibility patches that informed early `ruffle-aqw` work.
+- **[Mugetsu (`muktiarafi/ruffle-aqw`)](https://github.com/muktiarafi/ruffle-aqw)** — AQW-specific Ruffle performance/compatibility patches and desktop runtime helpers (MIT / Apache-2.0).
 - **[Vello (`vello_cpu`)](https://github.com/linebender/vello)** — SIMD-accelerated 2D CPU vector renderer (Apache-2.0 / MIT).
 - **[egui](https://github.com/emilk/egui)** & **[wgpu](https://github.com/gfx-rs/wgpu)** — Cross-platform immediate-mode GUI and GPU rendering stack (MIT / Apache-2.0).
+- **[mlua](https://github.com/mlua-rs/mlua) & [Lua 5.4](https://www.lua.org)** — Embedded Lua scripting runtime for cross-platform plugins (MIT).
+- **[Android Game SDK (`GameActivity`)](https://developer.android.com/games/agdk)**, **[`ndk` / AAudio](https://github.com/rust-mobile/ndk)**, **[`rustls`](https://github.com/rustls/rustls)**, and **[`symphonia`](https://github.com/pdeljanov/Symphonia)** — Android native runtime, audio output, TLS, and media decoding (see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for full license attributions).
 
 ## Contact
 
