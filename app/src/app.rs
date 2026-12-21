@@ -272,14 +272,22 @@ impl PerfStats {
             self.retention_reports_at = threshold;
             player.log_retention_paths("AvatarMC", 3);
         }
-        // A `heap-census` file next to the exe: what's in memory, at 2 minutes and then every
-        // 30 (a short pause each), to find what grows in long sessions.
+        // A `heap-census` file next to the exe (or `RUFFLE_HEAP_CENSUS=1`): what's in memory,
+        // at 2 minutes and then every 3 minutes, or automatically once if live GC objects cross
+        // 1,000,000 so runaway GC leaks are caught immediately in `ruffle.log`.
         static CENSUS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if *CENSUS.get_or_init(|| crate::mugetsu::exe_flag("heap-census"))
-            && (self.windows_logged == 25
-                || self.windows_logged % 360 == 1 && self.windows_logged > 1)
-        {
+        static AUTO_CENSUS_LOGGED: std::sync::atomic::AtomicBool =
+            std::sync::atomic::AtomicBool::new(false);
+        let census_flag = *CENSUS.get_or_init(|| {
+            crate::mugetsu::exe_flag("heap-census")
+                || std::env::var_os("RUFFLE_HEAP_CENSUS").is_some()
+        });
+        if census_flag && (self.windows_logged == 25 || self.windows_logged % 36 == 1 && self.windows_logged > 1) {
             player.log_heap_census(40);
+        } else if player.gc_object_count() >= 1_000_000
+            && !AUTO_CENSUS_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed)
+        {
+            player.log_heap_census(25);
         }
     }
 
@@ -1395,6 +1403,11 @@ impl MainWindow {
                         "allocator statistics after it: {}",
                         crate::memory_split::allocator_json_line()
                     );
+                    if player.gc_object_count() >= 500_000
+                        || std::env::var_os("RUFFLE_HEAP_CENSUS").is_some()
+                    {
+                        player.log_heap_census(25);
+                    }
                 }
                 self.gui.window().request_redraw();
             }
