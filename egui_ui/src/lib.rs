@@ -224,6 +224,7 @@ pub struct MobilePerfState {
     render_preset: std::sync::atomic::AtomicU8,
     vector_quality: std::sync::atomic::AtomicU8,
     frame_interpolation: std::sync::atomic::AtomicBool,
+    interpolation_power_paused: std::sync::atomic::AtomicBool,
     show_fps: std::sync::atomic::AtomicBool,
     rendered_fps_x10: std::sync::atomic::AtomicU32,
     on_free_memory: Box<dyn Fn() + Send + Sync>,
@@ -262,6 +263,7 @@ impl MobilePerfState {
             render_preset: std::sync::atomic::AtomicU8::new(render_preset as u8),
             vector_quality: std::sync::atomic::AtomicU8::new(vector_quality as u8),
             frame_interpolation: std::sync::atomic::AtomicBool::new(frame_interpolation),
+            interpolation_power_paused: std::sync::atomic::AtomicBool::new(false),
             show_fps: std::sync::atomic::AtomicBool::new(show_fps),
             rendered_fps_x10: std::sync::atomic::AtomicU32::new(0),
             on_free_memory,
@@ -368,6 +370,16 @@ impl MobilePerfState {
         );
     }
 
+    pub fn interpolation_power_paused(&self) -> bool {
+        self.interpolation_power_paused
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub fn set_interpolation_power_paused(&self, paused: bool) {
+        self.interpolation_power_paused
+            .store(paused, std::sync::atomic::Ordering::Relaxed);
+    }
+
     pub fn show_fps(&self) -> bool {
         self.show_fps.load(std::sync::atomic::Ordering::Relaxed)
     }
@@ -428,6 +440,71 @@ impl MobilePerfState {
             .lock()
             .map(|g| g.clone())
             .unwrap_or_default()
+    }
+}
+
+/// FPS cap mode for uncapped Desktop Frame Interpolation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DesktopFpsLimit {
+    Off,
+    Screen,
+    Fixed(u32),
+}
+
+/// Live snapshot of Desktop Frame Interpolation settings (SSOT in `app`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DesktopInterpolationSnapshot {
+    pub enabled: bool,
+    pub uncapped: bool,
+    pub fps_limit: DesktopFpsLimit,
+    pub show_fps: bool,
+}
+
+/// Callback bridge connecting the Desktop `Game Options` window to the host runtime's
+/// Frame Interpolation & pacing state without duplicating configuration.
+pub struct DesktopInterpolationBridge {
+    read: Box<dyn Fn() -> DesktopInterpolationSnapshot + Send + Sync>,
+    set_enabled: Box<dyn Fn(bool) + Send + Sync>,
+    set_uncapped: Box<dyn Fn(bool) + Send + Sync>,
+    set_fps_limit: Box<dyn Fn(DesktopFpsLimit) + Send + Sync>,
+    set_show_fps: Box<dyn Fn(bool) + Send + Sync>,
+}
+
+impl DesktopInterpolationBridge {
+    pub fn new(
+        read: Box<dyn Fn() -> DesktopInterpolationSnapshot + Send + Sync>,
+        set_enabled: Box<dyn Fn(bool) + Send + Sync>,
+        set_uncapped: Box<dyn Fn(bool) + Send + Sync>,
+        set_fps_limit: Box<dyn Fn(DesktopFpsLimit) + Send + Sync>,
+        set_show_fps: Box<dyn Fn(bool) + Send + Sync>,
+    ) -> Self {
+        Self {
+            read,
+            set_enabled,
+            set_uncapped,
+            set_fps_limit,
+            set_show_fps,
+        }
+    }
+
+    pub fn read(&self) -> DesktopInterpolationSnapshot {
+        (self.read)()
+    }
+
+    pub fn set_enabled(&self, on: bool) {
+        (self.set_enabled)(on);
+    }
+
+    pub fn set_uncapped(&self, uncapped: bool) {
+        (self.set_uncapped)(uncapped);
+    }
+
+    pub fn set_fps_limit(&self, limit: DesktopFpsLimit) {
+        (self.set_fps_limit)(limit);
+    }
+
+    pub fn set_show_fps(&self, show: bool) {
+        (self.set_show_fps)(show);
     }
 }
 
@@ -1094,6 +1171,11 @@ impl GrimliteUi {
     pub fn with_mobile_perf(mut self, mobile_perf: Arc<MobilePerfState>) -> Self {
         self.game_options.set_mobile_perf(mobile_perf.clone());
         self.mobile_perf = Some(mobile_perf);
+        self
+    }
+
+    pub fn with_desktop_interp(mut self, bridge: Arc<DesktopInterpolationBridge>) -> Self {
+        self.game_options.set_desktop_interp(bridge);
         self
     }
 
