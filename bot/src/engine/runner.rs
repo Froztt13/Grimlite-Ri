@@ -2,7 +2,9 @@
 //! Individual command implementations live in `crate::commands::*`.
 
 use crate::Bot;
-use crate::commands::{CommandContext, execute_command, handle_drops, sleep_interruptible};
+use crate::commands::{
+    CommandContext, execute_command, handle_drops_with_runner, sleep_interruptible,
+};
 use crate::gbot::BotConfig;
 use parking_lot::{Mutex, RwLock};
 use std::collections::HashMap;
@@ -235,6 +237,14 @@ impl BotRunner {
         self.config.write().quests = quests;
     }
 
+    pub fn set_drops(&self, drops: Vec<String>) {
+        self.config.write().drops = drops;
+    }
+
+    pub fn set_enable_pickup(&self, enabled: bool) {
+        self.config.write().enable_pickup = enabled;
+    }
+
     pub fn set_boosts(&self, boosts: Vec<crate::gbot::BoostEntry>) {
         self.config.write().boosts = boosts;
     }
@@ -463,6 +473,11 @@ impl BotRunner {
                         config.skill_delay = live.skill_delay;
                         config.anti_counter = live.anti_counter;
                         config.skip_delay_index_if = live.skip_delay_index_if;
+                        config.drops.clone_from(&live.drops);
+                        config.enable_pickup = live.enable_pickup;
+                        config.enable_pickup_all = live.enable_pickup_all;
+                        config.enable_pickup_ac_tagged = live.enable_pickup_ac_tagged;
+                        config.enable_rejection = live.enable_rejection;
                     }
                     while paused.load(Ordering::Acquire) && run_flag.load(Ordering::Acquire) {
                         std::thread::sleep(Duration::from_millis(100));
@@ -577,7 +592,7 @@ impl BotRunner {
                         }
                     }
 
-                    handle_drops(&bot, &config);
+                    handle_drops_with_runner(&bot);
 
                     let cmd = config.commands[idx].clone();
                     let next_idx = {

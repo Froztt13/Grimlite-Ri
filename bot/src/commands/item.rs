@@ -9,13 +9,10 @@ pub fn execute(ctx: &mut CommandContext<'_>, cmd: &BotCommand) -> usize {
     match cmd {
         BotCommand::GetDrop { item_name } => {
             let name = ctx.resolve(item_name);
-            let room_id = ctx.bot.state.room_id();
+            let trimmed = name.trim();
             for drop in ctx.bot.state.drop_list() {
-                if drop.name.eq_ignore_ascii_case(&name) {
-                    let _ = ctx
-                        .bot
-                        .capture
-                        .send_to_server(&format!("%xt%zm%getDrop%{room_id}%{}%", drop.id));
+                if drop.name.trim().eq_ignore_ascii_case(trimmed) {
+                    super::send_get_drop(ctx.bot, drop.id);
                 }
             }
             ctx.sleep(500);
@@ -185,19 +182,22 @@ pub fn execute(ctx: &mut CommandContext<'_>, cmd: &BotCommand) -> usize {
             let trimmed = name.trim();
             if trimmed.is_empty() {
                 ctx.config.enable_pickup = *add;
+                ctx.bot.runner.set_enable_pickup(*add);
             } else if *add {
                 if !ctx
                     .config
                     .drops
                     .iter()
-                    .any(|d| d.eq_ignore_ascii_case(trimmed))
+                    .any(|d| d.trim().eq_ignore_ascii_case(trimmed))
                 {
                     ctx.config.drops.push(trimmed.to_string());
+                    ctx.bot.runner.set_drops(ctx.config.drops.clone());
                 }
             } else {
                 ctx.config
                     .drops
-                    .retain(|d| !d.eq_ignore_ascii_case(trimmed));
+                    .retain(|d| !d.trim().eq_ignore_ascii_case(trimmed));
+                ctx.bot.runner.set_drops(ctx.config.drops.clone());
             }
         }
         _ => {}
