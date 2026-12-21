@@ -8,11 +8,13 @@ import android.app.GameState
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.ActivityNotFoundException
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.hardware.display.DisplayManager
@@ -194,6 +196,39 @@ class MainActivity : GameActivity() {
         override fun onDisplayChanged(displayId: Int) = reportRefreshRate()
     }
 
+    private val powerSaveReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            reportPowerAndThermalState()
+        }
+    }
+
+    private var powerSaveReceiverRegistered: Boolean = false
+
+    private val thermalListener: Any? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        PowerManager.OnThermalStatusChangedListener { _ ->
+            reportPowerAndThermalState()
+        }
+    } else {
+        null
+    }
+
+    private fun reportPowerAndThermalState() {
+        try {
+            val pm = getSystemService(PowerManager::class.java)
+            val batterySaver = pm?.isPowerSaveMode == true
+            val batteryGameMode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                lastReportedGameMode == GameManager.GAME_MODE_BATTERY
+            val thermalStatus = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                pm?.currentThermalStatus ?: 0
+            } else {
+                0
+            }
+            nativeSetPowerThermalState(batterySaver || batteryGameMode, thermalStatus)
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to report power/thermal state: $e")
+        }
+    }
+
     private fun reportRefreshRate() {
         val hz = try {
             ContextCompat.getDisplayOrDefault(this).refreshRate
@@ -249,10 +284,32 @@ class MainActivity : GameActivity() {
             setAndroidGameState(isLoading = true, mode = GameState.MODE_NONE)
         }
         reportRefreshRate()
+        reportPowerAndThermalState()
         (getSystemService(DISPLAY_SERVICE) as? DisplayManager)?.registerDisplayListener(
             displayListener,
             null,
         )
+        try {
+            ContextCompat.registerReceiver(
+                this,
+                powerSaveReceiver,
+                IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            powerSaveReceiverRegistered = true
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to register power-save receiver: $e")
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            thermalListener is PowerManager.OnThermalStatusChangedListener
+        ) {
+            try {
+                getSystemService(PowerManager::class.java)
+                    ?.addThermalStatusListener(thermalListener)
+            } catch (e: Exception) {
+                Log.w(TAG, "Unable to register thermal listener: $e")
+            }
+        }
         handleIncomingFileIntent(intent)
         verifyOfficialApkSignature()
     }
@@ -335,6 +392,7 @@ class MainActivity : GameActivity() {
     override fun onResume() {
         super.onResume()
         syncAndroidGameMode()
+        reportPowerAndThermalState()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             setAndroidGameState(isLoading = false, mode = GameState.MODE_GAMEPLAY_INTERRUPTIBLE)
         }
@@ -360,6 +418,22 @@ class MainActivity : GameActivity() {
         (getSystemService(DISPLAY_SERVICE) as? DisplayManager)?.unregisterDisplayListener(
             displayListener,
         )
+        if (powerSaveReceiverRegistered) {
+            try {
+                unregisterReceiver(powerSaveReceiver)
+            } catch (_: Exception) {
+            }
+            powerSaveReceiverRegistered = false
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            thermalListener is PowerManager.OnThermalStatusChangedListener
+        ) {
+            try {
+                getSystemService(PowerManager::class.java)
+                    ?.removeThermalStatusListener(thermalListener)
+            } catch (_: Exception) {
+            }
+        }
         if (instance === this) {
             instance = null
         }
@@ -1016,5 +1090,8 @@ class MainActivity : GameActivity() {
 
         @JvmStatic
         external fun nativeSetRefreshMillihertz(millihertz: Int)
+
+        @JvmStatic
+        external fun nativeSetPowerThermalState(powerSave: Boolean, thermalStatus: Int)
     }
 }

@@ -111,6 +111,10 @@ struct MainWindow {
     /// The monitor's refresh interval, and when it was last looked up.
     refresh_interval: Duration,
     refresh_checked: Option<Instant>,
+    /// OS display refresh clock (Windows DWM composition timing) for V-sync frame alignment.
+    display_clock: crate::display_clock::DisplayClock,
+    /// Whether the queue-drain in-between skip has already been logged once this run.
+    queue_drain_logged: bool,
 }
 
 /// Logs frame cost and pacing every few seconds (target `ruffle_aqw_perf`), for comparing builds.
@@ -268,14 +272,22 @@ impl PerfStats {
             self.retention_reports_at = threshold;
             player.log_retention_paths("AvatarMC", 3);
         }
-        // A `heap-census` file next to the exe: what's in memory, at 2 minutes and then every
-        // 30 (a short pause each), to find what grows in long sessions.
+        // A `heap-census` file next to the exe (or `RUFFLE_HEAP_CENSUS=1`): what's in memory,
+        // at 2 minutes and then every 3 minutes, or automatically once if live GC objects cross
+        // 1,000,000 so runaway GC leaks are caught immediately in `ruffle.log`.
         static CENSUS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if *CENSUS.get_or_init(|| crate::mugetsu::exe_flag("heap-census"))
-            && (self.windows_logged == 25
-                || self.windows_logged % 360 == 1 && self.windows_logged > 1)
-        {
+        static AUTO_CENSUS_LOGGED: std::sync::atomic::AtomicBool =
+            std::sync::atomic::AtomicBool::new(false);
+        let census_flag = *CENSUS.get_or_init(|| {
+            crate::mugetsu::exe_flag("heap-census")
+                || std::env::var_os("RUFFLE_HEAP_CENSUS").is_some()
+        });
+        if census_flag && (self.windows_logged == 25 || self.windows_logged % 36 == 1 && self.windows_logged > 1) {
             player.log_heap_census(40);
+        } else if player.gc_object_count() >= 1_000_000
+            && !AUTO_CENSUS_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed)
+        {
+            player.log_heap_census(25);
         }
     }
 
@@ -837,7 +849,7 @@ impl MainWindow {
                     // Uncapped (see `pace_interpolation`): a new picture every time, or as
                     // often as the FPS limit allows.
                     uncapped = interpolating && self.uncapped;
-                    let new_picture_due = if uncapped {
+                    let mut new_picture_due = if uncapped {
                         match self.uncapped_interval {
                             None => true,
                             Some(interval) => {
@@ -871,6 +883,27 @@ impl MainWindow {
                     } else {
                         self.frame_since_render
                     };
+                    // Queue-drain guard: when V-sync Frame Interpolation has a full present queue
+                    // (>= 2 frames queued on PresentThread), leave out a pure in-between picture
+                    // so the queue empties, latency drops by a refresh, and the main thread does
+                    // not stall waiting for swapchain room. Real SWF frames are never dropped.
+                    if interpolating
+                        && !uncapped
+                        && !self.frame_since_render
+                        && new_picture_due
+                        && self.gui.present_in_flight() >= 2
+                    {
+                        new_picture_due = false;
+                        self.gui.defer_gui_redraw();
+                        if !self.queue_drain_logged {
+                            self.queue_drain_logged = true;
+                            tracing::info!(
+                                target: "ruffle_aqw_perf",
+                                "frame interpolation: full present queue ({:.2} ms refresh); leaving out an in-between picture to drain it (logged once)",
+                                self.refresh_interval.as_secs_f64() * 1000.0
+                            );
+                        }
+                    }
                     let low_resource = self.gui.is_active_tab_low_resource();
                     if !low_resource
                         && (new_picture_due || !player.is_playing() || extra_renders_enabled())
@@ -1370,6 +1403,11 @@ impl MainWindow {
                         "allocator statistics after it: {}",
                         crate::memory_split::allocator_json_line()
                     );
+                    if player.gc_object_count() >= 500_000
+                        || std::env::var_os("RUFFLE_HEAP_CENSUS").is_some()
+                    {
+                        player.log_heap_census(25);
+                    }
                 }
                 self.gui.window().request_redraw();
             }
@@ -1682,6 +1720,19 @@ impl MainWindow {
                 });
                 // Keep all background account tabs ticking (sockets, bots, Maid) without GPU rendering.
                 self.player.tick_background_tabs(dt);
+                // On fixed-refresh V-sync with Frame Interpolation, gently snap SWF frame wakeups
+                // to start right after a display VBlank when within the snap window.
+                if !low_resource
+                    && ruffle_core::frame_interpolation::enabled()
+                    && !self.uncapped
+                    && let Some(planned) = self.next_frame_time
+                {
+                    self.next_frame_time = Some(self.display_clock.align_frame_due(
+                        new_time,
+                        planned,
+                        self.refresh_interval,
+                    ));
+                }
                 self.check_redraw();
             } else {
                 // Still check for GUI redraws (e.g. clicking "Restore Flash Rendering") while throttled.
@@ -1713,6 +1764,7 @@ impl MainWindow {
             self.set_vsync(!uncapped);
         }
         if !ruffle_core::frame_interpolation::enabled() {
+            ruffle_core::frame_interpolation::set_turning_cache_redraw(true);
             self.limit_trial = None;
             return;
         }
@@ -1739,6 +1791,14 @@ impl MainWindow {
                 );
             }
             self.refresh_interval = interval;
+        }
+        let dwm_sync = if !uncapped {
+            self.display_clock.sync_refresh(now, self.refresh_interval)
+        } else {
+            None
+        };
+        if let Some((_, dwm_period)) = dwm_sync {
+            self.refresh_interval = dwm_period;
         }
         let frame_rate = match self.player.get() {
             Some(player) if player.is_playing() => player.frame_rate(),
@@ -1999,6 +2059,11 @@ impl MainWindow {
             self.divisor_down_since = None;
         }
         let interval = self.refresh_interval * self.draw_divisor;
+        // Re-render rotating `cacheAsBitmap` objects on in-between frames only while pacing has
+        // full headroom (`draw_divisor == 1` and no active GPU pipeline limit).
+        ruffle_core::frame_interpolation::set_turning_cache_redraw(
+            self.draw_divisor == 1 && self.pipeline_limit.is_none(),
+        );
         self.perf.interpolation_rate = refresh_hz / self.draw_divisor as f64;
         self.perf.interpolation_costs =
             [self.frame_cost_ms, self.draw_cost_ms, self.between_cost_ms];
@@ -2276,6 +2341,8 @@ impl ApplicationHandler<RuffleEvent> for App {
                 divisor_down_since: None,
                 refresh_interval: Duration::from_secs_f64(1.0 / 60.0),
                 refresh_checked: None,
+                display_clock: crate::display_clock::DisplayClock::new(),
+                queue_drain_logged: false,
             });
         }
     }

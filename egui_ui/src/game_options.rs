@@ -2,8 +2,8 @@
 
 use crate::bot_managers::FileDialogFn;
 use crate::{
-    MobileGraphicsApi, MobilePerfState, MobileRenderPreset, MobileVectorQuality,
-    show_detached_window_sized, theme,
+    DesktopFpsLimit, DesktopInterpolationBridge, MobileGraphicsApi, MobilePerfState,
+    MobileRenderPreset, MobileVectorQuality, show_detached_window_sized, theme,
 };
 use egui::{Color32, Context, Margin, RichText, ScrollArea, Slider};
 use grimlite_bot::Bot;
@@ -17,6 +17,7 @@ pub struct GameOptionsWindow {
     pub open: bool,
     pick_image: Option<FileDialogFn>,
     mobile_perf: Option<Arc<MobilePerfState>>,
+    desktop_interp: Option<Arc<DesktopInterpolationBridge>>,
     pending_restart_api: Option<MobileGraphicsApi>,
 }
 
@@ -27,6 +28,7 @@ impl GameOptionsWindow {
             open: false,
             pick_image: None,
             mobile_perf: None,
+            desktop_interp: None,
             pending_restart_api: None,
         }
     }
@@ -41,6 +43,10 @@ impl GameOptionsWindow {
 
     pub fn set_mobile_perf(&mut self, mobile_perf: Arc<MobilePerfState>) {
         self.mobile_perf = Some(mobile_perf);
+    }
+
+    pub fn set_desktop_interp(&mut self, bridge: Arc<DesktopInterpolationBridge>) {
+        self.desktop_interp = Some(bridge);
     }
 
     pub fn is_low_resource_mode(&self) -> bool {
@@ -405,6 +411,15 @@ impl GameOptionsWindow {
                                 {
                                     perf.set_frame_interpolation(interp);
                                 }
+                                if interp && perf.interpolation_power_paused() {
+                                    ui.label(
+                                        RichText::new(
+                                            "Auto-paused while Battery Saver or thermal protection is active.",
+                                        )
+                                        .small()
+                                        .color(theme::Palette::WARNING),
+                                    );
+                                }
 
                                 ui.add_space(2.0);
                                 let mut show_fps = perf.show_fps();
@@ -470,6 +485,83 @@ impl GameOptionsWindow {
                                         s.alert_whitelist_drop = qol.alert_whitelist_drop;
                                         s.alert_staff_detected = true;
                                     });
+                                }
+                            });
+                        }
+
+                        if let Some(ref bridge) = self.desktop_interp {
+                            let snap = bridge.read();
+                            ui.add_space(5.0);
+                            theme::card(ui, "Display & Rendering", |ui| {
+                                let mut interp = snap.enabled;
+                                if theme::checkbox(ui, &mut interp, "Frame Interpolation")
+                                    .on_hover_text(
+                                        "Draw in-between frames at your monitor's refresh rate without changing game logic speed.",
+                                    )
+                                    .changed()
+                                {
+                                    bridge.set_enabled(interp);
+                                }
+                                if snap.enabled {
+                                    ui.add_space(3.0);
+                                    ui.horizontal(|ui| {
+                                        ui.label("Frame Pacing");
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                if ui
+                                                    .selectable_label(snap.uncapped, "Uncapped")
+                                                    .on_hover_text("Best for G-Sync / FreeSync displays")
+                                                    .clicked()
+                                                    && !snap.uncapped
+                                                {
+                                                    bridge.set_uncapped(true);
+                                                }
+                                                if ui
+                                                    .selectable_label(!snap.uncapped, "V-sync")
+                                                    .clicked()
+                                                    && snap.uncapped
+                                                {
+                                                    bridge.set_uncapped(false);
+                                                }
+                                            },
+                                        );
+                                    });
+                                    if snap.uncapped {
+                                        ui.add_space(2.0);
+                                        ui.horizontal(|ui| {
+                                            ui.label("FPS Limit");
+                                            ui.with_layout(
+                                                egui::Layout::right_to_left(egui::Align::Center),
+                                                |ui| {
+                                                    for (label, val) in [
+                                                        ("240", DesktopFpsLimit::Fixed(240)),
+                                                        ("144", DesktopFpsLimit::Fixed(144)),
+                                                        ("120", DesktopFpsLimit::Fixed(120)),
+                                                        ("Screen", DesktopFpsLimit::Screen),
+                                                        ("Off", DesktopFpsLimit::Off),
+                                                    ] {
+                                                        if ui
+                                                            .selectable_label(
+                                                                snap.fps_limit == val,
+                                                                label,
+                                                            )
+                                                            .clicked()
+                                                            && snap.fps_limit != val
+                                                        {
+                                                            bridge.set_fps_limit(val);
+                                                        }
+                                                    }
+                                                },
+                                            );
+                                        });
+                                    }
+                                }
+                                ui.add_space(2.0);
+                                let mut show_fps = snap.show_fps;
+                                if theme::checkbox(ui, &mut show_fps, "Show FPS Counter").changed()
+                                {
+                                    bridge.set_show_fps(show_fps);
                                 }
                             });
                         }

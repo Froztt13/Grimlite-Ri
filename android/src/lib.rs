@@ -75,6 +75,21 @@ mod runtime {
     static PENDING_SHARED_FILES: OnceLock<Mutex<Vec<PathBuf>>> = OnceLock::new();
     pub(super) static SAFE_LEFT_PX: AtomicI32 = AtomicI32::new(0);
     pub(super) static REFRESH_MILLIHERTZ: AtomicU32 = AtomicU32::new(60_000);
+    pub(super) static POWER_SAVE_ACTIVE: AtomicBool = AtomicBool::new(false);
+    pub(super) static THERMAL_STATUS: AtomicI32 = AtomicI32::new(0);
+
+    /// Android `PowerManager.THERMAL_STATUS_MODERATE` (API 29+).
+    const THERMAL_STATUS_MODERATE: i32 = 2;
+
+    /// Returns `true` when Android Battery Saver / Game Mode Battery or thermal pressure
+    /// (`THERMAL_STATUS_MODERATE` or higher) should temporarily pause Frame Interpolation
+    /// in-between frames while keeping real SWF frames running smoothly.
+    pub(super) fn interpolation_paused_for_power_thermal(
+        power_save: bool,
+        thermal_status: i32,
+    ) -> bool {
+        power_save || thermal_status >= THERMAL_STATUS_MODERATE
+    }
 
     pub(super) fn enqueue_shared_file(path: PathBuf) {
         if !send_global_engine_msg(EngineMsg::SharedFile(path.clone()))
@@ -3112,7 +3127,12 @@ mod runtime {
         );
         let mut last_render_preset: MobileRenderPreset = mobile_perf.render_preset();
         let mut last_vector_quality: MobileVectorQuality = mobile_perf.vector_quality();
-        let mut last_interpolation = mobile_perf.frame_interpolation();
+        let mut last_power_paused = interpolation_paused_for_power_thermal(
+            POWER_SAVE_ACTIVE.load(Ordering::Relaxed),
+            THERMAL_STATUS.load(Ordering::Relaxed),
+        );
+        mobile_perf.set_interpolation_power_paused(last_power_paused);
+        let mut last_interpolation = mobile_perf.frame_interpolation() && !last_power_paused;
         ruffle_core::frame_interpolation::set_enabled(last_interpolation);
 
         let mut last_tick = Instant::now();
@@ -3740,7 +3760,29 @@ mod runtime {
             let now = Instant::now();
             perf.maybe_log(now, &async_stats);
 
-            let current_interp = mobile_perf.frame_interpolation();
+            let power_save = POWER_SAVE_ACTIVE.load(Ordering::Relaxed);
+            let thermal_status = THERMAL_STATUS.load(Ordering::Relaxed);
+            let power_paused = interpolation_paused_for_power_thermal(power_save, thermal_status);
+            if power_paused != last_power_paused {
+                last_power_paused = power_paused;
+                mobile_perf.set_interpolation_power_paused(power_paused);
+                ui_dirty = true;
+                if mobile_perf.frame_interpolation() {
+                    if power_paused {
+                        log::info!(
+                            "Frame interpolation: paused in-between frames while saving power \
+                             (power_save={power_save}, thermal_status={thermal_status})"
+                        );
+                    } else {
+                        log::info!(
+                            "Frame interpolation: in-between frames allowed again \
+                             (power_save={power_save}, thermal_status={thermal_status})"
+                        );
+                    }
+                }
+            }
+
+            let current_interp = mobile_perf.frame_interpolation() && !power_paused;
             if current_interp != last_interpolation {
                 last_interpolation = current_interp;
                 ruffle_core::frame_interpolation::set_enabled(current_interp);
@@ -4007,6 +4049,9 @@ mod runtime {
                 let mut rendered_picture_dur: Option<Duration> = None;
 
                 if can_interpolate {
+                    ruffle_core::frame_interpolation::set_turning_cache_redraw(
+                        pacing.picture_interval() <= pacing.refresh_interval(),
+                    );
                     let interp_due = needs_game_render
                         || ui_dirty
                         || next_interp_draw.is_none_or(|due| now >= due);
@@ -4815,4 +4860,16 @@ pub extern "C" fn Java_com_grimlite_ri_MainActivity_nativeSetRefreshMillihertz(
             std::sync::atomic::Ordering::Relaxed,
         );
     }
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_com_grimlite_ri_MainActivity_nativeSetPowerThermalState(
+    _env: jni::EnvUnowned<'_>,
+    _class: jni::objects::JClass<'_>,
+    power_save: jni::sys::jboolean,
+    thermal_status: jni::sys::jint,
+) {
+    runtime::POWER_SAVE_ACTIVE.store(power_save, std::sync::atomic::Ordering::Relaxed);
+    runtime::THERMAL_STATUS.store(thermal_status, std::sync::atomic::Ordering::Relaxed);
 }

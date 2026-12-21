@@ -108,6 +108,7 @@ pub struct GameState {
     pub room_id: RwLock<i32>,
     pub room_number: RwLock<String>,
     pub drops: RwLock<HashMap<i32, DropItem>>,
+    drop_cooldowns: RwLock<HashMap<i32, std::time::Instant>>,
     pub inventory: RwLock<Vec<SimpleItem>>,
     pub equipped_ids: RwLock<HashSet<i32>>,
     pub temp_inventory: RwLock<Vec<SimpleItem>>,
@@ -192,6 +193,21 @@ impl GameState {
 
     pub fn remove_drop(&self, item_id: i32) {
         self.drops.write().remove(&item_id);
+        self.drop_cooldowns.write().remove(&item_id);
+    }
+
+    /// Atomically checks and records a per-item `getDrop` cooldown (mirrors Grimlite-Li
+    /// `DropStack.cs` 3000ms cooldown) so concurrent threads cannot spam the server for the
+    /// same item. Returns `true` when a `getDrop` packet may be sent now.
+    pub fn try_acquire_drop_pickup(&self, item_id: i32, cooldown: std::time::Duration) -> bool {
+        let now = std::time::Instant::now();
+        let mut cds = self.drop_cooldowns.write();
+        cds.retain(|_, ts| now.saturating_duration_since(*ts) < cooldown);
+        if cds.contains_key(&item_id) {
+            return false;
+        }
+        cds.insert(item_id, now);
+        true
     }
 
     pub fn inventory_list(&self) -> Vec<SimpleItem> {
@@ -328,6 +344,7 @@ impl GameState {
         *self.room_id.write() = 0;
         self.room_number.write().clear();
         self.drops.write().clear();
+        self.drop_cooldowns.write().clear();
         self.inventory.write().clear();
         self.temp_inventory.write().clear();
         self.bank.write().clear();
@@ -1042,8 +1059,9 @@ impl StatePacketInterceptor {
             "getDrop" => {
                 if let Some(id) = json_i64(o.get("ItemID")).map(|v| v as i32) {
                     let success = json_i64(o.get("bSuccess")).unwrap_or(1) != 0;
-                    let removed_drop = self.state.drops.write().remove(&id);
                     if success {
+                        let removed_drop = self.state.drops.write().remove(&id);
+                        self.state.drop_cooldowns.write().remove(&id);
                         let to_bank = json_bool(o.get("bBank"));
                         let qty_now = json_i64(o.get("iQtyNow")).map(|v| v as i32);
                         let delta_qty = json_i64(o.get("iQty"))
@@ -1392,5 +1410,39 @@ mod tests {
         interceptor.intercept(&mut chat, false);
         let line = logs.chat_lines().pop().unwrap();
         assert!(line.ends_with("] Hero: Hello"), "unexpected chat line: {line}");
+    }
+
+    #[test]
+    fn failed_get_drop_preserves_drop_and_cooldown_prevents_spam() {
+        let state = Arc::new(GameState::default());
+        let logs = Arc::new(LogBuffer::default());
+        let interceptor = StatePacketInterceptor::new(state.clone(), logs);
+
+        let mut drop_msg = MessageInfo::new(
+            r#"{"t":"xt","b":{"r":-1,"o":{"cmd":"dropItem","items":{"77":{"ItemID":77,"sName":"Tainted Gem","iQty":1,"bCoins":0}}}}}"#,
+        );
+        interceptor.intercept(&mut drop_msg, false);
+        assert_eq!(state.drop_list().len(), 1);
+
+        let cd = std::time::Duration::from_secs(3);
+        assert!(state.try_acquire_drop_pickup(77, cd));
+        assert!(!state.try_acquire_drop_pickup(77, cd));
+
+        // Server rejects getDrop (bSuccess: 0) -> drop must remain queued for retry
+        let mut fail_msg = MessageInfo::new(
+            r#"{"t":"xt","b":{"r":-1,"o":{"cmd":"getDrop","ItemID":77,"bSuccess":0}}}"#,
+        );
+        interceptor.intercept(&mut fail_msg, false);
+        assert_eq!(state.drop_list().len(), 1);
+        assert!(state.inventory_list().is_empty());
+
+        // Server accepts getDrop (bSuccess: 1) -> drop removed and cooldown cleared
+        let mut ok_msg = MessageInfo::new(
+            r#"{"t":"xt","b":{"r":-1,"o":{"cmd":"getDrop","ItemID":77,"bSuccess":1,"iQty":1,"CharItemID":555}}}"#,
+        );
+        interceptor.intercept(&mut ok_msg, false);
+        assert!(state.drop_list().is_empty());
+        assert_eq!(state.inventory_list().len(), 1);
+        assert!(state.try_acquire_drop_pickup(77, cd));
     }
 }

@@ -1337,7 +1337,7 @@ impl<'de> Deserialize<'de> for BotCommand {
                 item_id: int_field(&v, &["ItemId"], 0),
             },
             "CmdWhitelist" => Self::Whitelist {
-                item_name: str_field(&v, &["ItemName"]),
+                item_name: str_field(&v, &["ItemName", "Item"]),
                 add: matches!(int_field(&v, &["state"], 3), 0 | 3),
             },
             "CmdAcceptQuest" => {
@@ -1958,6 +1958,38 @@ mod tests {
         let reparsed = BotConfig::from_gbot_json(&serialized).expect("reparse load bot");
         assert_eq!(reparsed.commands.len(), 2);
         assert!(matches!(reparsed.commands[1], BotCommand::Return));
+    }
+
+    #[test]
+    fn parses_whitelist_item_name_and_item() {
+        let sample = r#"{
+            "$type": "Grimoire.Botting.Configuration, Grimoire",
+            "Commands": {
+                "$type": "System.Collections.Generic.List`1[[Grimoire.Botting.IBotCommand, Grimoire]], mscorlib",
+                "$values": [
+                    {
+                        "$type": "Grimoire.Botting.Commands.Item.CmdWhitelist, Grimoire",
+                        "ItemName": "Legion Token",
+                        "state": 3
+                    },
+                    {
+                        "$type": "Grimoire.Botting.Commands.Item.CmdWhitelist, Grimoire",
+                        "Item": "Dark Token",
+                        "state": 4
+                    }
+                ]
+            }
+        }"#;
+        let cfg = BotConfig::from_gbot_json(sample).expect("parse whitelist");
+        assert_eq!(cfg.commands.len(), 2);
+        assert!(matches!(
+            &cfg.commands[0],
+            BotCommand::Whitelist { item_name, add: true } if item_name == "Legion Token"
+        ));
+        assert!(matches!(
+            &cfg.commands[1],
+            BotCommand::Whitelist { item_name, add: false } if item_name == "Dark Token"
+        ));
     }
 
     #[test]

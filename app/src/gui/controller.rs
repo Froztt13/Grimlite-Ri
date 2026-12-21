@@ -74,6 +74,11 @@ impl PresentBackpressure {
         self.in_flight.load(Ordering::SeqCst) > 0
     }
 
+    /// Returns the number of queued or in-flight `present_frame` jobs.
+    fn in_flight(&self) -> usize {
+        self.in_flight.load(Ordering::SeqCst)
+    }
+
     /// Returns whether a newer frame has already been queued after `seq`.
     fn is_superseded(&self, seq: u64) -> bool {
         seq != self.latest_seq.load(Ordering::Acquire)
@@ -505,6 +510,15 @@ impl GuiController {
     /// Always `false` on platforms without `PresentThread` (macOS, Linux).
     pub fn is_present_busy(&self) -> bool {
         self.present.is_some() && self.present_state.is_busy()
+    }
+
+    /// Returns the number of queued/in-flight `PresentThread` jobs (0 without `PresentThread`).
+    pub fn present_in_flight(&self) -> usize {
+        if self.present.is_some() {
+            self.present_state.in_flight()
+        } else {
+            0
+        }
     }
 
     /// Defers a GUI-only redraw until the in-flight `PresentThread` job completes,

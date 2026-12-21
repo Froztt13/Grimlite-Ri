@@ -11,6 +11,7 @@ mod backends;
 mod cli;
 mod custom_event;
 mod dbus;
+mod display_clock;
 pub mod grimlite;
 mod gui;
 mod heap_census;
