@@ -91,8 +91,8 @@ FileDescription = "Grimlite Ri — AQW Bot & Client"
 CompanyName = "Grimlite Ri"
 LegalCopyright = "Grimlite Ri; based on Ruffle, Copyright © 2018 Ruffle LLC and Ruffle contributors"
 # Keep equal to `mugetsu::VERSION` (`app/src/mugetsu.rs`).
-ProductVersion = "0.7.1"
-FileVersion = "0.7.1 (Ruffle 0.9.0-nightly.2026.12.3)"
+ProductVersion = "0.7.2"
+FileVersion = "0.7.2 (Ruffle 0.9.0-nightly.2026.12.3)"
 # InternalName should be the same as the module name
 InternalName = "grimlite-ri"
 OriginalFilename = "grimlite-ri.exe"
