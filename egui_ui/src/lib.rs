@@ -1652,9 +1652,9 @@ impl GrimliteUi {
         snap: &grimlite_bot::state::PlayerSnapshot,
         qa_h: f32,
     ) {
-        // Visually always [Cell ▾] [Pad ▾] [↻] from left to right (adapts emit order for RTL).
+        // Visually always [Pad ▾] [Cell ▾] [↻] from left to right (adapts emit order for RTL).
         let rtl = ui.layout().main_dir() == egui::Direction::RightToLeft;
-        let order: [u8; 3] = if rtl { [2, 1, 0] } else { [0, 1, 2] };
+        let order: [u8; 3] = if rtl { [2, 0, 1] } else { [1, 0, 2] };
 
         ui.spacing_mut().interact_size.y = qa_h;
 
