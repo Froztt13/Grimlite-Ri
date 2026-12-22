@@ -285,79 +285,13 @@ impl TravelsWindow {
             self.set_status("Enter a valid Story Quest ID");
             return;
         }
-        if self.bypass_busy.swap(true, Ordering::AcqRel) {
-            return;
-        }
-        if let Ok(mut pkt) = self.generated_packet.lock() {
-            pkt.clear();
-        }
-        self.set_status(format!("Loading quest {quest_id}..."));
-
-        let bot = Arc::clone(&self.bot);
-        let out_pkt = Arc::clone(&self.generated_packet);
-        let busy = Arc::clone(&self.bypass_busy);
-        let status = Arc::clone(&self.status);
-
-        let _ = std::thread::Builder::new()
-            .name("grimlite-map-unlock".into())
-            .spawn(move || {
-                let set_msg = |m: String| {
-                    if let Ok(mut s) = status.lock() {
-                        *s = m;
-                    }
-                };
-                let Some(flash) = bot.flash() else {
-                    set_msg("Game is not loaded".into());
-                    busy.store(false, Ordering::Release);
-                    return;
-                };
-
-                let path = format!("world.questTree.{quest_id}");
-                let fetch_quest = || -> Option<Value> {
-                    let raw = flash
-                        .call_str("getGameObject", &[FlashArg::from(path.as_str())])
-                        .ok()?;
-                    let trimmed = raw.trim();
-                    if trimmed.is_empty() || trimmed == "null" || trimmed == "undefined" {
-                        return None;
-                    }
-                    let val: Value = serde_json::from_str(trimmed).ok()?;
-                    val.is_object().then_some(val)
-                };
-
-                let mut quest_obj = fetch_quest();
-                if quest_obj.is_none() {
-                    let _ = flash.call_bool("loadQuest", &[FlashArg::from(quest_id)]);
-                    for _ in 0..8 {
-                        std::thread::sleep(Duration::from_millis(500));
-                        quest_obj = fetch_quest();
-                        if quest_obj.is_some() {
-                            break;
-                        }
-                    }
-                }
-
-                if let Some(q) = quest_obj {
-                    let i_value = json_i32(&q, "iValue");
-                    let i_slot = json_i32(&q, "iSlot");
-                    let packet = format!(
-                        r#"{{"t":"xt","b":{{"r":-1,"o":{{"cmd":"updateQuest","iValue":{i_value},"iIndex":{i_slot}}}}}}}"#
-                    );
-                    let res = bot.capture.send_to_client(&packet);
-                    if let Ok(mut guard) = out_pkt.lock() {
-                        *guard = packet;
-                    }
-                    match res {
-                        Ok(()) => set_msg(format!(
-                            "Unlocked quest {quest_id} (slot {i_slot}, val {i_value})"
-                        )),
-                        Err(e) => set_msg(format!("Inject failed: {e}")),
-                    }
-                } else {
-                    set_msg(format!("Quest {quest_id} not found in questTree"));
-                }
-                busy.store(false, Ordering::Release);
-            });
+        spawn_unlock_map_quest(
+            Arc::clone(&self.bot),
+            quest_id,
+            Arc::clone(&self.bypass_busy),
+            Arc::clone(&self.status),
+            Some(Arc::clone(&self.generated_packet)),
+        );
     }
 
     fn trigger_bypass_all(&self) {
@@ -1012,6 +946,102 @@ fn save_presets(presets: &[TravelPreset]) {
         let _ = std::fs::create_dir_all(parent);
     }
     let _ = std::fs::write(path, serialize_presets(presets));
+}
+
+/// Formats the client-injected `updateQuest` bypass packet for a quest slot/value pair.
+pub(super) fn format_quest_bypass_packet(i_slot: i32, i_value: i32) -> String {
+    format!(
+        r#"{{"t":"xt","b":{{"r":-1,"o":{{"cmd":"updateQuest","iValue":{i_value},"iIndex":{i_slot}}}}}}}"#
+    )
+}
+
+/// Loads `quest_id` from `world.questTree` (requesting `loadQuest` if absent) and injects its
+/// `updateQuest` bypass packet to the client. Shared by Fast Travel and Loaders/Grabber.
+pub(super) fn spawn_unlock_map_quest(
+    bot: Arc<Bot>,
+    quest_id: i32,
+    busy: Arc<AtomicBool>,
+    status: Arc<Mutex<String>>,
+    out_pkt: Option<Arc<Mutex<String>>>,
+) {
+    if quest_id <= 0 {
+        if let Ok(mut s) = status.lock() {
+            *s = "Enter a valid Story Quest ID".into();
+        }
+        return;
+    }
+    if busy.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    if let Some(pkt) = &out_pkt
+        && let Ok(mut guard) = pkt.lock()
+    {
+        guard.clear();
+    }
+    if let Ok(mut s) = status.lock() {
+        *s = format!("Loading quest {quest_id}...");
+    }
+
+    let _ = std::thread::Builder::new()
+        .name("grimlite-map-unlock".into())
+        .spawn(move || {
+            let set_msg = |m: String| {
+                if let Ok(mut s) = status.lock() {
+                    *s = m;
+                }
+            };
+            let Some(flash) = bot.flash() else {
+                set_msg("Game is not loaded".into());
+                busy.store(false, Ordering::Release);
+                return;
+            };
+
+            let path = format!("world.questTree.{quest_id}");
+            let fetch_quest = || -> Option<Value> {
+                let raw = flash
+                    .call_str("getGameObject", &[FlashArg::from(path.as_str())])
+                    .ok()?;
+                let trimmed = raw.trim();
+                if trimmed.is_empty() || trimmed == "null" || trimmed == "undefined" {
+                    return None;
+                }
+                let val: Value = serde_json::from_str(trimmed).ok()?;
+                val.is_object().then_some(val)
+            };
+
+            let mut quest_obj = fetch_quest();
+            if quest_obj.is_none() {
+                let _ = flash.call_bool("loadQuest", &[FlashArg::from(quest_id)]);
+                for _ in 0..8 {
+                    std::thread::sleep(Duration::from_millis(500));
+                    quest_obj = fetch_quest();
+                    if quest_obj.is_some() {
+                        break;
+                    }
+                }
+            }
+
+            if let Some(q) = quest_obj {
+                let i_value = json_i32(&q, "iValue");
+                let i_slot = json_i32(&q, "iSlot");
+                let packet = format_quest_bypass_packet(i_slot, i_value);
+                let res = bot.capture.send_to_client(&packet);
+                if let Some(out) = &out_pkt
+                    && let Ok(mut guard) = out.lock()
+                {
+                    *guard = packet;
+                }
+                match res {
+                    Ok(()) => set_msg(format!(
+                        "Unlocked quest {quest_id} (slot {i_slot}, val {i_value})"
+                    )),
+                    Err(e) => set_msg(format!("Inject failed: {e}")),
+                }
+            } else {
+                set_msg(format!("Quest {quest_id} not found in questTree"));
+            }
+            busy.store(false, Ordering::Release);
+        });
 }
 
 #[cfg(test)]

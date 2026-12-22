@@ -61,6 +61,7 @@ pub struct LoadersWindow {
     grabbing: Arc<AtomicBool>,
     selected_key: Option<String>,
     expanded_keys: HashSet<String>,
+    bypass_busy: Arc<AtomicBool>,
     status: Arc<Mutex<String>>,
 }
 
@@ -80,6 +81,7 @@ impl LoadersWindow {
             grabbing: Arc::new(AtomicBool::new(false)),
             selected_key: None,
             expanded_keys: HashSet::new(),
+            bypass_busy: Arc::new(AtomicBool::new(false)),
             status: Arc::new(Mutex::new(String::new())),
         }
     }
@@ -491,11 +493,19 @@ impl LoadersWindow {
                         ui.close();
                     }
                     if ui.button("Copy Bypass Packet").clicked() {
-                        let pkt = format!(
-                            r#"{{"t":"xt","b":{{"r":-1,"o":{{"cmd":"updateQuest","iValue":{i_value},"iIndex":{i_slot}}}}}}}"#
-                        );
+                        let pkt = super::travels::format_quest_bypass_packet(*i_slot, *i_value);
                         ui.ctx().copy_text(pkt);
                         self.set_status("Copied bypass packet");
+                        ui.close();
+                    }
+                    if ui.button("Bypass Now").clicked() {
+                        super::travels::spawn_unlock_map_quest(
+                            Arc::clone(&self.bot),
+                            *quest_id,
+                            Arc::clone(&self.bypass_busy),
+                            Arc::clone(&self.status),
+                            None,
+                        );
                         ui.close();
                     }
                 }
