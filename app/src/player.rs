@@ -690,9 +690,14 @@ impl PlayerController {
             })
     }
 
-    /// Advances non-active account tabs at a throttled cadence (~12.5 FPS while loading or running
-    /// Bot/AutoAttack/Maid, ~4 FPS when idle) with per-tab `SEGMENTS` isolation and zero GPU rendering.
-    pub fn tick_background_tabs(&self, dt: ruffle_core::FloatDuration) {
+    /// Advances non-active account tabs at a throttled cadence (~12.5 FPS while loading,
+    /// ~10 FPS while running Bot/AutoAttack/Maid, ~4 FPS when idle) with per-tab `SEGMENTS`
+    /// isolation and zero GPU rendering.
+    ///
+    /// Passes the real accumulated wall-clock duration to `player.tick()` so Flash `Timer`s
+    /// (such as respawn countdowns and skill cooldowns) stay at 1:1 real-time speed while
+    /// `Player::tick` itself caps `run_frame()` via `max_frames_per_tick()`.
+    pub fn tick_background_tabs(&self, dt: ruffle_core::FloatDuration, stagger: bool) {
         let len = self.tabs.len();
         if len <= 1 {
             return;
@@ -704,10 +709,10 @@ impl PlayerController {
             }
         }
 
-        // Round-robin: tick at most ONE due background tab per frame so multiple background
-        // bots never pile up on the same main-thread frame. Logged-in background tabs run at
-        // `LOW_RESOURCE_FPS` (4 FPS = 250 ms/frame), so a single <=260 ms step advances at most
-        // one AVM2 frame without multi-frame catch-up bursts.
+        // When `stagger` is true (active tab rendering at normal cadence), tick at most ONE due
+        // background tab per frame so multiple background tabs never pile up on the same rendered
+        // frame. When false (active tab in Low Resource Mode ticking at ~5 Hz), tick all due tabs
+        // so background tabs never starve each other.
         let start = self.bg_cursor.get() % len;
         for offset in 0..len {
             let idx = (start + offset) % len;
@@ -715,29 +720,29 @@ impl PlayerController {
                 continue;
             }
             let tab = &self.tabs[idx];
-            let target_ms = if !tab.bot.is_logged_in() {
+            let target_ms = if !tab.bot.is_logged_in() || tab.bot.is_auto_login_active() {
                 80.0
             } else if tab.bot.runner.is_running()
                 || tab.bot.auto_attack.is_running()
                 || tab.bot.maid.is_running()
             {
-                250.0
+                100.0
             } else {
-                500.0
+                250.0
             };
             let accum = tab.bg_accum_ms.get();
             if accum < target_ms {
                 continue;
             }
-            tab.bg_accum_ms.set(0.0);
-            self.bg_cursor.set((idx + 1) % len);
             if let Some(mut player) = TabPlayerGuard::try_lock(&tab.active.player, &tab.segments) {
-                let one_frame_cap = (1000.0 / player.frame_rate().max(1.0) + 10.0).min(260.0);
-                player.tick(ruffle_core::FloatDuration::from_millis(
-                    accum.min(one_frame_cap),
-                ));
+                let step_ms = accum.min(1000.0);
+                tab.bg_accum_ms.set((accum - step_ms).max(0.0));
+                self.bg_cursor.set((idx + 1) % len);
+                player.tick(ruffle_core::FloatDuration::from_millis(step_ms));
+                if stagger {
+                    break;
+                }
             }
-            break;
         }
     }
 

@@ -3950,9 +3950,7 @@ mod runtime {
                         let before = p.frames_run();
                         let tick_started = Instant::now();
                         let active_dt = if tab.bot.options.is_low_resource_mode() {
-                            let one_frame_cap =
-                                (1000.0 / p.frame_rate().max(1.0) + 10.0).min(260.0);
-                            FloatDuration::from_millis(dt.as_millis().min(one_frame_cap))
+                            FloatDuration::from_millis(dt.as_millis().min(1000.0))
                         } else {
                             dt
                         };
@@ -3972,9 +3970,14 @@ mod runtime {
                         next_tick = now + p.time_til_next_frame();
                     }
 
-                    // Stagger background tabs (round-robin, at most one due tab per engine tick)
-                    // and cap each step to a single frame so background bots never cause catch-up
-                    // burst freezes.
+                    // Advance background tabs using their real accumulated wall-clock duration so
+                    // Flash timers (respawn countdowns, cooldowns) stay at 1:1 real-time speed
+                    // while `Player::tick` caps `run_frame()` via `max_frames_per_tick()`.
+                    // Stagger to at most one due tab per engine tick only when the active tab is
+                    // rendering normally; when in Low Resource Mode, tick all due tabs.
+                    let active_low_resource = tabs
+                        .get(active_idx)
+                        .is_some_and(|t| t.bot.options.is_low_resource_mode());
                     let tab_len = tabs.len();
                     if tab_len > 1 {
                         for (idx, tab) in tabs.iter_mut().enumerate() {
@@ -3997,28 +4000,28 @@ mod runtime {
                                 || tab.bot.auto_attack.is_running()
                                 || tab.bot.maid.is_running()
                             {
-                                250.0
+                                125.0
                             } else {
-                                500.0
+                                250.0
                             };
                             if tab.bg_accum_ms < target_ms {
                                 continue;
                             }
-                            let accum = tab.bg_accum_ms;
-                            tab.bg_accum_ms = 0.0;
-                            bg_cursor = (idx + 1) % tab_len;
                             if let Some(mut p) =
                                 TabPlayerGuard::try_lock(&tab.player, &tab.segments)
                             {
+                                let step_ms = tab.bg_accum_ms.min(1000.0);
+                                tab.bg_accum_ms = (tab.bg_accum_ms - step_ms).max(0.0);
+                                bg_cursor = (idx + 1) % tab_len;
                                 if p.mouse_in_stage() {
                                     p.set_mouse_in_stage(false);
                                     p.handle_event(PlayerEvent::MouseLeave);
                                 }
-                                let one_frame_cap =
-                                    (1000.0 / p.frame_rate().max(1.0) + 10.0).min(260.0);
-                                p.tick(FloatDuration::from_millis(accum.min(one_frame_cap)));
+                                p.tick(FloatDuration::from_millis(step_ms));
+                                if !active_low_resource {
+                                    break;
+                                }
                             }
-                            break;
                         }
                     }
                 }

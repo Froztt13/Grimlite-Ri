@@ -11,8 +11,8 @@ pub const LAG_KILLER_WIDTH: u32 = 960;
 pub const LAG_KILLER_HEIGHT: u32 = 550;
 
 /// Stage FPS cap automatically enforced on logged-in background tabs and Low Resource Mode tabs
-/// (4 FPS = 250 ms/frame: 6x-7.5x less AVM2 CPU while keeping bot/Maid/socket latency snappy).
-pub const LOW_RESOURCE_FPS: i32 = 4;
+/// (8 FPS = 125 ms/frame: 3x-7.5x less AVM2 CPU while keeping bot/Maid/walking/socket latency snappy).
+pub const LOW_RESOURCE_FPS: i32 = 8;
 
 static CUSTOM_CACHE_DIR: OnceLock<PathBuf> = OnceLock::new();
 

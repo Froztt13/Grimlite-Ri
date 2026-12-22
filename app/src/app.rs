@@ -1646,7 +1646,7 @@ impl MainWindow {
             };
             if should_tick {
                 let tick_dt = if low_resource {
-                    FloatDuration::from_millis(dt.as_millis().min(260.0))
+                    FloatDuration::from_millis(dt.as_millis().min(1000.0))
                 } else {
                     dt
                 };
@@ -1719,7 +1719,7 @@ impl MainWindow {
                     }
                 });
                 // Keep all background account tabs ticking (sockets, bots, Maid) without GPU rendering.
-                self.player.tick_background_tabs(dt);
+                self.player.tick_background_tabs(dt, !low_resource);
                 // On fixed-refresh V-sync with Frame Interpolation, gently snap SWF frame wakeups
                 // to start right after a display VBlank when within the snap window.
                 if !low_resource
