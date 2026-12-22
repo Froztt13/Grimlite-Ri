@@ -6,6 +6,7 @@ pub mod command_editor;
 pub mod game_options;
 pub mod low_resource;
 pub mod maid;
+pub mod markdown;
 pub mod mobile;
 pub mod system;
 pub mod text_menu;

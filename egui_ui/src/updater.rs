@@ -5,6 +5,8 @@ use egui::{Align2, Color32, Context, CornerRadius, Margin, OpenUrl, Order, RichT
 use grimlite_bot::updater::{AppFlavor, AppUpdater, GITHUB_RELEASES_PAGE, UpdateStatus};
 use std::time::Duration;
 
+const BETA_NOTICE: &str = "Grimlite Ri is currently in beta and under active development. Expect frequent development updates.";
+
 /// Renders the "Updates" section with a manual "Check for Updates" button inside the About window.
 pub fn show_about_update_section(ui: &mut Ui, updater: &AppUpdater) {
     let status = updater.status();
@@ -37,6 +39,13 @@ pub fn show_about_update_section(ui: &mut Ui, updater: &AppUpdater) {
                 }
             });
         });
+
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new(BETA_NOTICE)
+                .small()
+                .color(Palette::TEXT_MUTED),
+        );
 
         match &status {
             UpdateStatus::Idle => {}
@@ -131,16 +140,35 @@ pub fn show_update_dialog(ctx: &Context, updater: &AppUpdater) {
         UpdateStatus::Downloading { .. } | UpdateStatus::Installing
     );
 
-    egui::Window::new("Software Update")
+    let bounds = ctx.content_rect();
+    let is_available = matches!(status, UpdateStatus::Available(_));
+    let mut win = egui::Window::new("Software Update")
         .id(egui::Id::new("grimlite_updater_modal"))
         .order(Order::Foreground)
-        .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
         .title_bar(false)
         .frame(theme::window_frame(ctx))
         .collapsible(false)
-        .resizable(false)
-        .fixed_size([410.0, 0.0])
-        .show(ctx, |ui| {
+        .resizable(true)
+        .constrain_to(bounds);
+
+    if is_available {
+        let default_w = 460.0_f32.min((bounds.width() - 24.0).max(320.0));
+        let default_h = 400.0_f32.min((bounds.height() - 24.0).max(260.0));
+        win = win
+            .pivot(Align2::CENTER_CENTER)
+            .default_pos(bounds.center())
+            .default_size([default_w, default_h])
+            .min_size([340.0, 260.0])
+            .max_size(bounds.size());
+    } else {
+        let default_w = 410.0_f32.min((bounds.width() - 24.0).max(320.0));
+        win = win
+            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+            .default_size([default_w, 0.0])
+            .min_size([320.0, 120.0]);
+    }
+
+    win.show(ctx, |ui| {
             let prev_spacing = ui.spacing().item_spacing;
             ui.spacing_mut().item_spacing.y = 0.0;
             theme::window_header(
@@ -158,81 +186,107 @@ pub fn show_update_dialog(ctx: &Context, updater: &AppUpdater) {
 
                     match status {
                         UpdateStatus::Available(info) => {
-                            ui.label(
-                                RichText::new(format!(
-                                    "A new version of {app_title} is available!"
-                                ))
-                                .strong()
-                                .size(13.0)
-                                .color(Color32::WHITE),
-                            );
-                            ui.add_space(4.0);
-                            ui.label(
-                                RichText::new(format!(
-                                    "Installed: v{}   ->   Latest: v{}",
-                                    updater.current_version(),
-                                    info.version
-                                ))
-                                .small()
-                                .color(Palette::WARNING),
-                            );
-                            ui.add_space(8.0);
+                            egui::Panel::top("grimlite_updater_header")
+                                .frame(egui::Frame::NONE)
+                                .show_separator_line(false)
+                                .show(ui, |ui| {
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "A new version of {app_title} is available!"
+                                        ))
+                                        .strong()
+                                        .size(13.0)
+                                        .color(Color32::WHITE),
+                                    );
+                                    ui.add_space(4.0);
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "Installed: v{}   ->   Latest: v{}",
+                                            updater.current_version(),
+                                            info.version
+                                        ))
+                                        .small()
+                                        .color(Palette::WARNING),
+                                    );
+                                    ui.add_space(4.0);
+                                    ui.label(
+                                        RichText::new(BETA_NOTICE)
+                                            .small()
+                                            .color(Palette::TEXT_MUTED),
+                                    );
+                                    ui.add_space(8.0);
+                                });
+
+                            egui::Panel::bottom("grimlite_updater_footer")
+                                .frame(egui::Frame::NONE)
+                                .show_separator_line(false)
+                                .show(ui, |ui| {
+                                    ui.add_space(10.0);
+                                    ui.horizontal(|ui| {
+                                        if info.asset_url.is_some() {
+                                            if theme::primary_button(ui, "Update Now", [104.0, 24.0])
+                                                .clicked()
+                                            {
+                                                updater.install_update(info.clone());
+                                            }
+                                        } else if theme::primary_button(
+                                            ui,
+                                            "Open Release",
+                                            [108.0, 24.0],
+                                        )
+                                        .clicked()
+                                        {
+                                            ctx.open_url(OpenUrl::new_tab(info.html_url.clone()));
+                                            updater.dismiss();
+                                        }
+
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                if ui
+                                                    .add_sized([68.0, 24.0], egui::Button::new("Later"))
+                                                    .clicked()
+                                                {
+                                                    updater.dismiss();
+                                                }
+                                                if ui
+                                                    .add_sized(
+                                                        [92.0, 24.0],
+                                                        egui::Button::new("Skip Version"),
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    updater.skip_version(&info.version);
+                                                }
+                                            },
+                                        );
+                                    });
+                                });
 
                             let notes = if info.body.trim().is_empty() {
                                 "No release notes provided.".to_string()
                             } else {
                                 info.body.trim().to_string()
                             };
-                            egui::Frame::new()
-                                .fill(Palette::BG_INPUT)
-                                .stroke(Stroke::new(1.0, Palette::BORDER_SUBTLE))
-                                .corner_radius(CornerRadius::same(6))
-                                .inner_margin(Margin::same(8))
+                            egui::CentralPanel::default()
+                                .frame(egui::Frame::NONE)
                                 .show(ui, |ui| {
-                                    ui.set_min_width(ui.available_width());
-                                    ScrollArea::vertical()
-                                        .id_salt("grimlite_updater_notes")
-                                        .max_height(150.0)
-                                        .auto_shrink([false, true])
+                                    egui::Frame::new()
+                                        .fill(Palette::BG_INPUT)
+                                        .stroke(Stroke::new(1.0, Palette::BORDER_SUBTLE))
+                                        .corner_radius(CornerRadius::same(6))
+                                        .inner_margin(Margin::same(8))
                                         .show(ui, |ui| {
-                                            ui.label(
-                                                RichText::new(notes)
-                                                    .small()
-                                                    .color(Palette::TEXT_PRIMARY),
-                                            );
+                                            ui.set_width(ui.available_width());
+                                            ui.set_height(ui.available_height());
+                                            ScrollArea::vertical()
+                                                .id_salt("grimlite_updater_notes")
+                                                .auto_shrink([false, false])
+                                                .show(ui, |ui| {
+                                                    crate::markdown::show_markdown(ui, &notes);
+                                                });
                                         });
                                 });
-
-                            ui.add_space(10.0);
-                            ui.horizontal(|ui| {
-                                if info.asset_url.is_some() {
-                                    if theme::primary_button(ui, "Update Now", [104.0, 24.0])
-                                        .clicked()
-                                    {
-                                        updater.install_update(info.clone());
-                                    }
-                                } else if theme::primary_button(ui, "Open Release", [108.0, 24.0])
-                                    .clicked()
-                                {
-                                    ctx.open_url(OpenUrl::new_tab(info.html_url.clone()));
-                                    updater.dismiss();
-                                }
-
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        if ui.add_sized([68.0, 24.0], egui::Button::new("Later")).clicked() {
-                                            updater.dismiss();
-                                        }
-                                        if ui
-                                            .add_sized([92.0, 24.0], egui::Button::new("Skip Version"))
-                                            .clicked()
-                                        {
-                                            updater.skip_version(&info.version);
-                                        }
-                                    },
-                                );
-                            });
                         }
                         UpdateStatus::Downloading {
                             progress,
