@@ -740,11 +740,59 @@ impl PacketsWindows {
                 ui.spacing_mut().button_padding = egui::vec2(6.0, 2.0);
                 ui.spacing_mut().interact_size.y = 20.0;
 
-                // 1. Top: Rule builder card
+                // 1. Top: Master toggle + Rule builder card
                 egui::Panel::top("grimlite_tamperer_top")
                     .frame(egui::Frame::NONE)
                     .show_separator_line(false)
                     .show(ui, |ui| {
+                        let active = self.bot.tamper.is_active();
+                        let hits = self.bot.tamper.hits();
+                        ui.horizontal(|ui| {
+                            if crate::theme::toggle_button(
+                                ui,
+                                active,
+                                true,
+                                "Enable",
+                                "Enabled",
+                                Some([72.0, 21.0]),
+                            )
+                            .on_hover_text(
+                                "Enable or pause live packet interception (works independently of Sniffer)",
+                            )
+                            .clicked()
+                            {
+                                self.bot.tamper.set_active(!active);
+                            }
+
+                            let status_text = if active {
+                                format!("Active · {hits} matched")
+                            } else {
+                                format!("Paused · {hits} matched")
+                            };
+                            let status_color = if active {
+                                crate::theme::Palette::SUCCESS
+                            } else {
+                                crate::theme::Palette::TEXT_MUTED
+                            };
+                            ui.label(RichText::new(status_text).small().color(status_color));
+
+                            if hits > 0 {
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui
+                                            .add_sized([46.0, 20.0], egui::Button::new("Reset"))
+                                            .on_hover_text("Reset matched packet counter")
+                                            .clicked()
+                                        {
+                                            self.bot.tamper.reset_hits();
+                                        }
+                                    },
+                                );
+                            }
+                        });
+                        ui.add_space(4.0);
+
                         crate::theme::card(ui, "Add Rule", |ui| {
                             ui.horizontal(|ui| {
                                 crate::theme::dropdown(
@@ -778,17 +826,23 @@ impl PacketsWindows {
                                             .clicked()
                                             && !self.tamper_contains.trim().is_empty()
                                         {
+                                            let contains = self.tamper_contains.trim().to_string();
                                             let action = if self.tamper_is_block {
                                                 TamperAction::Block
                                             } else {
+                                                let from = if self.tamper_from.is_empty() {
+                                                    contains.clone()
+                                                } else {
+                                                    self.tamper_from.clone()
+                                                };
                                                 TamperAction::Replace {
-                                                    from: self.tamper_from.clone(),
+                                                    from,
                                                     to: self.tamper_to.clone(),
                                                 }
                                             };
                                             self.bot.tamper.add_rule(
                                                 self.tamper_dir,
-                                                self.tamper_contains.trim().to_string(),
+                                                contains,
                                                 action,
                                             );
                                         }
