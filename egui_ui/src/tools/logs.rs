@@ -118,10 +118,13 @@ impl LogsWindow {
                             for idx in range {
                                 let line = &lines[idx];
                                 theme::list_row(ui, idx, false, 0, |ui| {
-                                    ui.label(
-                                        RichText::new(line.as_ref())
-                                            .monospace()
-                                            .size(theme::LIST_ITEM_FONT_SIZE),
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(line.as_ref())
+                                                .monospace()
+                                                .size(theme::LIST_ITEM_FONT_SIZE),
+                                        )
+                                        .truncate(),
                                     );
                                 });
                             }

@@ -881,6 +881,7 @@ pub fn list_box(ui: &mut Ui, height: Option<f32>, add_contents: impl FnOnce(&mut
         .corner_radius(CornerRadius::same(6))
         .inner_margin(Margin::same(3))
         .show(ui, |ui| {
+            ui.set_width(ui.available_width());
             if let Some(h) = height {
                 ui.set_min_height(h);
                 ui.set_max_height(h);
