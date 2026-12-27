@@ -73,8 +73,12 @@ pub fn ensure_in_map_and_cell(ctx: &CommandContext<'_>, map: &str, cell: &str, p
         return;
     }
 
+    // Pause periodic provoke while leaving combat and transferring maps so `aggroMonsters`
+    // cannot re-trigger combat right before `joinMap`.
+    let _provoke_guard = ctx.bot.options.pause_provoke();
     ctx.exit_combat_to_blank(1500);
     join_map_wait(ctx, &m, &c, &p, 3);
+    drop(_provoke_guard);
 
     if !c.is_empty() && !ctx.bot.player_snapshot().cell.eq_ignore_ascii_case(&c) {
         move_to_cell_loop(ctx, &c, &p);
@@ -84,9 +88,12 @@ pub fn ensure_in_map_and_cell(ctx: &CommandContext<'_>, map: &str, cell: &str, p
 
 fn join_map_wait(ctx: &CommandContext<'_>, map: &str, cell: &str, pad: &str, tries: usize) {
     let base_map = map.split('-').next().unwrap_or(map);
-    for _ in 0..tries.max(1) {
+    for attempt in 0..tries.max(1) {
         if !ctx.is_running() {
             break;
+        }
+        if attempt > 0 && ctx.is_in_combat() {
+            ctx.exit_combat_to_blank(500);
         }
         let _ = ctx.flash.call_bool(
             "joinMap",

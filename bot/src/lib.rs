@@ -800,8 +800,8 @@ impl Bot {
                         || applied_lag_killer != Some(effective_lag_killer)
                         || applied_fps != Some(effective_fps)
                         || just_logged_in;
-                    let need_provoke =
-                        desired.provoke_monsters && tick.is_multiple_of(2) && logged_in;
+                    let need_provoke = bot.options.effective_provoke_monsters(logged_in)
+                        && tick.is_multiple_of(2);
                     let need_follow =
                         desired.follow_enabled && tick.is_multiple_of(4) && logged_in;
 

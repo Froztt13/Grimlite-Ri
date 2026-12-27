@@ -4,7 +4,7 @@ use crate::gbot::BotConfig;
 use parking_lot::RwLock;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 /// Target AQW stage dimensions for cached Lag Killer wallpapers.
 pub const LAG_KILLER_WIDTH: u32 = 960;
@@ -134,6 +134,22 @@ pub struct OptionsStore {
     inner: RwLock<BotOptions>,
     low_resource_mode: AtomicBool,
     inactive_tab: AtomicBool,
+    provoke_pause_count: AtomicUsize,
+}
+
+/// RAII guard that temporarily suppresses periodic `aggroMonsters` calls without mutating
+/// [`BotOptions::provoke_monsters`]. Dropping the guard decrements the atomic pause counter
+/// and can never overwrite a user or script toggle.
+pub struct ProvokePauseGuard<'a> {
+    store: &'a OptionsStore,
+}
+
+impl Drop for ProvokePauseGuard<'_> {
+    fn drop(&mut self) {
+        self.store
+            .provoke_pause_count
+            .fetch_sub(1, Ordering::AcqRel);
+    }
 }
 
 impl OptionsStore {
@@ -167,6 +183,24 @@ impl OptionsStore {
 
     pub fn set_inactive_tab(&self, inactive: bool) {
         self.inactive_tab.store(inactive, Ordering::Release);
+    }
+
+    /// Temporarily pauses periodic Provoke Monsters until the returned guard is dropped,
+    /// without mutating `BotOptions::provoke_monsters`.
+    pub fn pause_provoke(&self) -> ProvokePauseGuard<'_> {
+        self.provoke_pause_count.fetch_add(1, Ordering::AcqRel);
+        ProvokePauseGuard { store: self }
+    }
+
+    /// Returns `true` while any transient operation (quest exit-combat, map transfer, rest,
+    /// death respawn, relogin) is pausing periodic Provoke Monsters.
+    pub fn is_provoke_paused(&self) -> bool {
+        self.provoke_pause_count.load(Ordering::Acquire) > 0
+    }
+
+    /// Returns whether periodic `aggroMonsters` should run on this worker tick.
+    pub fn effective_provoke_monsters(&self, logged_in: bool) -> bool {
+        logged_in && self.inner.read().provoke_monsters && !self.is_provoke_paused()
     }
 
     /// Returns whether Lag Killer should be active in Flash: either explicitly toggled by the
@@ -349,5 +383,38 @@ mod tests {
 
         store.set_inactive_tab(false);
         assert_eq!(store.effective_fps(true), 30);
+    }
+
+    #[test]
+    fn provoke_pause_guard_suppresses_without_mutating_toggle() {
+        let store = OptionsStore::default();
+        assert!(!store.effective_provoke_monsters(true));
+
+        // Guard while disabled must never turn provoke_monsters ON on drop.
+        {
+            let _g = store.pause_provoke();
+            assert!(store.is_provoke_paused());
+            assert!(!store.effective_provoke_monsters(true));
+        }
+        assert!(!store.is_provoke_paused());
+        assert!(!store.get().provoke_monsters);
+
+        // Guard while enabled pauses effective provoke, and respects user disabling it mid-pause.
+        store.update(|o| o.provoke_monsters = true);
+        assert!(store.effective_provoke_monsters(true));
+        {
+            let _outer = store.pause_provoke();
+            assert!(!store.effective_provoke_monsters(true));
+            assert!(store.get().provoke_monsters);
+            {
+                let _inner = store.pause_provoke();
+                store.update(|o| o.provoke_monsters = false);
+                assert!(!store.effective_provoke_monsters(true));
+            }
+            assert!(store.is_provoke_paused());
+        }
+        assert!(!store.is_provoke_paused());
+        assert!(!store.get().provoke_monsters);
+        assert!(!store.effective_provoke_monsters(true));
     }
 }

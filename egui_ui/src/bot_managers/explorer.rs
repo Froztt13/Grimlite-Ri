@@ -797,7 +797,7 @@ fn command_color(cmd: &BotCommand) -> Color32 {
         BotCommand::Int { .. } => rgb(0xC3FEB1),
         BotCommand::SetVar { .. } => rgb(0x90B396),
         BotCommand::Log { .. } => rgb(0xA9FEA0),
-        BotCommand::Provoke { .. } => rgb(0xB9EBE3),
+        BotCommand::Provoke { .. } | BotCommand::ToggleProvoke => rgb(0xB9EBE3),
         BotCommand::SetFPS { .. } => rgb(0xD5D1EA),
         BotCommand::Logout => rgb(0xE2A588),
         BotCommand::Beep { .. } => rgb(0xE5F68B),

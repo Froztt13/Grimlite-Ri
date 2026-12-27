@@ -54,6 +54,7 @@ pub fn execute(ctx: &mut CommandContext<'_>, cmd: &BotCommand) -> usize {
             *ctx.skill_cursor = 0;
         }
         BotCommand::CancelTarget => {
+            let _provoke_guard = ctx.bot.options.pause_provoke();
             let _ = ctx.flash.call_bool("cancelTarget", &[]);
             let snap = ctx.bot.player_snapshot();
             let cell = if snap.cell.is_empty() {
@@ -72,6 +73,7 @@ pub fn execute(ctx: &mut CommandContext<'_>, cmd: &BotCommand) -> usize {
             ctx.sleep(1000);
         }
         BotCommand::Rest { full } => {
+            let _provoke_guard = ctx.bot.options.pause_provoke();
             // 1. Always leave combat by cancelling target and jumping to Blank before resting
             {
                 let snap = ctx.bot.player_snapshot();

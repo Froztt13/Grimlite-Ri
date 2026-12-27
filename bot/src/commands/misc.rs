@@ -70,6 +70,11 @@ pub fn execute(ctx: &mut CommandContext<'_>, cmd: &BotCommand) -> usize {
             opts.provoke_monsters = *enabled;
             ctx.bot.apply_live_options(opts);
         }
+        BotCommand::ToggleProvoke => {
+            let mut opts = ctx.bot.options.get();
+            opts.provoke_monsters = !opts.provoke_monsters;
+            ctx.bot.apply_live_options(opts);
+        }
         BotCommand::SetFPS { fps } => {
             let mut opts = ctx.bot.options.get();
             opts.fps = *fps;

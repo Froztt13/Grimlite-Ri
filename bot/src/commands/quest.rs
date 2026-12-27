@@ -79,37 +79,6 @@ impl QuestCoordinator {
     }
 }
 
-/// Restores `provoke_monsters` atomically via `OptionsStore::update` when dropped,
-/// avoiding full-struct `BotOptions` clobber races.
-struct ProvokePauseGuard<'a> {
-    bot: &'a Bot,
-    restored_value: bool,
-}
-
-impl<'a> ProvokePauseGuard<'a> {
-    fn pause_if_enabled(bot: &'a Bot) -> Option<Self> {
-        let mut was_enabled = false;
-        bot.options.update(|o| {
-            if o.provoke_monsters {
-                o.provoke_monsters = false;
-                was_enabled = true;
-            }
-        });
-        was_enabled.then_some(Self {
-            bot,
-            restored_value: true,
-        })
-    }
-}
-
-impl Drop for ProvokePauseGuard<'_> {
-    fn drop(&mut self) {
-        if self.restored_value {
-            self.bot.options.update(|o| o.provoke_monsters = true);
-        }
-    }
-}
-
 pub fn execute(ctx: &mut CommandContext<'_>, cmd: &BotCommand) -> usize {
     match cmd {
         BotCommand::AcceptQuest { quest_id } => {
@@ -482,9 +451,9 @@ fn complete_quest_locked(
 
     // Never disrupt Maid's combat/taunt positioning or mutate BotOptions for in-combat turn-ins.
     let _provoke_guard = if exit_combat_before_quest && !bot.maid.is_running() {
-        let guard = ProvokePauseGuard::pause_if_enabled(bot);
+        let guard = bot.options.pause_provoke();
         exit_combat_in_place(bot, flash, running);
-        guard
+        Some(guard)
     } else {
         None
     };
@@ -779,6 +748,25 @@ mod tests {
         let events = host.events();
         assert!(events.contains(&"completeQuest:501".to_string()));
         assert!(!events.iter().any(|e| e == "moveToCell"));
+    }
+
+    #[test]
+    fn complete_quest_with_exit_combat_never_enables_provoke_and_releases_pause() {
+        let mut init = MockQuestState::default();
+        init.loaded.insert(502);
+        init.in_progress.insert(502);
+        init.completable.insert(502);
+        let host = MockQuestHost::new(init);
+        let bot = logged_in_bot(host.clone());
+        bot.options.update(|o| o.provoke_monsters = false);
+
+        let flash = bot.flash().unwrap();
+        let running = AtomicBool::new(true);
+        complete_quest_direct(&bot, &flash, &running, 502, -1, 1, true, 1100);
+
+        assert!(!bot.options.get().provoke_monsters);
+        assert!(!bot.options.is_provoke_paused());
+        assert!(host.events().contains(&"completeQuest:502".to_string()));
     }
 
     #[test]

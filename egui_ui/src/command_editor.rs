@@ -788,6 +788,7 @@ fn render_command_fields(ui: &mut Ui, cmd: &mut BotCommand, unknown_json: &mut S
             BotCommand::CancelTarget
             | BotCommand::SetSpawn
             | BotCommand::Yulgar
+            | BotCommand::ToggleProvoke
             | BotCommand::Logout
             | BotCommand::ClearTemp
             | BotCommand::Return
