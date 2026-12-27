@@ -56,7 +56,8 @@ pub fn move_to_cell_loop(ctx: &CommandContext<'_>, cell: &str, pad: &str) {
 
 /// Shared SSOT helper matching Grimlite-Li `CmdJoin.cs`:
 /// - Skips re-joining if already in target map (only moves cell if needed + sets spawn).
-/// - Exits combat to `Blank, Spawn` before transferring maps.
+/// - Exits combat in the current cell (pausing provoke + 2s wait when provoke is active, or 1s
+///   wait without provoke) before transferring maps.
 /// - Waits for `Player.Map == base_map` (5s) and `!isMapLoading()` (40s), then moves cell & sets spawn.
 pub fn ensure_in_map_and_cell(ctx: &CommandContext<'_>, map: &str, cell: &str, pad: &str) {
     let m = normalize_join_map(&ctx.resolve(map));
@@ -73,12 +74,8 @@ pub fn ensure_in_map_and_cell(ctx: &CommandContext<'_>, map: &str, cell: &str, p
         return;
     }
 
-    // Pause periodic provoke while leaving combat and transferring maps so `aggroMonsters`
-    // cannot re-trigger combat right before `joinMap`.
-    let _provoke_guard = ctx.bot.options.pause_provoke();
-    ctx.exit_combat_to_blank(1500);
+    let _provoke_guard = ctx.exit_combat(false);
     join_map_wait(ctx, &m, &c, &p, 3);
-    drop(_provoke_guard);
 
     if !c.is_empty() && !ctx.bot.player_snapshot().cell.eq_ignore_ascii_case(&c) {
         move_to_cell_loop(ctx, &c, &p);
@@ -93,7 +90,7 @@ fn join_map_wait(ctx: &CommandContext<'_>, map: &str, cell: &str, pad: &str, tri
             break;
         }
         if attempt > 0 && ctx.is_in_combat() {
-            ctx.exit_combat_to_blank(500);
+            let _retry_guard = ctx.exit_combat(true);
         }
         let _ = ctx.flash.call_bool(
             "joinMap",

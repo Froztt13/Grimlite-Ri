@@ -378,9 +378,9 @@ fn accept_quest_locked(bot: &Bot, flash: &Flash, running: &AtomicBool, quest_id:
 /// Shared SSOT quest turn-in:
 /// 1. Serialize under `QuestCoordinator` (yielding to any pending accept operations).
 /// 2. Verify `canCompleteQuest` inside the lock to prevent duplicate turn-ins.
-/// 3. Stay in-combat by default (and always while Maid is active) without mutating `BotOptions`;
-///    only pause `provoke_monsters` + exit combat when `exit_combat_before_quest` is explicitly
-///    requested and Maid is not running.
+/// 3. Complete directly in-combat without leaving combat or pausing/mutating `provoke_monsters`,
+///    even if a legacy `.gbot` has `ExitCombatBeforeQuest: true` (AQW supports accepting and
+///    turning in quests during combat and provoke).
 /// 4. Respect AQW's 1100ms server cooldown minus `bot_delay`.
 pub fn complete_quest(ctx: &CommandContext<'_>, quest_id: i32, item_id: i32, qty: i32) {
     complete_quest_direct(
@@ -429,13 +429,13 @@ pub fn complete_quest_direct(
 
 #[allow(clippy::too_many_arguments)]
 fn complete_quest_locked(
-    bot: &Bot,
+    _bot: &Bot,
     flash: &Flash,
     running: &AtomicBool,
     quest_id: i32,
     item_id: i32,
     qty: i32,
-    exit_combat_before_quest: bool,
+    _exit_combat_before_quest: bool,
     bot_delay: u64,
 ) -> bool {
     if quest_id <= 0 || !running.load(Ordering::Acquire) {
@@ -449,15 +449,6 @@ fn complete_quest_locked(
         return false;
     }
 
-    // Never disrupt Maid's combat/taunt positioning or mutate BotOptions for in-combat turn-ins.
-    let _provoke_guard = if exit_combat_before_quest && !bot.maid.is_running() {
-        let guard = bot.options.pause_provoke();
-        exit_combat_in_place(bot, flash, running);
-        Some(guard)
-    } else {
-        None
-    };
-
     let turn_ins = if qty == 0 { 1 } else { qty };
     let _ = flash.call_bool(
         "completeQuest",
@@ -468,33 +459,11 @@ fn complete_quest_locked(
         ],
     );
 
-    drop(_provoke_guard);
-
     let delay = 1100u64.saturating_sub(bot_delay);
     if delay > 0 {
         sleep_interruptible(running, delay);
     }
     true
-}
-
-fn exit_combat_in_place(bot: &Bot, flash: &Flash, running: &AtomicBool) {
-    if bot.player_snapshot().state != 2 {
-        return;
-    }
-    let _ = flash.call_bool("cancelTarget", &[]);
-    let snap = bot.player_snapshot();
-    let cell = if snap.cell.is_empty() {
-        "Enter"
-    } else {
-        snap.cell.as_str()
-    };
-    let pad = if snap.pad.is_empty() {
-        "Spawn"
-    } else {
-        snap.pad.as_str()
-    };
-    let _ = flash.call_bool("moveToCell", &[FlashArg::from(cell), FlashArg::from(pad)]);
-    let _ = wait_until(running, 3000, 150, || bot.player_snapshot().state != 2);
 }
 
 fn sleep_interruptible(running: &AtomicBool, ms: u64) {
@@ -614,7 +583,7 @@ mod tests {
                     st.events.push(format!("completeQuest:{id}"));
                     Ok("true".into())
                 }
-                "joinMap" | "moveToCell" | "cancelTarget" | "setSpawnPoint" => {
+                "joinMap" | "moveToCell" | "cancelAutoAttack" | "cancelTarget" | "setSpawnPoint" => {
                     st.events.push(name.to_string());
                     Ok("true".into())
                 }
@@ -751,22 +720,49 @@ mod tests {
     }
 
     #[test]
-    fn complete_quest_with_exit_combat_never_enables_provoke_and_releases_pause() {
+    fn complete_quest_never_exits_combat_or_touches_provoke_even_when_gbot_flag_true() {
         let mut init = MockQuestState::default();
         init.loaded.insert(502);
         init.in_progress.insert(502);
         init.completable.insert(502);
+        init.loaded.insert(503);
+        init.in_progress.insert(503);
+        init.completable.insert(503);
         let host = MockQuestHost::new(init);
         let bot = logged_in_bot(host.clone());
-        bot.options.update(|o| o.provoke_monsters = false);
+        bot.state.update_player(PlayerSnapshot {
+            logged_in: true,
+            alive: true,
+            hp: 1000,
+            max_hp: 1000,
+            state: 2, // In combat
+            cell: "r5".into(),
+            pad: "Left".into(),
+            map: "icestormarena".into(),
+            ..Default::default()
+        });
 
         let flash = bot.flash().unwrap();
         let running = AtomicBool::new(true);
-        complete_quest_direct(&bot, &flash, &running, 502, -1, 1, true, 1100);
 
+        // With provoke OFF and exit_combat_before_quest = true
+        bot.options.update(|o| o.provoke_monsters = false);
+        complete_quest_direct(&bot, &flash, &running, 502, -1, 1, true, 1100);
         assert!(!bot.options.get().provoke_monsters);
         assert!(!bot.options.is_provoke_paused());
-        assert!(host.events().contains(&"completeQuest:502".to_string()));
+
+        // With provoke ON and exit_combat_before_quest = true
+        bot.options.update(|o| o.provoke_monsters = true);
+        complete_quest_direct(&bot, &flash, &running, 503, -1, 1, true, 1100);
+        assert!(bot.options.get().provoke_monsters);
+        assert!(!bot.options.is_provoke_paused());
+
+        let events = host.events();
+        assert!(events.contains(&"completeQuest:502".to_string()));
+        assert!(events.contains(&"completeQuest:503".to_string()));
+        assert!(!events.iter().any(|e| {
+            e == "moveToCell" || e == "cancelAutoAttack" || e == "cancelTarget"
+        }));
     }
 
     #[test]

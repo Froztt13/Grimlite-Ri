@@ -192,7 +192,7 @@ impl OptionsStore {
         ProvokePauseGuard { store: self }
     }
 
-    /// Returns `true` while any transient operation (quest exit-combat, map transfer, rest,
+    /// Returns `true` while any transient operation (map transfer, rest, leave combat,
     /// death respawn, relogin) is pausing periodic Provoke Monsters.
     pub fn is_provoke_paused(&self) -> bool {
         self.provoke_pause_count.load(Ordering::Acquire) > 0

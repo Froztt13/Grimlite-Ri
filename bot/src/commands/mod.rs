@@ -95,38 +95,60 @@ impl<'a> CommandContext<'a> {
         self.bot.read_player(|p| p.state == 2)
     }
 
-    /// Exits combat by jumping to the current cell (mirrors Grimlite-Li `Player.ExitCombat` / `refreshCell`).
-    pub fn exit_combat_in_place(&self, post_delay_ms: u64) {
-        if !self.is_in_combat() {
-            return;
-        }
-        let _ = self.flash.call_bool("cancelTarget", &[]);
-        let snap = self.bot.player_snapshot();
-        let cell = if snap.cell.is_empty() { "Enter" } else { snap.cell.as_str() };
-        let pad = if snap.pad.is_empty() { "Spawn" } else { snap.pad.as_str() };
-        let _ = self
-            .flash
-            .call_bool("moveToCell", &[FlashArg::from(cell), FlashArg::from(pad)]);
-        self.wait_until(3000, 150, || !self.is_in_combat());
-        if post_delay_ms > 0 {
-            self.sleep(post_delay_ms);
-        }
+    /// Unified SSOT exit-combat flow (no `Blank` cell):
+    /// - Provoke active: pause provoke -> cancel auto-attack & target -> jump to current cell -> wait 2s.
+    /// - Without provoke: cancel auto-attack & target -> jump to current cell -> wait 1s.
+    ///
+    /// Returns a [`crate::options::ProvokePauseGuard`] when provoke is active so callers (such as
+    /// `Join`, `Rest`, or shop/bank) keep periodic `aggroMonsters` paused until the follow-up
+    /// action completes. When `force` is `false`, returns immediately if not in combat and
+    /// provoke is disabled.
+    pub fn exit_combat(&self, force: bool) -> Option<crate::options::ProvokePauseGuard<'a>> {
+        exit_combat_direct(self.bot, self.flash, self.running, force)
+    }
+}
+
+/// Shared SSOT exit-combat helper:
+/// - **Provoke active**: pause provoke -> cancel auto-attack & target -> jump to current cell -> wait 2000ms.
+/// - **Without provoke**: cancel auto-attack & target -> jump to current cell -> wait 1000ms.
+pub(crate) fn exit_combat_direct<'a>(
+    bot: &'a Bot,
+    flash: &Flash,
+    running: &AtomicBool,
+    force: bool,
+) -> Option<crate::options::ProvokePauseGuard<'a>> {
+    let provoke_active = bot.options.get().provoke_monsters;
+    let in_combat = bot.read_player(|p| p.state == 2);
+    if !force && !provoke_active && !in_combat {
+        return None;
     }
 
-    /// Exits combat by jumping to safe cell `Blank, Spawn` (used before `Join` map).
-    pub fn exit_combat_to_blank(&self, post_delay_ms: u64) {
-        if !self.is_in_combat() {
-            return;
-        }
-        let _ = self.flash.call_bool("cancelTarget", &[]);
-        let _ = self
-            .flash
-            .call_bool("moveToCell", &[FlashArg::from("Blank"), FlashArg::from("Spawn")]);
-        self.wait_until(3000, 150, || !self.is_in_combat());
-        if post_delay_ms > 0 {
-            self.sleep(post_delay_ms);
-        }
-    }
+    let guard = provoke_active.then(|| bot.options.pause_provoke());
+    let _ = flash.call_bool("cancelAutoAttack", &[]);
+    let _ = flash.call_bool("cancelTarget", &[]);
+
+    let (cell, pad) = bot.read_player(|p| {
+        (
+            if p.cell.is_empty() {
+                "Enter".to_string()
+            } else {
+                p.cell.clone()
+            },
+            if p.pad.is_empty() {
+                "Spawn".to_string()
+            } else {
+                p.pad.clone()
+            },
+        )
+    });
+    let _ = flash.call_bool(
+        "moveToCell",
+        &[FlashArg::from(cell.as_str()), FlashArg::from(pad.as_str())],
+    );
+
+    let wait_ms = if provoke_active { 2000 } else { 1000 };
+    sleep_interruptible(wait_ms, running);
+    guard
 }
 
 pub fn sleep_interruptible(ms: u64, running: &AtomicBool) {
@@ -317,5 +339,96 @@ mod tests {
         let actions = plan_drops(&bot, &cfg);
         assert_eq!(actions.len(), 1);
         assert!(matches!(actions[0], DropAction::Pickup { id: 42 }));
+    }
+
+    #[test]
+    fn exit_combat_uses_current_cell_and_respects_provoke_timing() {
+        use crate::game::state::PlayerSnapshot;
+        use crate::host::{BotError, FlashHost};
+        use parking_lot::Mutex;
+        use std::sync::Arc;
+
+        struct RecordingHost {
+            events: Mutex<Vec<String>>,
+        }
+
+        impl FlashHost for RecordingHost {
+            fn call(&self, name: &str, args: &[FlashArg]) -> Result<String, BotError> {
+                let formatted = if args.is_empty() {
+                    name.to_string()
+                } else {
+                    let joined: Vec<String> = args
+                        .iter()
+                        .map(|a| match a {
+                            FlashArg::Null => "null".to_string(),
+                            FlashArg::String(s) => s.clone(),
+                            FlashArg::Number(n) => n.to_string(),
+                            FlashArg::Bool(b) => b.to_string(),
+                            FlashArg::Json(v) => v.to_string(),
+                        })
+                        .collect();
+                    format!("{name}:{}", joined.join(","))
+                };
+                self.events.lock().push(formatted);
+                Ok("true".to_string())
+            }
+        }
+
+        let host = Arc::new(RecordingHost {
+            events: Mutex::new(Vec::new()),
+        });
+        let bot = Bot::new();
+        bot.state.update_player(PlayerSnapshot {
+            logged_in: true,
+            alive: true,
+            hp: 1000,
+            max_hp: 1000,
+            state: 2,
+            cell: "r5".into(),
+            pad: "Left".into(),
+            map: "icestormarena".into(),
+            ..Default::default()
+        });
+        bot.set_host(host.clone());
+        let flash = bot.flash().unwrap();
+        let running = AtomicBool::new(true);
+
+        // 1. Without provoke: cancelAutoAttack -> cancelTarget -> moveToCell(r5,Left) -> wait ~1s
+        bot.options.update(|o| o.provoke_monsters = false);
+        let t0 = Instant::now();
+        let guard = exit_combat_direct(&bot, &flash, &running, false);
+        let elapsed_no_provoke = t0.elapsed();
+        assert!(guard.is_none());
+        assert!(!bot.options.is_provoke_paused());
+        assert!(
+            elapsed_no_provoke >= Duration::from_millis(950)
+                && elapsed_no_provoke < Duration::from_millis(1800),
+            "expected ~1s wait without provoke, got {elapsed_no_provoke:?}"
+        );
+        assert_eq!(
+            *host.events.lock(),
+            vec!["cancelAutoAttack", "cancelTarget", "moveToCell:r5,Left"]
+        );
+
+        // 2. With provoke active: pause provoke -> cancelAutoAttack -> cancelTarget -> moveToCell(r5,Left) -> wait ~2s
+        host.events.lock().clear();
+        bot.options.update(|o| o.provoke_monsters = true);
+        let t1 = Instant::now();
+        let guard = exit_combat_direct(&bot, &flash, &running, false);
+        let elapsed_provoke = t1.elapsed();
+        assert!(guard.is_some());
+        assert!(bot.options.is_provoke_paused());
+        assert!(!bot.options.effective_provoke_monsters(true));
+        assert!(
+            elapsed_provoke >= Duration::from_millis(1950),
+            "expected ~2s wait with provoke, got {elapsed_provoke:?}"
+        );
+        assert_eq!(
+            *host.events.lock(),
+            vec!["cancelAutoAttack", "cancelTarget", "moveToCell:r5,Left"]
+        );
+        drop(guard);
+        assert!(!bot.options.is_provoke_paused());
+        assert!(bot.options.effective_provoke_monsters(true));
     }
 }

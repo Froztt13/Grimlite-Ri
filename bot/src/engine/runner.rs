@@ -626,6 +626,7 @@ impl BotRunner {
                 }
                 let final_cfg = bot.runner.config();
                 if !final_cfg.items.is_empty() && final_cfg.bank_on_stop && bot.is_logged_in() {
+                    let _provoke_guard = bot.options.pause_provoke();
                     if let Some(flash) = bot.flash() {
                         let (state, cell, pad) = bot.read_player(|p| {
                             (
@@ -639,6 +640,7 @@ impl BotRunner {
                             )
                         });
                         if state == 2 {
+                            let _ = flash.call_bool("cancelAutoAttack", &[]);
                             let _ = flash.call_bool("cancelTarget", &[]);
                         }
                         if !cell.is_empty() {

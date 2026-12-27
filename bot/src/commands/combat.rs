@@ -54,56 +54,13 @@ pub fn execute(ctx: &mut CommandContext<'_>, cmd: &BotCommand) -> usize {
             *ctx.skill_cursor = 0;
         }
         BotCommand::CancelTarget => {
-            let _provoke_guard = ctx.bot.options.pause_provoke();
-            let _ = ctx.flash.call_bool("cancelTarget", &[]);
-            let snap = ctx.bot.player_snapshot();
-            let cell = if snap.cell.is_empty() {
-                "Enter"
-            } else {
-                snap.cell.as_str()
-            };
-            let pad = if snap.pad.is_empty() {
-                "Spawn"
-            } else {
-                snap.pad.as_str()
-            };
-            let _ = ctx
-                .flash
-                .call_bool("moveToCell", &[FlashArg::from(cell), FlashArg::from(pad)]);
-            ctx.sleep(1000);
+            let _provoke_guard = ctx.exit_combat(true);
         }
         BotCommand::Rest { full } => {
-            let _provoke_guard = ctx.bot.options.pause_provoke();
-            // 1. Always leave combat by cancelling target and jumping to Blank before resting
-            {
-                let snap = ctx.bot.player_snapshot();
-                let prev_cell = if snap.cell.is_empty() {
-                    "Enter".to_string()
-                } else {
-                    snap.cell
-                };
-                let prev_pad = if snap.pad.is_empty() {
-                    "Spawn".to_string()
-                } else {
-                    snap.pad
-                };
+            // 1. Leave combat in the current cell (pausing provoke while resting)
+            let _provoke_guard = ctx.exit_combat(ctx.config.exit_combat_before_rest);
 
-                ctx.exit_combat_to_blank(450);
-
-                // 2. Jump back to previous cell before resting
-                if !prev_cell.eq_ignore_ascii_case("Blank") {
-                    let _ = ctx.flash.call_bool(
-                        "moveToCell",
-                        &[
-                            FlashArg::from(prev_cell.as_str()),
-                            FlashArg::from(prev_pad.as_str()),
-                        ],
-                    );
-                    ctx.sleep(300);
-                }
-            }
-
-            // 3. Rest (and wait until full HP/MP if `full` is requested)
+            // 2. Rest (and wait until full HP/MP if `full` is requested)
             let _ = ctx.flash.call_bool("rest", &[FlashArg::Bool(*full)]);
             if *full {
                 ctx.wait_until(15_000, 250, || {
