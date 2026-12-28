@@ -18,7 +18,7 @@ pub fn execute(ctx: &mut CommandContext<'_>, cmd: &BotCommand) -> usize {
             ctx.sleep(500);
         }
         BotCommand::LoadShop { shop_id } => {
-            ctx.exit_combat_in_place(500);
+            let _provoke_guard = ctx.exit_combat(false);
             let _ = ctx.flash.call_bool("loadShop", &[FlashArg::from(*shop_id)]);
             ctx.wait_until(3000, 150, || {
                 ctx.flash
@@ -36,7 +36,7 @@ pub fn execute(ctx: &mut CommandContext<'_>, cmd: &BotCommand) -> usize {
         } => {
             let item = ctx.resolve(item_name);
             let buy_qty = (*qty).max(1);
-            ctx.exit_combat_in_place(500);
+            let _provoke_guard = ctx.exit_combat(false);
             if *shop_id > 0
                 && !ctx
                     .flash
@@ -79,7 +79,7 @@ pub fn execute(ctx: &mut CommandContext<'_>, cmd: &BotCommand) -> usize {
                 )
                 .unwrap_or(false)
             {
-                ctx.exit_combat_in_place(500);
+                let _provoke_guard = ctx.exit_combat(false);
                 let _ = ctx
                     .flash
                     .call_bool("sellItem", &[FlashArg::from(item.as_str())]);
@@ -88,7 +88,7 @@ pub fn execute(ctx: &mut CommandContext<'_>, cmd: &BotCommand) -> usize {
         }
         BotCommand::Equip { item_name } => {
             let item = ctx.resolve(item_name);
-            ctx.exit_combat_in_place(500);
+            let _provoke_guard = ctx.exit_combat(false);
             if let Some(inv_item) = find_inventory_item(ctx.flash, &item)
                 && is_consumable_item(&inv_item)
             {
@@ -125,7 +125,7 @@ pub fn execute(ctx: &mut CommandContext<'_>, cmd: &BotCommand) -> usize {
         }
         BotCommand::BankTransfer { item_name, to_bank } => {
             let item = ctx.resolve(item_name);
-            ctx.exit_combat_in_place(500);
+            let _provoke_guard = ctx.exit_combat(false);
             if *to_bank {
                 let in_inv = ctx
                     .flash

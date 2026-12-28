@@ -555,6 +555,7 @@ impl Bot {
                 let _ = std::thread::Builder::new()
                     .name("grimlite-stop-disengage".into())
                     .spawn(move || {
+                        let _ = flash.call_bool("cancelAutoAttack", &[]);
                         let _ = flash.call_bool("cancelTarget", &[]);
                         if !cell.is_empty() {
                             let _ = flash.call_bool(
@@ -800,10 +801,15 @@ impl Bot {
                         || applied_lag_killer != Some(effective_lag_killer)
                         || applied_fps != Some(effective_fps)
                         || just_logged_in;
-                    let need_provoke =
-                        desired.provoke_monsters && tick.is_multiple_of(2) && logged_in;
-                    let need_follow =
-                        desired.follow_enabled && tick.is_multiple_of(4) && logged_in;
+                    let bot_active = bot.runner.is_running() && !bot.runner.is_paused();
+                    let need_provoke = bot
+                        .options
+                        .effective_provoke_monsters(logged_in, bot_active)
+                        && tick.is_multiple_of(2);
+                    let need_follow = bot
+                        .options
+                        .effective_follow_enabled(logged_in, bot_active)
+                        && tick.is_multiple_of(4);
 
                     // Fast path: player state and walk speed are maintained inside AS3 `onFrame`
                     // (`playerState` push-on-change + `optWalkSpeedEnabled`), so when no options
@@ -910,12 +916,31 @@ impl Bot {
                                 })
                                 .unwrap_or(true);
                             if !in_map {
+                                let provoke_active = desired.provoke_monsters;
+                                let _provoke_guard =
+                                    provoke_active.then(|| bot.options.pause_provoke());
+                                let _ = flash.call_bool("cancelAutoAttack", &[]);
                                 let _ = flash.call_bool("cancelTarget", &[]);
+                                let (cell, pad) = bot.read_player(|p| {
+                                    (
+                                        if p.cell.is_empty() {
+                                            "Enter".to_string()
+                                        } else {
+                                            p.cell.clone()
+                                        },
+                                        if p.pad.is_empty() {
+                                            "Spawn".to_string()
+                                        } else {
+                                            p.pad.clone()
+                                        },
+                                    )
+                                });
                                 let _ = flash.call_bool(
                                     "moveToCell",
-                                    &[FlashArg::from("Blank"), FlashArg::from("Spawn")],
+                                    &[FlashArg::from(cell.as_str()), FlashArg::from(pad.as_str())],
                                 );
-                                std::thread::sleep(Duration::from_millis(600));
+                                let wait_ms = if provoke_active { 2000 } else { 1000 };
+                                std::thread::sleep(Duration::from_millis(wait_ms));
                                 let _ = flash.call_bool("goTo", &[FlashArg::from(target.as_str())]);
                             }
                         }

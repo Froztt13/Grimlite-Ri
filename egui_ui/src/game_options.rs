@@ -124,6 +124,7 @@ impl GameOptionsWindow {
                                     &mut opts.provoke_monsters,
                                     "Provoke Monsters",
                                 )
+                                .on_hover_text("Only active while the bot is running")
                                 .changed();
                                 changed |= theme::checkbox(
                                     &mut cols[1],

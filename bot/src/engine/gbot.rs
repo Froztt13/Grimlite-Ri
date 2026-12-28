@@ -571,6 +571,7 @@ pub enum BotCommand {
     Provoke {
         enabled: bool,
     },
+    ToggleProvoke,
     SetFPS {
         fps: i32,
     },
@@ -876,6 +877,9 @@ impl BotCommand {
                 "$type": "Grimoire.Botting.Commands.Misc.CmdProvoke, Grimoire",
                 "Set": enabled,
             }),
+            Self::ToggleProvoke => json!({
+                "$type": "Grimoire.Botting.Commands.Misc.CmdToggleProvoke, Grimoire",
+            }),
             Self::SetFPS { fps } => json!({
                 "$type": "Grimoire.Botting.Commands.Misc.CmdSetFPS, Grimoire",
                 "FPS": fps,
@@ -1117,6 +1121,7 @@ impl fmt::Display for BotCommand {
             Self::Provoke { enabled } => {
                 write!(f, "Provoke {}", if *enabled { "ON" } else { "OFF" })
             }
+            Self::ToggleProvoke => write!(f, "Toggle provoke"),
             Self::SetFPS { fps } => write!(f, "Set FPS: {fps}"),
             Self::Logout => write!(f, "Logout"),
             Self::Beep { times } => write!(f, "Play sound ({times}x)"),
@@ -1419,8 +1424,12 @@ impl<'de> Deserialize<'de> for BotCommand {
                 text: str_field(&v, &["Text"]),
                 debug: bool_field(&v, &["Debug"], false),
             },
-            "CmdProvoke" | "CmdToggleProvoke" => Self::Provoke {
-                enabled: bool_field(&v, &["Set"], true),
+            "CmdProvoke" => Self::Provoke {
+                enabled: bool_field(&v, &["Set"], false),
+            },
+            "CmdToggleProvoke" => match v.get("Set").and_then(Value::as_bool) {
+                Some(enabled) => Self::Provoke { enabled },
+                None => Self::ToggleProvoke,
             },
             "CmdSetFPS" => Self::SetFPS {
                 fps: int_field(&v, &["FPS"], 30),
@@ -1990,6 +1999,67 @@ mod tests {
             &cfg.commands[1],
             BotCommand::Whitelist { item_name, add: false } if item_name == "Dark Token"
         ));
+    }
+
+    #[test]
+    fn parses_provoke_and_toggle_provoke_defaults() {
+        let sample = r#"{
+            "$type": "Grimoire.Botting.Configuration, Grimoire",
+            "Commands": {
+                "$type": "System.Collections.Generic.List`1[[Grimoire.Botting.IBotCommand, Grimoire]], mscorlib",
+                "$values": [
+                    {
+                        "$type": "Grimoire.Botting.Commands.Misc.CmdProvoke, Grimoire",
+                        "Set": true
+                    },
+                    {
+                        "$type": "Grimoire.Botting.Commands.Misc.CmdProvoke, Grimoire"
+                    },
+                    {
+                        "$type": "Grimoire.Botting.Commands.Misc.CmdProvoke, Grimoire",
+                        "Set": false
+                    },
+                    {
+                        "$type": "Grimoire.Botting.Commands.Misc.CmdToggleProvoke, Grimoire"
+                    },
+                    {
+                        "$type": "Grimoire.Botting.Commands.Misc.CmdToggleProvoke, Grimoire",
+                        "Set": false
+                    }
+                ]
+            }
+        }"#;
+        let cfg = BotConfig::from_gbot_json(sample).expect("parse provoke commands");
+        assert_eq!(cfg.commands.len(), 5);
+        assert!(matches!(
+            cfg.commands[0],
+            BotCommand::Provoke { enabled: true }
+        ));
+        assert!(matches!(
+            cfg.commands[1],
+            BotCommand::Provoke { enabled: false }
+        ));
+        assert!(matches!(
+            cfg.commands[2],
+            BotCommand::Provoke { enabled: false }
+        ));
+        assert!(matches!(cfg.commands[3], BotCommand::ToggleProvoke));
+        assert!(matches!(
+            cfg.commands[4],
+            BotCommand::Provoke { enabled: false }
+        ));
+
+        let serialized = cfg.to_gbot_json().expect("serialize provoke commands");
+        let reparsed = BotConfig::from_gbot_json(&serialized).expect("reparse provoke commands");
+        assert!(matches!(
+            reparsed.commands[0],
+            BotCommand::Provoke { enabled: true }
+        ));
+        assert!(matches!(
+            reparsed.commands[1],
+            BotCommand::Provoke { enabled: false }
+        ));
+        assert!(matches!(reparsed.commands[3], BotCommand::ToggleProvoke));
     }
 
     #[test]

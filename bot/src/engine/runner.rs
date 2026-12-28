@@ -517,13 +517,7 @@ impl BotRunner {
                     let is_dead = bot.read_player(|p| p.max_hp > 0 && (!p.alive || p.hp <= 0));
                     if is_dead {
                         bot.logs.push_debug("[Bot] Player died — waiting to respawn...");
-                        let mut paused_provoke = false;
-                        bot.options.update(|o| {
-                            if o.provoke_monsters {
-                                o.provoke_monsters = false;
-                                paused_provoke = true;
-                            }
-                        });
+                        let _provoke_guard = bot.options.pause_provoke();
                         if let Some(flash) = bot.flash() {
                             let _ = flash.call_bool("setSpawnPoint", &[]);
                         }
@@ -537,9 +531,7 @@ impl BotRunner {
                             }
                         }
                         sleep_interruptible(1000, &run_flag);
-                        if paused_provoke {
-                            bot.options.update(|o| o.provoke_monsters = true);
-                        }
+                        drop(_provoke_guard);
                         if config.restart_upon_death {
                             bot.logs.push_debug("[Bot] Respawned — restarting bot");
                             index.store(0, Ordering::Release);
@@ -634,6 +626,7 @@ impl BotRunner {
                 }
                 let final_cfg = bot.runner.config();
                 if !final_cfg.items.is_empty() && final_cfg.bank_on_stop && bot.is_logged_in() {
+                    let _provoke_guard = bot.options.pause_provoke();
                     if let Some(flash) = bot.flash() {
                         let (state, cell, pad) = bot.read_player(|p| {
                             (
@@ -647,6 +640,7 @@ impl BotRunner {
                             )
                         });
                         if state == 2 {
+                            let _ = flash.call_bool("cancelAutoAttack", &[]);
                             let _ = flash.call_bool("cancelTarget", &[]);
                         }
                         if !cell.is_empty() {
@@ -680,19 +674,45 @@ fn perform_auto_relogin(bot: &Arc<Bot>, config: &BotConfig, running: &Arc<Atomic
     bot.logs
         .push_debug(format!("[AutoRelogin] Reconnecting to `{server}`..."));
 
-    // Temporarily disable lag killer / disable animations during relogin
-    let prev_opts = bot.options.get();
-    if prev_opts.lag_killer || prev_opts.disable_animations || prev_opts.hide_players {
-        let mut tmp = prev_opts.clone();
-        tmp.lag_killer = false;
-        tmp.disable_animations = false;
-        tmp.hide_players = false;
-        bot.apply_options(tmp);
-    }
+    // Temporarily disable visual options during relogin without clobbering unrelated live toggles.
+    let _provoke_guard = bot.options.pause_provoke();
+    let mut disabled_lag_killer = false;
+    let mut disabled_animations = false;
+    let mut disabled_hide_players = false;
+    bot.options.update(|o| {
+        if o.lag_killer {
+            o.lag_killer = false;
+            disabled_lag_killer = true;
+        }
+        if o.disable_animations {
+            o.disable_animations = false;
+            disabled_animations = true;
+        }
+        if o.hide_players {
+            o.hide_players = false;
+            disabled_hide_players = true;
+        }
+    });
+    let restore_visuals = || {
+        if disabled_lag_killer || disabled_animations || disabled_hide_players {
+            bot.options.update(|o| {
+                if disabled_lag_killer {
+                    o.lag_killer = true;
+                }
+                if disabled_animations {
+                    o.disable_animations = true;
+                }
+                if disabled_hide_players {
+                    o.hide_players = true;
+                }
+            });
+        }
+    };
 
     // 1. Wait if temporarily kicked (up to 65s)
     for _ in 0..130 {
         if !running.load(Ordering::Acquire) {
+            restore_visuals();
             return false;
         }
         let kicked = flash
@@ -704,6 +724,7 @@ fn perform_auto_relogin(bot: &Arc<Bot>, config: &BotConfig, running: &Arc<Atomic
         sleep_interruptible(500, running);
     }
     if !running.load(Ordering::Acquire) {
+        restore_visuals();
         return false;
     }
 
@@ -715,7 +736,7 @@ fn perform_auto_relogin(bot: &Arc<Bot>, config: &BotConfig, running: &Arc<Atomic
         bot.logs.push_debug(
             "[AutoRelogin] Re-authentication failed (missing credentials or login screen)",
         );
-        bot.apply_options(prev_opts);
+        restore_visuals();
         return false;
     }
 
@@ -723,6 +744,7 @@ fn perform_auto_relogin(bot: &Arc<Bot>, config: &BotConfig, running: &Arc<Atomic
     let mut loaded = false;
     for _ in 0..60 {
         if !running.load(Ordering::Acquire) {
+            restore_visuals();
             return false;
         }
         if flash.call_bool("areServersLoaded", &[]).unwrap_or(false) {
@@ -734,7 +756,7 @@ fn perform_auto_relogin(bot: &Arc<Bot>, config: &BotConfig, running: &Arc<Atomic
     if !loaded || !running.load(Ordering::Acquire) {
         bot.logs
             .push_debug("[AutoRelogin] Timed out waiting for server list");
-        bot.apply_options(prev_opts);
+        restore_visuals();
         return false;
     }
 
@@ -745,6 +767,7 @@ fn perform_auto_relogin(bot: &Arc<Bot>, config: &BotConfig, running: &Arc<Atomic
     let mut connected = false;
     for _ in 0..80 {
         if !running.load(Ordering::Acquire) {
+            restore_visuals();
             return false;
         }
         let logged_in = flash.call_bool("isLoggedIn", &[]).unwrap_or(false);
@@ -758,6 +781,7 @@ fn perform_auto_relogin(bot: &Arc<Bot>, config: &BotConfig, running: &Arc<Atomic
     if !connected {
         bot.logs
             .push_debug(format!("[AutoRelogin] Failed to connect to `{server}`"));
+        restore_visuals();
         return false;
     }
 
@@ -766,7 +790,7 @@ fn perform_auto_relogin(bot: &Arc<Bot>, config: &BotConfig, running: &Arc<Atomic
     sleep_interruptible(delay, running);
 
     // 8. Restore visual options
-    bot.apply_options(prev_opts);
+    restore_visuals();
 
     bot.logs
         .push_debug(format!("[AutoRelogin] Connected to `{server}`"));
