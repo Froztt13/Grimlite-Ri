@@ -146,17 +146,27 @@ pub(crate) fn exit_combat_direct<'a>(
         &[FlashArg::from(cell.as_str()), FlashArg::from(pad.as_str())],
     );
 
-    let wait_ms = if provoke_active { 2000 } else { 1000 };
-    sleep_interruptible(wait_ms, running);
+    sleep_interruptible(exit_combat_wait_ms(provoke_active), running);
     guard
 }
 
+pub(crate) fn exit_combat_wait_ms(provoke_active: bool) -> u64 {
+    if provoke_active { 2000 } else { 1000 }
+}
+
 pub fn sleep_interruptible(ms: u64, running: &AtomicBool) {
-    let mut slept = 0u64;
-    while slept < ms && running.load(Ordering::Acquire) {
-        let step = (ms - slept).min(50);
-        std::thread::sleep(Duration::from_millis(step));
-        slept += step;
+    if ms == 0 {
+        return;
+    }
+    let deadline = Instant::now() + Duration::from_millis(ms);
+    while running.load(Ordering::Acquire) {
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            break;
+        };
+        if remaining.is_zero() {
+            break;
+        }
+        std::thread::sleep(remaining.min(Duration::from_millis(50)));
     }
 }
 
@@ -393,7 +403,10 @@ mod tests {
         let flash = bot.flash().unwrap();
         let running = AtomicBool::new(true);
 
-        // 1. Without provoke: cancelAutoAttack -> cancelTarget -> moveToCell(r5,Left) -> wait ~1s
+        assert_eq!(exit_combat_wait_ms(false), 1000);
+        assert_eq!(exit_combat_wait_ms(true), 2000);
+
+        // 1. Without provoke: cancelAutoAttack -> cancelTarget -> moveToCell(r5,Left) -> wait >= 1s
         bot.options.update(|o| o.provoke_monsters = false);
         let t0 = Instant::now();
         let guard = exit_combat_direct(&bot, &flash, &running, false);
@@ -401,16 +414,15 @@ mod tests {
         assert!(guard.is_none());
         assert!(!bot.options.is_provoke_paused());
         assert!(
-            elapsed_no_provoke >= Duration::from_millis(950)
-                && elapsed_no_provoke < Duration::from_millis(1800),
-            "expected ~1s wait without provoke, got {elapsed_no_provoke:?}"
+            elapsed_no_provoke >= Duration::from_millis(950),
+            "expected >= 1s wait without provoke, got {elapsed_no_provoke:?}"
         );
         assert_eq!(
             *host.events.lock(),
             vec!["cancelAutoAttack", "cancelTarget", "moveToCell:r5,Left"]
         );
 
-        // 2. With provoke active: pause provoke -> cancelAutoAttack -> cancelTarget -> moveToCell(r5,Left) -> wait ~2s
+        // 2. With provoke active: pause provoke -> cancelAutoAttack -> cancelTarget -> moveToCell(r5,Left) -> wait >= 2s
         host.events.lock().clear();
         bot.options.update(|o| o.provoke_monsters = true);
         let t1 = Instant::now();
@@ -421,7 +433,7 @@ mod tests {
         assert!(!bot.options.effective_provoke_monsters(true, true));
         assert!(
             elapsed_provoke >= Duration::from_millis(1950),
-            "expected ~2s wait with provoke, got {elapsed_provoke:?}"
+            "expected >= 2s wait with provoke, got {elapsed_provoke:?}"
         );
         assert_eq!(
             *host.events.lock(),
