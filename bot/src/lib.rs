@@ -801,10 +801,15 @@ impl Bot {
                         || applied_lag_killer != Some(effective_lag_killer)
                         || applied_fps != Some(effective_fps)
                         || just_logged_in;
-                    let need_provoke = bot.options.effective_provoke_monsters(logged_in)
+                    let bot_active = bot.runner.is_running() && !bot.runner.is_paused();
+                    let need_provoke = bot
+                        .options
+                        .effective_provoke_monsters(logged_in, bot_active)
                         && tick.is_multiple_of(2);
-                    let need_follow =
-                        desired.follow_enabled && tick.is_multiple_of(4) && logged_in;
+                    let need_follow = bot
+                        .options
+                        .effective_follow_enabled(logged_in, bot_active)
+                        && tick.is_multiple_of(4);
 
                     // Fast path: player state and walk speed are maintained inside AS3 `onFrame`
                     // (`playerState` push-on-change + `optWalkSpeedEnabled`), so when no options

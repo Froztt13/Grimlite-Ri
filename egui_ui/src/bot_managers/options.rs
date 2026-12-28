@@ -227,6 +227,7 @@ impl BotManagerWindow {
                 let c1 = crate::theme::checkbox(ui, &mut cfg.infinite_attack_range, "Infinite attack range")
                     .changed();
                 let c2 = crate::theme::checkbox(ui, &mut cfg.provoke_monsters, "Provoke monsters")
+                    .on_hover_text("Only active while the bot is running")
                     .changed();
                 let c3 = crate::theme::checkbox(ui, &mut cfg.enemy_magnet, "Enemy magnet").changed();
                 let c4 = crate::theme::checkbox(ui, &mut cfg.lag_killer, "Lag killer").changed();
@@ -257,7 +258,9 @@ impl BotManagerWindow {
                 // Follow player (checkbox locks player name input while active)
                 let mut c9 = false;
                 ui.horizontal(|ui| {
-                    c9 |= crate::theme::checkbox(ui, &mut cfg.follow_check, "Follow").changed();
+                    c9 |= crate::theme::checkbox(ui, &mut cfg.follow_check, "Follow")
+                        .on_hover_text("Only active while the bot is running")
+                        .changed();
                     ui.add_enabled_ui(!cfg.follow_check, |ui| {
                         let w = ui.available_width().max(80.0);
                         c9 |= theme::text_input(ui, &mut cfg.follow_name, "Player name", w)

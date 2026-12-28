@@ -418,7 +418,7 @@ mod tests {
         let elapsed_provoke = t1.elapsed();
         assert!(guard.is_some());
         assert!(bot.options.is_provoke_paused());
-        assert!(!bot.options.effective_provoke_monsters(true));
+        assert!(!bot.options.effective_provoke_monsters(true, true));
         assert!(
             elapsed_provoke >= Duration::from_millis(1950),
             "expected ~2s wait with provoke, got {elapsed_provoke:?}"
@@ -429,6 +429,6 @@ mod tests {
         );
         drop(guard);
         assert!(!bot.options.is_provoke_paused());
-        assert!(bot.options.effective_provoke_monsters(true));
+        assert!(bot.options.effective_provoke_monsters(true, true));
     }
 }

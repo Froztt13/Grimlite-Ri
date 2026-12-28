@@ -199,8 +199,19 @@ impl OptionsStore {
     }
 
     /// Returns whether periodic `aggroMonsters` should run on this worker tick.
-    pub fn effective_provoke_monsters(&self, logged_in: bool) -> bool {
-        logged_in && self.inner.read().provoke_monsters && !self.is_provoke_paused()
+    /// Provoke Monsters is only active while the bot is running (not stopped or paused)
+    /// and not temporarily suppressed by a [`ProvokePauseGuard`].
+    pub fn effective_provoke_monsters(&self, logged_in: bool, bot_running: bool) -> bool {
+        logged_in
+            && bot_running
+            && self.inner.read().provoke_monsters
+            && !self.is_provoke_paused()
+    }
+
+    /// Returns whether periodic Follow Player should run on this worker tick.
+    /// Follow Player is only active while the bot is running (not stopped or paused).
+    pub fn effective_follow_enabled(&self, logged_in: bool, bot_running: bool) -> bool {
+        logged_in && bot_running && self.inner.read().follow_enabled
     }
 
     /// Returns whether Lag Killer should be active in Flash: either explicitly toggled by the
@@ -388,33 +399,55 @@ mod tests {
     #[test]
     fn provoke_pause_guard_suppresses_without_mutating_toggle() {
         let store = OptionsStore::default();
-        assert!(!store.effective_provoke_monsters(true));
+        assert!(!store.effective_provoke_monsters(true, true));
 
         // Guard while disabled must never turn provoke_monsters ON on drop.
         {
             let _g = store.pause_provoke();
             assert!(store.is_provoke_paused());
-            assert!(!store.effective_provoke_monsters(true));
+            assert!(!store.effective_provoke_monsters(true, true));
         }
         assert!(!store.is_provoke_paused());
         assert!(!store.get().provoke_monsters);
 
         // Guard while enabled pauses effective provoke, and respects user disabling it mid-pause.
         store.update(|o| o.provoke_monsters = true);
-        assert!(store.effective_provoke_monsters(true));
+        assert!(store.effective_provoke_monsters(true, true));
         {
             let _outer = store.pause_provoke();
-            assert!(!store.effective_provoke_monsters(true));
+            assert!(!store.effective_provoke_monsters(true, true));
             assert!(store.get().provoke_monsters);
             {
                 let _inner = store.pause_provoke();
                 store.update(|o| o.provoke_monsters = false);
-                assert!(!store.effective_provoke_monsters(true));
+                assert!(!store.effective_provoke_monsters(true, true));
             }
             assert!(store.is_provoke_paused());
         }
         assert!(!store.is_provoke_paused());
         assert!(!store.get().provoke_monsters);
-        assert!(!store.effective_provoke_monsters(true));
+        assert!(!store.effective_provoke_monsters(true, true));
+    }
+
+    #[test]
+    fn provoke_and_follow_only_active_when_bot_running() {
+        let store = OptionsStore::default();
+        store.update(|o| {
+            o.provoke_monsters = true;
+            o.follow_enabled = true;
+            o.follow_player = "Master".to_string();
+        });
+
+        // Stopped or paused bot: neither provoke nor follow may fire.
+        assert!(!store.effective_provoke_monsters(true, false));
+        assert!(!store.effective_follow_enabled(true, false));
+
+        // Logged out while bot running: neither may fire.
+        assert!(!store.effective_provoke_monsters(false, true));
+        assert!(!store.effective_follow_enabled(false, true));
+
+        // Logged in and bot running: both are active.
+        assert!(store.effective_provoke_monsters(true, true));
+        assert!(store.effective_follow_enabled(true, true));
     }
 }
